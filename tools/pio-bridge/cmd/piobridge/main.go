@@ -12,7 +12,9 @@ import (
 	"aderugy.fr/pio-bridge/internal/bridge"
 )
 
-const version = "0.1.0"
+// version is set at release time: -ldflags "-X main.version=X.Y.Z".
+// "dev" builds never update themselves.
+var version = "dev"
 
 func main() {
 	cfgPath := flag.String("config", bridge.DefaultConfigPath(), "config file")

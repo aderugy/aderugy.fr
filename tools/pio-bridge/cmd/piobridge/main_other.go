@@ -15,6 +15,7 @@ func run(app *bridge.App) {
 		app.Logf("%v", err)
 		os.Exit(1)
 	}
+	app.StartUpdater() // downloads only: installing is Windows-only
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
 	<-sig

@@ -23,6 +23,9 @@ type Config struct {
 	// PT4: PokerTracker 4 database, postgres://user:password@host:port/db
 	// (a read-only role). Empty = the /pt4 endpoints are off.
 	PT4 string `json:"pt4"`
+	// AutoUpdate: install new releases from GitHub by itself (checked every
+	// 6 h, installed when the bridge has been unused for a few minutes).
+	AutoUpdate bool `json:"autoUpdate"`
 }
 
 func DefaultConfig() Config {
@@ -37,6 +40,7 @@ func DefaultConfig() Config {
 		},
 		IdleMinutes: 15,
 		PT4:         "postgres://aderugy_ro@localhost:5432/PT4%20DB",
+		AutoUpdate:  true,
 	}
 }
 
