@@ -24,6 +24,9 @@ var labels = map[bridge.State]string{
 	bridge.StatePioMissing: "PioSOLVER not found",
 }
 
+// Quit closes the tray; Run returns after the app has shut down.
+func Quit() { systray.Quit() }
+
 // Run shows the tray icon and blocks until Quit.
 func Run(app *bridge.App) {
 	systray.Run(func() { onReady(app) }, func() { app.Shutdown() })
@@ -69,6 +72,7 @@ func onReady(app *bridge.App) {
 	mFolder := systray.AddMenuItem("Open solves folder", "")
 	mRestart := systray.AddMenuItem("Restart solver", "Stop PioSOLVER; it restarts on the next request")
 	systray.AddSeparator()
+	mUpdate := systray.AddMenuItem("Check for updates", "Install a newer version now, if there is one")
 	mAuto := systray.AddMenuItemCheckbox("Start with Windows", "", winutil.AutostartEnabled(AppName))
 	systray.AddSeparator()
 	mQuit := systray.AddMenuItem("Quit", "")
@@ -95,6 +99,11 @@ func onReady(app *bridge.App) {
 				_ = winutil.OpenFolder(app.Config().SolvesDir)
 			case <-mRestart.ClickedCh:
 				go app.Manager().Stop("restart from the tray")
+			case <-mUpdate.ClickedCh:
+				if app.CheckNow() {
+					app.Logf("update: check requested from the tray")
+				}
+				_ = winutil.OpenURL(app.URL())
 			case <-mAuto.ClickedCh:
 				on := !mAuto.Checked()
 				if err := winutil.SetAutostart(AppName, on); err != nil {

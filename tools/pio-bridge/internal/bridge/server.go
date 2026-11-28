@@ -39,7 +39,7 @@ import (
 //	GET  /pt4/autonotes?ids=                 PT4's auto-generated notes (read-only)
 //	GET  /                                   status page (same origin only)
 //	GET  /api/status                         data for the status page (same origin only)
-//	POST /settings, /restart                 status page forms (same origin + token)
+//	POST /settings, /restart, /update        status page forms (same origin + token)
 //
 // Only GET requests from the site: they need no CORS preflight.
 func (a *App) Handler() http.Handler {
@@ -65,6 +65,7 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("GET /{$}", a.sameOrigin(a.statusPage))
 	mux.HandleFunc("POST /settings", a.sameOrigin(a.formGuard(a.saveSettings)))
 	mux.HandleFunc("POST /restart", a.sameOrigin(a.formGuard(a.restart)))
+	mux.HandleFunc("POST /update", a.sameOrigin(a.formGuard(a.checkUpdate)))
 	return a.guard(mux)
 }
 
@@ -738,6 +739,7 @@ func (a *App) statusJSON(w http.ResponseWriter, r *http.Request) {
 		"requests": reqs,
 		"log":      tail,
 		"pt4":      a.pt4.Status(),
+		"update":   a.UpdateStatus(),
 	})
 }
 
@@ -752,6 +754,7 @@ func (a *App) saveSettings(w http.ResponseWriter, r *http.Request) {
 		c.IdleMinutes = m
 	}
 	c.PT4 = strings.TrimSpace(r.PostForm.Get("pt4"))
+	c.AutoUpdate = r.PostForm.Get("autoUpdate") == "on"
 	c.AllowedOrigins = nil
 	for _, o := range strings.Split(r.PostForm.Get("allowedOrigins"), "\n") {
 		if o = strings.TrimSpace(o); o != "" {
@@ -768,6 +771,14 @@ func (a *App) saveSettings(w http.ResponseWriter, r *http.Request) {
 func (a *App) restart(w http.ResponseWriter, r *http.Request) {
 	a.m.Stop("restart from the status page")
 	http.Redirect(w, r, "/?msg="+urlEscape("Solver stopped; it restarts on the next request."), http.StatusSeeOther)
+}
+
+func (a *App) checkUpdate(w http.ResponseWriter, r *http.Request) {
+	msg := "Checking for updates… a newer version installs right away and PioBridge restarts."
+	if !a.CheckNow() {
+		msg = "Can't check now (a local build, or a check is already running)."
+	}
+	http.Redirect(w, r, "/?msg="+urlEscape(msg), http.StatusSeeOther)
 }
 
 func urlEscape(s string) string { return template.URLQueryEscaper(s) }

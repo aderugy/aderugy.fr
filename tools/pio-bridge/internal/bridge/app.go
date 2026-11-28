@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"aderugy.fr/pio-bridge/internal/pt4"
+	"aderugy.fr/pio-bridge/internal/update"
 )
 
 // App is the whole bridge minus the tray: config, solver manager, HTTP server.
@@ -23,6 +24,7 @@ type App struct {
 	cfgPath string
 	m       *Manager
 	pt4     *pt4.Service
+	upd     updater
 	srv     *http.Server
 	addr    string
 	token   string // CSRF token for the status page forms (per run)
@@ -49,6 +51,8 @@ func NewApp(cfg Config, cfgPath, version string) *App {
 	a.m.Logf = a.Logf
 	a.pt4 = pt4.NewService(cfg.PT4)
 	a.pt4.Logf = a.Logf
+	a.upd.checker = update.NewChecker()
+	a.upd.kick = make(chan struct{}, 1)
 	return a
 }
 

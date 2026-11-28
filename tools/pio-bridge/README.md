@@ -4,18 +4,55 @@ Local Windows bridge between aderugy.fr and PioSOLVER. The site asks it for a De
 (strategy, range, equity, EV and EV per action) instead of a CSV pasted from PioViewer.
 Design and phase 0 results: project doc `poker/pio-bridge.md`.
 
-Go, one `.exe`, nothing to install. The bridge stays thin: it runs the solver and returns its data as is
+Go, one `.exe`, shipped as a per-user installer that keeps itself up to date. The bridge stays thin: it runs the solver and returns its data as is
 (chips, 1326-value vectors in solver hand order). Poker logic (labels, bb, combos, totals) belongs to the site.
+
+## Install
+
+1. Download [PioBridge-Setup.exe](https://github.com/aderugy/aderugy.fr/releases/latest/download/PioBridge-Setup.exe)
+   and run it. No admin rights: it installs to `%LOCALAPPDATA%\Programs\PioBridge`, adds a Start menu entry
+   and (box ticked by default) starts with Windows. It shows up in *Settings → Apps* with an uninstaller.
+2. The installer is not code-signed, so SmartScreen says "Windows protected your PC" the first time:
+   *More info* → *Run anyway*.
+3. Coming from the old portable `PioBridge.exe`: quit it from the tray, install, then delete the old file. The
+   settings in `%APPDATA%\PioBridge` carry over; install, update and uninstall never touch them.
+
+## Updates
+
+- An installed bridge checks the GitHub releases of this repo 2 minutes after it starts, then every 6 hours.
+- A newer version is downloaded, checked against its SHA-256 and installed **once the bridge has been unused for
+  5 minutes** (site pings like `/api/health` and `/pt4/status` don't count as use), so it never restarts in the
+  middle of a session. The silent installer closes the bridge, replaces the exe and starts it again (a few
+  seconds; PioSOLVER, if it was running, starts again on the next request).
+- *Check for updates* (tray menu or status page) installs a newer version right away.
+- Turn automatic updates off on the status page (*Install updates automatically*), or `"autoUpdate": false` in
+  the config.
+- Local builds (`./build.sh`) are version `dev` and never update themselves.
+- Install log of the last update: `%APPDATA%\PioBridge\update-install.log`.
+
+## Releases
+
+Push a tag; [`.github/workflows/piobridge-release.yml`](../../.github/workflows/piobridge-release.yml) does the rest:
+
+```sh
+git tag piobridge-v0.2.0 && git push origin piobridge-v0.2.0
+```
+
+It runs vet and the tests, builds the exe with the version stamped in, builds the installer with Inno Setup
+(`installer/PioBridge.iss`) on a Windows runner and publishes a release with `PioBridge-Setup-X.Y.Z.exe`, its
+`.sha256` and `PioBridge-Setup.exe` (same file, fixed name for the download link). Versions are `X.Y.Z` and must
+go up; drafts and pre-releases are ignored by the updater.
 
 ## Use
 
-1. Run `dist\PioBridge.exe`. The first time, SmartScreen says "Windows protected your PC": *More info* →
-   *Run anyway*. An icon appears in the tray (next to the clock, maybe under ^).
+1. Start PioBridge from the Start menu (it also starts with Windows). An icon appears in the tray (next to the
+   clock, maybe under ^).
 2. Icon: **green** ready · **amber** working · **red** error · **grey** PioSOLVER not found.
    Hover it for the loaded save; click it for the menu:
    - status page
    - solves folder
    - restart solver
+   - check for updates
    - start with Windows
    - quit
 3. Status page: `http://127.0.0.1:7878/` shows the state, recent requests, the log and the settings.
@@ -136,7 +173,9 @@ Errors: `pt4_not_configured`, `pt4_error` (with the database's message).
 | `internal/upi/` | UPI client: start (hidden, job object), `set_end_string`, one command at a time, `show_node` parsing |
 | `internal/bridge/` | config, solver manager (start on demand, reload on change, retry once after a crash, idle stop), HTTP API, status page |
 | `internal/pt4/` | PokerTracker 4: PostgreSQL client, hand loading and cache, stat catalogue, check against `cash_cache` |
-| `internal/tray/`, `internal/winutil/` | tray icon and menu; single instance, start with Windows, open URL / folder |
+| `internal/tray/`, `internal/winutil/` | tray icon and menu; single instance, start with Windows, open URL / folder, run the installer |
+| `internal/update/` | finds the newest `piobridge-v*` release, downloads and checks its installer |
+| `installer/` | Inno Setup script for the per-user installer |
 | `testdata/pt4_fixture.sql` | four hands with known stats for the PT4 integration test |
 | `testdata/` | real solver transcripts (`probe-8h5d3d*.txt`, licence line redacted) + `replay_pio.py` that replays them + `fake_pio.py` |
 

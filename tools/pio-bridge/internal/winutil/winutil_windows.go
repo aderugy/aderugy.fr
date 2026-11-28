@@ -60,6 +60,12 @@ func SetAutostart(name string, on bool) error {
 	return k.SetStringValue(name, `"`+exe+`"`)
 }
 
+// RunInstaller starts an Inno Setup installer silently, logging to logPath,
+// and does not wait for it.
+func RunInstaller(path, logPath string) error {
+	return exec.Command(path, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/LOG="+logPath).Start()
+}
+
 // OpenURL opens a URL in the default browser.
 func OpenURL(u string) error {
 	return exec.Command("rundll32", "url.dll,FileProtocolHandler", u).Start()
