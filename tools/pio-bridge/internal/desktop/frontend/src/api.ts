@@ -4,6 +4,8 @@
  * them to the Go side in-process.
  */
 
+import type { RangeRow } from "./ranges";
+
 export type Config = {
   pioPath: string;
   solvesDir: string;
@@ -12,6 +14,8 @@ export type Config = {
   idleMinutes: number;
   pt4: string;
   autoUpdate: boolean;
+  supabaseUrl: string;
+  supabaseKey: string;
 };
 
 export type AppConfig = {
@@ -32,6 +36,7 @@ export type BridgeStatus = {
 };
 
 export class ApiError extends Error {}
+export class SignedOutError extends ApiError {}
 
 async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
   let res: Response;
@@ -60,15 +65,19 @@ export const api = {
   setAutostart: (on: boolean) => req<{ on: boolean }>("POST", "/app/autostart", { on }),
   openSolves: () => req<{ ok: boolean }>("POST", "/app/open-solves"),
   openData: () => req<{ ok: boolean }>("POST", "/app/open-data"),
-  /** The imported ranges file as text, or null when there is none. */
-  ranges: async (): Promise<string | null> => {
+  /** Signed in to aderugy.fr? */
+  account: () => req<{ signedIn: boolean; email?: string }>("GET", "/app/account"),
+  /** Opens the browser on the sign-in page; Settings polls account() after. */
+  login: () => req<{ url: string; opened: boolean }>("POST", "/app/login"),
+  logout: () => req<{ signedIn: boolean }>("POST", "/app/logout"),
+  /** The user's ranges (poker_ranges rows). Throws SignedOutError when not signed in. */
+  ranges: async (): Promise<RangeRow[]> => {
     const res = await fetch("/app/ranges", { cache: "no-store" });
-    if (res.status === 404) return null;
-    if (!res.ok) throw new ApiError(`PioBridge answered ${res.status}`);
-    return res.text();
+    const body = (await res.json().catch(() => null)) as (RangeRow[] & { error?: string; message?: string }) | null;
+    if (res.status === 401) throw new SignedOutError(body?.message ?? "Not signed in");
+    if (!res.ok || !Array.isArray(body)) throw new ApiError(body?.message ?? `PioBridge answered ${res.status}`);
+    return body;
   },
-  saveRanges: (text: string) => req<{ bytes: number }>("PUT", "/app/ranges", text),
-  deleteRanges: () => req<{ ok: boolean }>("DELETE", "/app/ranges"),
 };
 
 /** localStorage, never throwing (the webview's storage can be unavailable). */

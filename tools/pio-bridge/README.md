@@ -6,10 +6,10 @@ The poker desktop app for Windows, and the local bridge between aderugy.fr and P
   - **HUD**: the site's /poker/hud (PT4 players, pinned table, notes), same components.
   - **Odds**: the site's pot odds / fold equity calculator. Rake presets are a copy of the site's
     (`internal/desktop/frontend/src/rake-profiles.json`, refreshed by hand when they change).
-  - **Ranges**: preflop charts — hero's position, villain's, then the situations the imported file has for that pair
-    (RFI, vs open, vs 3bet…) on a 13×13 grid. The file is imported from the page and kept in
-    `%APPDATA%\PioBridge\ranges.json`. Its format is provisional (`src/ranges.ts`), until the real ranges file
-    gets its adapter.
+  - **Ranges**: preflop charts — hero's position, villain's, then the situations there are for that pair
+    (open, vs open, vs 3bet, vs 4bet, vs all-in) on a 13×13 grid, every action's frequency per hand. The ranges are
+    the user's own, on aderugy.fr (table `poker_ranges`, private to each account): the window signs in to
+    aderugy.fr to read them (Settings → *Sign in with Google*). See *aderugy.fr account* below.
   - **Settings**: what the status page held — solver and PT4 state, updates, start with Windows, settings, recent
     requests, log.
 - **Bridge**: the site asks it for a Decision of a `.cfr` save (strategy, range, equity, EV and EV per action)
@@ -168,6 +168,23 @@ but drops inline formatting — `rich: true` warns about it. A new note takes `m
 `LOCK TABLE notes IN EXCLUSIVE MODE`; every save moves `date_note`, which is the version checked against `expected`.
 
 Errors: `pt4_not_configured`, `pt4_error` (with the database's message).
+
+## aderugy.fr account (the Ranges page)
+
+The window signs in to aderugy.fr like the site does — Google, through Supabase — but in the default browser, since
+Google refuses sign-in inside an embedded webview (`internal/account`):
+
+1. *Sign in with Google* opens `…supabase.co/auth/v1/authorize?provider=google&redirect_to=http://127.0.0.1:7878/auth/callback`
+   with a PKCE challenge.
+2. After Google, Supabase sends the browser back to the bridge's `/auth/callback` with a code, which the bridge
+   exchanges (with the verifier only it has) for a session, kept in `%APPDATA%\PioBridge\account.json` and
+   refreshed on its own.
+3. `GET /app/ranges` reads `poker_ranges` through PostgREST with that session: row level security returns the
+   user's rows only.
+
+**One-time Supabase setting**: *Authentication → URL Configuration → Redirect URLs* must list
+`http://127.0.0.1:7878/auth/callback` (with another port if the bridge's port was changed). Without it Supabase
+sends the browser to the Site URL instead and the window never gets signed in.
 
 ## Security
 

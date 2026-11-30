@@ -53,6 +53,8 @@ func (a *App) Handler() http.Handler {
 	// A second PioBridge.exe started by the user asks this one to show its
 	// window. No browser can send it: their cross-site POSTs carry an Origin.
 	mux.HandleFunc("POST /app/show", a.noOrigin(a.showWindow))
+	// Supabase sends the browser back here after signing in (account.go).
+	mux.HandleFunc("GET /auth/callback", a.authCallback)
 	return a.guard(mux)
 }
 

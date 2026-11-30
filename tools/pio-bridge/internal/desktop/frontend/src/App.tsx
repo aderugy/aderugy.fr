@@ -83,7 +83,7 @@ export function App() {
       </div>
 
       <div className={page === "ranges" ? "min-h-0 flex-1 overflow-hidden" : "hidden"}>
-        <RangesPage />
+        <RangesPage active={page === "ranges"} onSignIn={() => go("settings")} />
       </div>
 
       <div className={page === "settings" ? "min-h-0 flex-1 overflow-y-auto" : "hidden"}>

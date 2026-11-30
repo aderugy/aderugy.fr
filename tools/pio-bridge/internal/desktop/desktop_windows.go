@@ -62,6 +62,7 @@ func Run(app *bridge.App, background bool) error {
 	}
 
 	app.SetWindow(func() { go show() }, visible.Load)
+	app.SetOpener(winutil.OpenURL) // signing in to aderugy.fr happens in the browser
 	app.SetInstaller(func(installer string) error {
 		logPath := filepath.Join(bridge.DataDir(), "update-install.log")
 		if err := winutil.RunInstaller(installer, logPath, visible.Load()); err != nil {

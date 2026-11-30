@@ -1,35 +1,49 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { GRID_HANDS } from "@/lib/solver/cards";
-import { api, load, store } from "../api";
-import { handCount, parseRanges, rangeShare, type RangeBook, type RangeChart } from "../ranges";
+import { api, load, SignedOutError, store } from "../api";
+import { buildBook, handCount, rangeShare, type RangeBook, type RangeChart } from "../ranges";
 
 const PICK_KEY = "piobridge.ranges.pick";
 const NONE = "—";
 
-type Pick = { hero: string; villain: string; situation: string };
+type Pick = { collection: string; hero: string; villain: string; situation: string };
 
 /**
- * Preflop charts: hero's position, villain's (— for an unopened pot), then
- * the situations the file has for that pair (RFI, vs open, vs 3bet…). The
- * grid shows every action's frequency per hand.
+ * Preflop charts from the user's ranges on aderugy.fr: hero's position,
+ * villain's (None for an open), then the situations there are for that pair
+ * (vs open, vs 3bet…). The grid shows every action's frequency per hand.
  */
-export function RangesPage() {
+export function RangesPage({ active, onSignIn }: { active: boolean; onSignIn: () => void }) {
   const [book, setBook] = useState<RangeBook | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [signedOut, setSignedOut] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [pick, setPick] = useState<Pick>(() => load(PICK_KEY, { hero: "BTN", villain: NONE, situation: "" }));
+  const [pick, setPick] = useState<Pick>(() =>
+    load(PICK_KEY, { collection: "", hero: "BTN", villain: NONE, situation: "" }),
+  );
   const [hover, setHover] = useState<string | null>(null);
-  const file = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
-    api
-      .ranges()
-      .then((text) => {
-        if (text !== null) setBook(parseRanges(text));
-      })
-      .catch((e) => setError((e as Error).message))
-      .finally(() => setLoading(false));
+  const fetchRanges = useCallback(async () => {
+    setLoading(true);
+    try {
+      setBook(buildBook(await api.ranges()));
+      setSignedOut(false);
+      setError(null);
+    } catch (e) {
+      if (e instanceof SignedOutError) setSignedOut(true);
+      else setError((e as Error).message);
+    } finally {
+      setLoading(false);
+    }
   }, []);
+
+  // Loaded when the page is first shown, and again after signing in.
+  const [loaded, setLoaded] = useState(false);
+  useEffect(() => {
+    if (!active || (loaded && !signedOut)) return;
+    setLoaded(true);
+    fetchRanges();
+  }, [active, loaded, signedOut, fetchRanges]);
 
   const choose = (p: Partial<Pick>) =>
     setPick((cur) => {
@@ -38,77 +52,72 @@ export function RangesPage() {
       return next;
     });
 
-  const importFile = async (f: File) => {
-    const text = await f.text();
-    try {
-      const b = parseRanges(text); // refuse a file the page can't read
-      await api.saveRanges(text);
-      setBook(b);
-      setError(null);
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  };
+  const collection = book?.collections.includes(pick.collection) ? pick.collection : (book?.collections[0] ?? "");
+  const inCollection = useMemo(() => book?.charts.filter((c) => c.collection === collection) ?? [], [book, collection]);
 
   const villains = useMemo(() => {
-    if (!book) return [];
-    const vs = new Set(book.charts.filter((c) => c.hero === pick.hero).map((c) => c.villain ?? NONE));
-    return [NONE, ...book.positions].filter((p) => vs.has(p));
-  }, [book, pick.hero]);
+    const vs = new Set(inCollection.filter((c) => c.hero === pick.hero).map((c) => c.villain ?? NONE));
+    return [NONE, ...(book?.positions ?? [])].filter((p) => vs.has(p));
+  }, [book, inCollection, pick.hero]);
 
-  const situations = useMemo(
-    () =>
-      book?.charts.filter((c) => c.hero === pick.hero && (c.villain ?? NONE) === pick.villain).map((c) => c.situation) ??
-      [],
-    [book, pick.hero, pick.villain],
+  const charts = useMemo(
+    () => inCollection.filter((c) => c.hero === pick.hero && (c.villain ?? NONE) === pick.villain),
+    [inCollection, pick.hero, pick.villain],
   );
+  const chart: RangeChart | undefined = charts.find((c) => c.situation === pick.situation) ?? charts[0];
 
-  const chart: RangeChart | undefined = useMemo(() => {
-    if (!book) return undefined;
-    const list = book.charts.filter((c) => c.hero === pick.hero && (c.villain ?? NONE) === pick.villain);
-    return list.find((c) => c.situation === pick.situation) ?? list[0];
-  }, [book, pick]);
+  const heroes = useMemo(() => new Set(inCollection.map((c) => c.hero)), [inCollection]);
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-4 overflow-y-auto px-6 py-5">
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="text-lg font-semibold tracking-tight">Ranges</h1>
-        <div className="ml-auto flex items-center gap-2">
-          <input
-            ref={file}
-            type="file"
-            accept=".json,.txt,application/json,text/plain"
-            className="hidden"
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              if (f) importFile(f);
-              e.target.value = "";
-            }}
-          />
-          <button
-            type="button"
-            onClick={() => file.current?.click()}
-            className="rounded-md border border-line px-3 py-1.5 text-sm hover:bg-inset"
-          >
-            {book ? "Replace ranges file…" : "Import ranges file…"}
-          </button>
-        </div>
+        {book && book.collections.length > 1 && (
+          <div className="flex gap-2">
+            {book.collections.map((c) => (
+              <Chip key={c} active={c === collection} onClick={() => choose({ collection: c })}>
+                {c}
+              </Chip>
+            ))}
+          </div>
+        )}
+        {book && book.collections.length === 1 && <span className="text-sm text-muted">{collection}</span>}
+        <button
+          type="button"
+          onClick={fetchRanges}
+          className="ml-auto rounded-md border border-line px-3 py-1.5 text-sm hover:bg-inset"
+        >
+          Reload
+        </button>
       </div>
 
       {error && <p className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm">{error}</p>}
 
-      {loading ? (
+      {signedOut ? (
+        <div className="max-w-md rounded-xl border border-line bg-surface p-4 text-sm">
+          <p>Your ranges are on aderugy.fr, visible to you only. Sign in to see them here.</p>
+          <button
+            type="button"
+            onClick={onSignIn}
+            className="mt-3 rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-white"
+          >
+            Sign in in Settings
+          </button>
+        </div>
+      ) : loading && !book ? (
         <p className="text-sm text-muted">Loading…</p>
-      ) : !book ? (
-        <p className="text-sm text-muted">No ranges yet: import your ranges file.</p>
+      ) : !book || book.charts.length === 0 ? (
+        <p className="text-sm text-muted">No ranges on your aderugy.fr account yet.</p>
       ) : (
         <>
           <Row label="Hero">
-            {book.positions.map((p) => (
-              <Chip key={p} active={pick.hero === p} onClick={() => choose({ hero: p })}>
-                {p}
-              </Chip>
-            ))}
+            {book.positions
+              .filter((p) => heroes.has(p))
+              .map((p) => (
+                <Chip key={p} active={pick.hero === p} onClick={() => choose({ hero: p })}>
+                  {p}
+                </Chip>
+              ))}
           </Row>
           <Row label="Villain">
             {[NONE, ...book.positions]
@@ -124,18 +133,21 @@ export function RangesPage() {
                 </Chip>
               ))}
           </Row>
-          {situations.length > 1 && (
+          {charts.length > 1 && (
             <Row label="Situation">
-              {situations.map((s) => (
-                <Chip key={s} active={chart?.situation === s} onClick={() => choose({ situation: s })}>
-                  {s}
+              {charts.map((c) => (
+                <Chip key={c.situation} active={chart?.situation === c.situation} onClick={() => choose({ situation: c.situation })}>
+                  {c.situation}
                 </Chip>
               ))}
             </Row>
           )}
 
           {!chart ? (
-            <p className="text-sm text-muted">No chart for {pick.hero}{pick.villain !== NONE ? ` vs ${pick.villain}` : ""}.</p>
+            <p className="text-sm text-muted">
+              No range for {pick.hero}
+              {pick.villain !== NONE ? ` vs ${pick.villain}` : " (open)"}.
+            </p>
           ) : (
             <div className="flex flex-wrap items-start gap-6">
               <Grid chart={chart} onHover={setHover} />
@@ -192,17 +204,14 @@ function Grid({ chart, onHover }: { chart: RangeChart; onHover: (h: string | nul
     >
       {GRID_HANDS.map((hand) => {
         const parts = chart.actions.map((a) => ({ color: a.color, f: a.hands.get(hand) ?? 0 })).filter((p) => p.f > 0);
-        const total = Math.min(1, parts.reduce((s, p) => s + p.f, 0));
+        const sum = parts.reduce((s, p) => s + p.f, 0);
+        const total = Math.min(1, sum);
         return (
-          <div
-            key={hand}
-            className="relative aspect-square bg-background"
-            onMouseEnter={() => onHover(hand)}
-          >
+          <div key={hand} className="relative aspect-square bg-background" onMouseEnter={() => onHover(hand)}>
             {total > 0 && (
               <span className="absolute inset-x-0 bottom-0 flex" style={{ height: `${total * 100}%` }}>
                 {parts.map((p, i) => (
-                  <span key={i} style={{ width: `${(p.f / total) * 100}%`, backgroundColor: p.color }} />
+                  <span key={i} style={{ width: `${(p.f / sum) * 100}%`, backgroundColor: p.color }} />
                 ))}
               </span>
             )}
@@ -238,9 +247,7 @@ function Legend({ chart, hover }: { chart: RangeChart; hover: string | null }) {
                 {a.name}
               </td>
               <td className="py-0.5 pr-3 text-right tabular-nums">{pct(rangeShare(a.hands))}</td>
-              <td className="py-0.5 text-right tabular-nums text-muted">
-                {hover ? pct(a.hands.get(hover) ?? 0) : ""}
-              </td>
+              <td className="py-0.5 text-right tabular-nums text-muted">{hover ? pct(a.hands.get(hover) ?? 0) : ""}</td>
             </tr>
           ))}
         </tbody>

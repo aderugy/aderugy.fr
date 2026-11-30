@@ -61,22 +61,34 @@ func TestAppHandlerConfig(t *testing.T) {
 	}
 }
 
-func TestAppHandlerRanges(t *testing.T) {
+func TestAppHandlerSignedOut(t *testing.T) {
 	a := newWindowApp(t)
-	if code, _ := appDo(t, a, "GET", "/app/ranges", ""); code != 404 {
-		t.Fatalf("no ranges yet: want 404, got %d", code)
+	code, body := appDo(t, a, "GET", "/app/account", "")
+	if code != 200 || body["signedIn"] != false {
+		t.Fatalf("account: %d %v", code, body)
 	}
-	if code, _ := appDo(t, a, "PUT", "/app/ranges", `{"x":1}`); code != 200 {
-		t.Fatalf("PUT: %d", code)
+	if code, body = appDo(t, a, "GET", "/app/ranges", ""); code != 401 || body["error"] != "signed_out" {
+		t.Fatalf("ranges signed out: %d %v", code, body)
 	}
-	req := httptest.NewRequest("GET", "/app/ranges", nil)
+	opened := ""
+	a.SetOpener(func(u string) error { opened = u; return nil })
+	code, body = appDo(t, a, "POST", "/app/login", "")
+	if code != 200 || body["opened"] != true || !strings.Contains(opened, "/auth/v1/authorize?") ||
+		!strings.Contains(opened, "code_challenge_method=s256") ||
+		!strings.Contains(opened, "redirect_to=http%3A%2F%2F127.0.0.1%3A7878%2Fauth%2Fcallback") {
+		t.Fatalf("login: %d %v %s", code, body, opened)
+	}
+}
+
+// A callback nobody started is refused, and doesn't sign in.
+func TestAuthCallbackUnexpected(t *testing.T) {
+	a := newWindowApp(t)
+	req := httptest.NewRequest("GET", "/auth/callback?code=abc", nil)
+	req.Host = "127.0.0.1:7878"
 	rec := httptest.NewRecorder()
-	a.AppHandler().ServeHTTP(rec, req)
-	if rec.Code != 200 || rec.Body.String() != `{"x":1}` {
-		t.Fatalf("GET: %d %q", rec.Code, rec.Body.String())
-	}
-	if code, _ := appDo(t, a, "DELETE", "/app/ranges", ""); code != 200 {
-		t.Fatalf("DELETE: %d", code)
+	a.Handler().ServeHTTP(rec, req)
+	if rec.Code != 400 || a.acct.Status().SignedIn {
+		t.Fatalf("unexpected callback: %d", rec.Code)
 	}
 }
 
