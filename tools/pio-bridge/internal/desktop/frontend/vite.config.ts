@@ -1,4 +1,3 @@
-import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
@@ -10,18 +9,9 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const site = path.resolve(here, "../../../../../src");
 
 export default defineConfig({
-  plugins: [
-    react(),
-    tailwindcss(),
-    {
-      // dist/ is embedded by Go (//go:embed all:frontend/dist), which needs
-      // the folder to exist before the first build: keep its placeholder.
-      name: "keep-gitkeep",
-      closeBundle() {
-        fs.writeFileSync(path.join(here, "dist/.gitkeep"), "");
-      },
-    },
-  ],
+  // dist/ is embedded in the exe (//go:embed all:frontend/dist): build it
+  // before any Windows go build or vet.
+  plugins: [react(), tailwindcss()],
   resolve: {
     alias: [
       { find: /^@\//, replacement: site + "/" },
