@@ -310,7 +310,7 @@ export function HudView() {
       </aside>
 
       {/* HUD */}
-      <main className="relative min-h-0 min-w-0 flex-1 overflow-y-auto p-3 sm:p-5">
+      <main className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto p-3 sm:p-5 lg:overflow-hidden">
         {/* Filters live in a menu: the HUD keeps the space while playing. */}
         <div className="absolute right-3 top-3 z-40 sm:right-5 sm:top-4">
           <FiltersMenu filters={filters} limits={limits} onChange={setFilters} onReload={reload} />
@@ -318,7 +318,7 @@ export function HudView() {
         <BridgeState status={status} error={error} />
 
         {currentPin ? (
-          <section>
+          <section className="flex flex-col lg:min-h-0 lg:flex-1">
             <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 pr-12">
               <h1 className="text-lg font-semibold tracking-tight">{currentPin.name}</h1>
               <span className="text-xs text-muted">{currentPin.site}</span>
@@ -331,9 +331,10 @@ export function HudView() {
               )}
               {(loading || (current && current.key !== key)) && <span className="text-xs text-accent">updating…</span>}
             </div>
-            {/* Two columns: the HUD (⅔) and the notes (⅓, kept in view). */}
-            <div className="mt-3 grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-              <div className="min-w-0">
+            {/* Two columns filling the page: the HUD (⅔, scrolls on its own) and the
+                notes (⅓, full height). */}
+            <div className="mt-3 grid gap-4 lg:min-h-0 lg:flex-1 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+              <div className="min-w-0 lg:min-h-0 lg:overflow-y-auto">
                 {current?.hud.error ? (
                   <p className="text-sm text-red-600">{current.hud.error}</p>
                 ) : !current ? (
@@ -377,9 +378,9 @@ export function HudView() {
               </div>
               {/* One box per pinned player, inactive ones hidden: a note being
                   typed survives switching players. */}
-              <aside className="min-w-0 lg:sticky lg:top-0 lg:max-h-[calc(100dvh-7rem)] lg:self-start lg:overflow-y-auto">
+              <aside className="min-w-0 lg:min-h-0">
                 {pins.map((p) => (
-                  <div key={p.id} hidden={p.id !== selected}>
+                  <div key={p.id} hidden={p.id !== selected} className="lg:h-full">
                     <NotesBox
                       player={p.id}
                       note={notes[p.id]}
