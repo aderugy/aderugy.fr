@@ -14,3 +14,12 @@ body,
 body {
   overflow: hidden;
 }
+
+/* A window, not a page: no scrollbars anywhere (what scrolls still scrolls
+   with the wheel or the trackpad). */
+* {
+  scrollbar-width: none;
+}
+*::-webkit-scrollbar {
+  display: none;
+}

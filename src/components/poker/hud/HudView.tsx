@@ -59,7 +59,13 @@ const filterKey = (f: HudFilters) => JSON.stringify(f);
  * for the current filters and kept here, so clicking a player only re-renders;
  * the bridge is polled for new hands and the pinned HUDs refresh on their own.
  */
-export function HudView() {
+export function HudView({ dense = false }: {
+  /**
+   * PioBridge's window: a narrower player list without the stats recap, with
+   * bigger names, so more players fit; tighter padding around the HUD.
+   */
+  dense?: boolean;
+} = {}) {
   // Rendered in the browser only (HudClient, ssr: false): the stored state is
   // read in the initial render.
   const [pins, setPins] = useState<Pt4Player[]>(() => load(STORE.pins, []));
@@ -274,11 +280,21 @@ export function HudView() {
   return (
     <div className="flex h-full flex-col lg:flex-row">
       {/* Players */}
-      <aside className="flex shrink-0 flex-col border-b border-line lg:w-72 lg:border-b-0 lg:border-r">
-        <div className="p-3">
+      <aside
+        className={[
+          "flex shrink-0 flex-col border-b border-line lg:border-b-0 lg:border-r",
+          dense ? "lg:w-52" : "lg:w-72",
+        ].join(" ")}
+      >
+        <div className={dense ? "p-2" : "p-3"}>
           <PlayerSearch inputRef={searchRef} disabled={!connected} pinned={ids} onPick={pin} />
         </div>
-        <ul className="flex gap-1 overflow-x-auto px-3 pb-3 lg:min-h-0 lg:flex-1 lg:flex-col lg:overflow-y-auto">
+        <ul
+          className={[
+            "flex overflow-x-auto lg:min-h-0 lg:flex-1 lg:flex-col lg:overflow-y-auto",
+            dense ? "gap-0.5 px-2 pb-2" : "gap-1 px-3 pb-3",
+          ].join(" ")}
+        >
           {pins.length === 0 && (
             <li className="text-xs text-muted">Search a player and press Enter to add him to the table.</li>
           )}
@@ -287,6 +303,7 @@ export function HudView() {
               key={p.id}
               index={i}
               player={p}
+              dense={dense}
               hud={huds[p.id]?.hud}
               note={notes[p.id]}
               active={p.id === selected}
@@ -310,9 +327,14 @@ export function HudView() {
       </aside>
 
       {/* HUD */}
-      <main className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto p-3 sm:p-5 lg:overflow-hidden">
+      <main
+        className={[
+          "relative flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto lg:overflow-hidden",
+          dense ? "p-3" : "p-3 sm:p-5",
+        ].join(" ")}
+      >
         {/* Filters live in a menu: the HUD keeps the space while playing. */}
-        <div className="absolute right-3 top-3 z-40 sm:right-5 sm:top-4">
+        <div className={dense ? "absolute right-3 top-3 z-40" : "absolute right-3 top-3 z-40 sm:right-5 sm:top-4"}>
           <FiltersMenu filters={filters} limits={limits} onChange={setFilters} onReload={reload} />
         </div>
         <BridgeState status={status} error={error} />
@@ -320,7 +342,9 @@ export function HudView() {
         {currentPin ? (
           <section className="flex flex-col lg:min-h-0 lg:flex-1">
             <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 pr-12">
-              <h1 className="text-lg font-semibold tracking-tight">{currentPin.name}</h1>
+              <h1 className={dense ? "text-base font-semibold tracking-tight" : "text-lg font-semibold tracking-tight"}>
+                {currentPin.name}
+              </h1>
               <span className="text-xs text-muted">{currentPin.site}</span>
               {current && (
                 <span className="text-xs text-muted">
@@ -407,6 +431,7 @@ export function HudView() {
 function PinnedPlayer({
   index,
   player,
+  dense,
   hud,
   note,
   active,
@@ -415,6 +440,8 @@ function PinnedPlayer({
 }: {
   index: number;
   player: Pt4Player;
+  /** Name only, bigger: no stats recap. */
+  dense: boolean;
   hud: PlayerHud | undefined;
   note: Pt4Note | undefined;
   active: boolean;
@@ -427,14 +454,17 @@ function PinnedPlayer({
   return (
     <li
       className={[
-        "group flex min-w-44 shrink-0 items-center gap-2 rounded-lg border px-2.5 py-1.5 lg:min-w-0",
+        "group flex min-w-44 shrink-0 items-center gap-2 rounded-lg border lg:min-w-0",
+        dense ? "px-2 py-1" : "px-2.5 py-1.5",
         active ? "border-accent bg-accent/10" : "border-transparent hover:bg-surface",
       ].join(" ")}
     >
       <button type="button" onClick={onSelect} className="min-w-0 flex-1 text-left">
         <span className="flex items-baseline gap-1.5">
           {index < 9 && <span className="text-[10px] text-muted">{index + 1}</span>}
-          <span className="truncate text-sm font-medium">{player.name}</span>
+          <span className={["truncate font-medium", dense ? "text-base leading-snug" : "text-sm"].join(" ")}>
+            {player.name}
+          </span>
           {note && noteColor(note.color) && (
             <span
               title={noteColor(note.color)!.name}
@@ -448,9 +478,11 @@ function PinnedPlayer({
             </span>
           )}
         </span>
-        <span className="block font-mono text-[11px] tabular-nums text-muted">
-          {hud?.error ? "error" : hud ? `${quick.join(" / ")} · ${shortCount(hud.total)}` : "…"}
-        </span>
+        {!dense && (
+          <span className="block font-mono text-[11px] tabular-nums text-muted">
+            {hud?.error ? "error" : hud ? `${quick.join(" / ")} · ${shortCount(hud.total)}` : "…"}
+          </span>
+        )}
       </button>
       <button
         type="button"
