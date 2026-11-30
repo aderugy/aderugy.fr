@@ -10,7 +10,7 @@ import (
 	"aderugy.fr/pio-bridge/internal/bridge"
 )
 
-func run(app *bridge.App) {
+func run(app *bridge.App, _ bool) {
 	if err := app.Listen(); err != nil {
 		app.Logf("%v", err)
 		os.Exit(1)

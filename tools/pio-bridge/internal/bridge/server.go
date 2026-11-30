@@ -44,6 +44,20 @@ import (
 // Only GET requests from the site: they need no CORS preflight.
 func (a *App) Handler() http.Handler {
 	mux := http.NewServeMux()
+	a.apiRoutes(mux)
+	mux.HandleFunc("GET /api/status", a.sameOrigin(a.statusJSON))
+	mux.HandleFunc("GET /{$}", a.sameOrigin(a.statusPage))
+	mux.HandleFunc("POST /settings", a.sameOrigin(a.formGuard(a.saveSettings)))
+	mux.HandleFunc("POST /restart", a.sameOrigin(a.formGuard(a.restart)))
+	mux.HandleFunc("POST /update", a.sameOrigin(a.formGuard(a.checkUpdate)))
+	// A second PioBridge.exe started by the user asks this one to show its
+	// window. No browser can send it: their cross-site POSTs carry an Origin.
+	mux.HandleFunc("POST /app/show", a.noOrigin(a.showWindow))
+	return a.guard(mux)
+}
+
+// apiRoutes: what the site and the desktop window both use.
+func (a *App) apiRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/health", a.health)
 	mux.HandleFunc("GET /api/files", a.files)
 	mux.HandleFunc("GET /api/tree", a.tree)
@@ -61,12 +75,6 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("POST /pt4/notes", a.pt4SaveNote)
 	mux.HandleFunc("POST /pt4/reload", a.pt4Reload)
 	mux.HandleFunc("GET /pt4/autonotes", a.pt4AutoNotes)
-	mux.HandleFunc("GET /api/status", a.sameOrigin(a.statusJSON))
-	mux.HandleFunc("GET /{$}", a.sameOrigin(a.statusPage))
-	mux.HandleFunc("POST /settings", a.sameOrigin(a.formGuard(a.saveSettings)))
-	mux.HandleFunc("POST /restart", a.sameOrigin(a.formGuard(a.restart)))
-	mux.HandleFunc("POST /update", a.sameOrigin(a.formGuard(a.checkUpdate)))
-	return a.guard(mux)
 }
 
 /* ---------------------------------------------------------------- guards */

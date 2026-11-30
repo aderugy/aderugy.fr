@@ -1,7 +1,24 @@
 # PioBridge
 
-Local Windows bridge between aderugy.fr and PioSOLVER. The site asks it for a Decision of a `.cfr` save
-(strategy, range, equity, EV and EV per action) instead of a CSV pasted from PioViewer.
+The poker desktop app for Windows, and the local bridge between aderugy.fr and PioSOLVER / PokerTracker 4.
+
+- **Window** (Wails, WebView2): four pages, Ctrl+1…4.
+  - **HUD**: the site's /poker/hud (PT4 players, pinned table, notes), same components.
+  - **Odds**: the site's pot odds / fold equity calculator. Rake presets are a copy of the site's
+    (`internal/desktop/frontend/src/rake-profiles.json`, refreshed by hand when they change).
+  - **Ranges**: preflop charts — hero's position, villain's, then the situations the imported file has for that pair
+    (RFI, vs open, vs 3bet…) on a 13×13 grid. The file is imported from the page and kept in
+    `%APPDATA%\PioBridge\ranges.json`. Its format is provisional (`src/ranges.ts`), until the real ranges file
+    gets its adapter.
+  - **Settings**: what the status page held — solver and PT4 state, updates, start with Windows, settings, recent
+    requests, log.
+- **Bridge**: the site asks it for a Decision of a `.cfr` save (strategy, range, equity, EV and EV per action)
+  instead of a CSV pasted from PioViewer, and for PT4 HUDs. It keeps answering on `http://127.0.0.1:7878` as before,
+  window open or not.
+
+Closing the window hides it in the tray; *Quit* in the tray menu quits. Started with Windows, it opens in the tray
+only (`--background`).
+
 Design and phase 0 results: project doc `poker/pio-bridge.md`.
 
 Go, one `.exe`, shipped as a per-user installer that keeps itself up to date. The bridge stays thin: it runs the solver and returns its data as is
@@ -45,19 +62,21 @@ go up; drafts and pre-releases are ignored by the updater.
 
 ## Use
 
-1. Start PioBridge from the Start menu (it also starts with Windows). An icon appears in the tray (next to the
-   clock, maybe under ^).
+1. Start PioBridge from the Start menu: the window opens, and an icon appears in the tray (next to the clock, maybe
+   under ^). Starting it again brings the running one's window to the front.
 2. Icon: **green** ready · **amber** working · **red** error · **grey** PioSOLVER not found.
    Hover it for the loaded save; click it for the menu:
-   - status page
+   - open PioBridge (the window)
    - solves folder
    - restart solver
    - check for updates
    - start with Windows
    - quit
-3. Status page: `http://127.0.0.1:7878/` shows the state, recent requests, the log and the settings.
+3. Settings page of the window (or the old status page, `http://127.0.0.1:7878/` in a browser): state, recent
+   requests, the log and the settings.
    - Config: `%APPDATA%\PioBridge\config.json`.
    - Log: `%APPDATA%\PioBridge\bridge.log`.
+   - The window's own storage (HUD table, pinned players, page): `%APPDATA%\PioBridge\webview`.
    - Defaults: `D:\Programs\PioSOLVER\PioSOLVER3-edge.exe`, `D:\Poker\Solvers`, port 7878, allowed sites
      `https://aderugy.fr`, `https://www.aderugy.fr`, `http://localhost:3000`, solver stopped after 15 min idle.
 4. The first time aderugy.fr calls the bridge, Chrome asks to let the site reach apps on this computer: allow.
@@ -159,6 +178,10 @@ Errors: `pt4_not_configured`, `pt4_error` (with the database's message).
 - Node ids limited to `r`, digits, `c`, `f`, `bN`, cards: nothing else reaches the solver.
 - No raw-command endpoint.
 - Status page and settings: same origin + per-run token.
+- The window doesn't use the network API: Wails's asset server hands its requests to the Go side in-process
+  (`bridge.AppHandler`), so its settings endpoints (`/app/*`) aren't on the port at all. The only `/app` route
+  there is `POST /app/show` (a second PioBridge.exe bringing the window up), refused to anything sending an
+  `Origin`, i.e. any browser.
 - PT4: read-only role and read-only sessions; the search text is quoted (and its `%` / `_` escaped), every other
   parameter is a number. The one write (`POST /pt4/notes`) needs JSON, so a browser sends a preflight the guard
   only answers for allowed sites; it touches only `notes`.
@@ -168,10 +191,12 @@ Errors: `pt4_not_configured`, `pt4_error` (with the database's message).
 
 | Path | What |
 |---|---|
-| `cmd/piobridge/` | the app (tray on Windows, headless elsewhere for tests) |
+| `cmd/piobridge/` | the app (window + tray on Windows, headless elsewhere for tests) |
+| `cmd/devwindow/` | the window's pages and API on `http://127.0.0.1:5180`, to work on them in a browser on any OS |
+| `internal/desktop/` | the window (Wails): `desktop_windows.go`, and `frontend/` (Vite + React + Tailwind, importing the site's `src/` as `@/`) |
 | `cmd/probe/` | PioProbe, the phase 0 recorder |
 | `internal/upi/` | UPI client: start (hidden, job object), `set_end_string`, one command at a time, `show_node` parsing |
-| `internal/bridge/` | config, solver manager (start on demand, reload on change, retry once after a crash, idle stop), HTTP API, status page |
+| `internal/bridge/` | config, solver manager (start on demand, reload on change, retry once after a crash, idle stop), HTTP API, status page, the window's API (`app_routes.go`) |
 | `internal/pt4/` | PokerTracker 4: PostgreSQL client, hand loading and cache, stat catalogue, check against `cash_cache` |
 | `internal/tray/`, `internal/winutil/` | tray icon and menu; single instance, start with Windows, open URL / folder, run the installer |
 | `internal/update/` | finds the newest `piobridge-v*` release, downloads and checks its installer |
@@ -181,8 +206,14 @@ Errors: `pt4_not_configured`, `pt4_error` (with the database's message).
 
 ## Build and test
 
-- `./build.sh` (Git Bash / WSL) or `.\build.ps1` (PowerShell): with Docker `golang:1.24`, it runs `go mod tidy`,
-  vet and tests, then builds both `.exe` into `dist/`.
+- `./build.sh` (Git Bash / WSL) or `.\build.ps1` (PowerShell): with Docker, `node:22` builds the window's pages,
+  then `golang:1.26` runs `go mod tidy`, vet and tests and builds both `.exe` into `dist/`. The exe needs
+  `-tags desktop,production` (Wails) and the pages built first (they are embedded).
+- Every push touching the bridge runs `.github/workflows/piobridge-ci.yml`, which keeps the built exe as the
+  `PioBridge-exe` artifact of the run: a way to try a branch before tagging a release (a `dev` build, it never
+  updates itself).
+- Working on the pages: `npm run build` in `internal/desktop/frontend`, then `go run ./cmd/devwindow` and open
+  `http://127.0.0.1:5180` (or `npm run dev` with devwindow running, for hot reload).
 - Tests: they drive the HTTP API against `testdata/replay_pio.py`, which replays the real solver's answers. They
   need `python3` and are skipped without it.
 - What they check:

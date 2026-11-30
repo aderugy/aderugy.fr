@@ -1,0 +1,90 @@
+/**
+ * The window's own endpoints (bridge.AppHandler + internal/desktop), on the
+ * page's origin. They are not on the network: Wails's asset server hands
+ * them to the Go side in-process.
+ */
+
+export type Config = {
+  pioPath: string;
+  solvesDir: string;
+  port: number;
+  allowedOrigins: string[];
+  idleMinutes: number;
+  pt4: string;
+  autoUpdate: boolean;
+};
+
+export type AppConfig = {
+  version: string;
+  config: Config;
+  configPath: string;
+  dataDir: string;
+  listenPort: number;
+};
+
+export type BridgeStatus = {
+  version: string;
+  status: { state: string; message?: string; file?: string; board?: string[]; pioVersion?: string; updated?: string };
+  requests: { time: string; method: string; path: string; origin?: string; app?: boolean; status: number; ms: number }[];
+  log: string[];
+  pt4: { configured: boolean; connected: boolean; database?: string; error?: string; maxHand: number; cachedPlayers: number };
+  update: { state: string; latest?: string; page?: string; message?: string; checked?: string };
+};
+
+export class ApiError extends Error {}
+
+async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(path, {
+      method,
+      cache: "no-store",
+      headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+      body: body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body),
+    });
+  } catch (e) {
+    throw new ApiError(String(e));
+  }
+  const data = (await res.json().catch(() => null)) as (T & { message?: string }) | null;
+  if (!res.ok || !data) throw new ApiError(data?.message ?? `PioBridge answered ${res.status}`);
+  return data;
+}
+
+export const api = {
+  config: () => req<AppConfig>("GET", "/app/config"),
+  saveConfig: (c: Config) => req<{ message: string; config: Config }>("POST", "/app/config", c),
+  status: () => req<BridgeStatus>("GET", "/api/status"),
+  restartSolver: () => req<{ message: string }>("POST", "/app/restart"),
+  checkUpdate: () => req<{ message: string }>("POST", "/app/update"),
+  autostart: () => req<{ on: boolean }>("GET", "/app/autostart"),
+  setAutostart: (on: boolean) => req<{ on: boolean }>("POST", "/app/autostart", { on }),
+  openSolves: () => req<{ ok: boolean }>("POST", "/app/open-solves"),
+  openData: () => req<{ ok: boolean }>("POST", "/app/open-data"),
+  /** The imported ranges file as text, or null when there is none. */
+  ranges: async (): Promise<string | null> => {
+    const res = await fetch("/app/ranges", { cache: "no-store" });
+    if (res.status === 404) return null;
+    if (!res.ok) throw new ApiError(`PioBridge answered ${res.status}`);
+    return res.text();
+  },
+  saveRanges: (text: string) => req<{ bytes: number }>("PUT", "/app/ranges", text),
+  deleteRanges: () => req<{ ok: boolean }>("DELETE", "/app/ranges"),
+};
+
+/** localStorage, never throwing (the webview's storage can be unavailable). */
+export function load<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+export function store(key: string, value: unknown) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // storage full or off: the choice just isn't remembered
+  }
+}

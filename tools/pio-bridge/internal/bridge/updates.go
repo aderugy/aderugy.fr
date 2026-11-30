@@ -197,6 +197,9 @@ func (a *App) quiet() bool {
 		if time.Since(q.Time) >= quietFor {
 			break
 		}
+		if q.App && !a.windowShown() {
+			continue // the window polls while hidden in the tray
+		}
 		if !isPing(q.Path) {
 			return false
 		}

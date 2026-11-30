@@ -1,4 +1,6 @@
 ; PioBridge installer (Inno Setup 6). Per-user: no admin rights, no UAC prompt.
+; PioBridge is a window (HUD, odds, ranges, settings) with a tray icon; it
+; needs the WebView2 runtime, which Windows 10 and 11 ship with.
 ;
 ; Built by .github/workflows/piobridge-release.yml:
 ;   ISCC.exe /DAppVersion=0.2.0 installer\PioBridge.iss
@@ -55,14 +57,15 @@ Name: "{autoprograms}\PioBridge"; Filename: "{app}\PioBridge.exe"
 
 [Registry]
 ; Same value the tray's "Start with Windows" writes (winutil.SetAutostart).
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "PioBridge"; ValueData: """{app}\PioBridge.exe"""; Tasks: autostart
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "PioBridge"; ValueData: """{app}\PioBridge.exe"" --background"; Tasks: autostart
 ; Removed on uninstall whether it came from the task or from the tray.
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "PioBridge"; Flags: uninsdeletevalue
 
 [Run]
 Filename: "{app}\PioBridge.exe"; Description: "Start PioBridge now"; Flags: nowait postinstall skipifsilent
-; Silent install = an auto-update: start the new version straight away.
-Filename: "{app}\PioBridge.exe"; Flags: nowait; Check: WizardSilent
+; Silent install = an auto-update: start the new version straight away, in
+; the tray unless the window was open (the bridge passes /PioArgs=…).
+Filename: "{app}\PioBridge.exe"; Parameters: "{param:PioArgs|--background}"; Flags: nowait; Check: WizardSilent
 
 [UninstallRun]
 Filename: "{sys}\taskkill.exe"; Parameters: "/IM PioBridge.exe /F"; Flags: runhidden; RunOnceId: "StopBridge"

@@ -1,5 +1,7 @@
-// PioBridge: local bridge between aderugy.fr and PioSOLVER.
-// Windows: a tray app (no console). Elsewhere: headless, for tests with a fake solver.
+// PioBridge: the poker desktop app (HUD, odds, ranges) and the local bridge
+// between aderugy.fr and PioSOLVER / PokerTracker 4.
+// Windows: a window and a tray icon (no console). Elsewhere: headless, for
+// tests with a fake solver.
 package main
 
 import (
@@ -18,6 +20,8 @@ var version = "dev"
 
 func main() {
 	cfgPath := flag.String("config", bridge.DefaultConfigPath(), "config file")
+	// Set by "Start with Windows": no window, only the tray icon.
+	background := flag.Bool("background", false, "start in the tray, without the window")
 	flag.Parse()
 
 	logPath := filepath.Join(bridge.DataDir(), "bridge.log")
@@ -33,7 +37,7 @@ func main() {
 	if err != nil {
 		app.Logf("config: %v (using defaults where needed)", err)
 	}
-	run(app)
+	run(app, *background)
 }
 
 // rotate keeps one previous log when the current one grows past max bytes.
