@@ -1,6 +1,9 @@
 #!/bin/sh
-# Builds dist/PioBridge.exe and dist/PioProbe.exe with Docker (no Go install needed).
+# Builds dist/PioBridge.exe and dist/PioProbe.exe with Docker (no Go or Node install needed).
 # From Git Bash / WSL:  ./build.sh      From PowerShell: .\build.ps1
+# The window's pages use the site's components (../../src), so the whole repo is mounted.
 set -e
 cd "$(dirname "$0")"
-docker run --rm -v "$PWD":/src -w /src golang:1.24 sh docker-build.sh
+REPO="$(cd ../.. && pwd)"
+docker run --rm -v "$REPO":/repo -w /repo/tools/pio-bridge/internal/desktop/frontend node:22 sh -c "npm ci && npm run build"
+docker run --rm -v "$REPO":/repo -w /repo/tools/pio-bridge golang:1.26 sh docker-build.sh

@@ -15,6 +15,8 @@ const eslintConfig = defineConfig([
     // Deno Edge Functions: different runtime, different globals. Linting them
     // with the Next config reports the app's rules against code it cannot see.
     "supabase/functions/**",
+    // PioBridge's window (Vite app with its own deps and tsconfig).
+    "tools/pio-bridge/internal/desktop/frontend/**",
   ]),
 ]);
 

@@ -5,6 +5,7 @@ package tray
 import (
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"fyne.io/systray"
@@ -24,12 +25,21 @@ var labels = map[bridge.State]string{
 	bridge.StatePioMissing: "PioSOLVER not found",
 }
 
-// Quit closes the tray; Run returns after the app has shut down.
+// Window is what the tray drives in the PioBridge window (internal/desktop).
+type Window struct {
+	Show func() // bring the window to the front
+	Quit func() // close the window and the app
+}
+
+// Quit removes the tray icon; Run returns.
 func Quit() { systray.Quit() }
 
-// Run shows the tray icon and blocks until Quit.
-func Run(app *bridge.App) {
-	systray.Run(func() { onReady(app) }, func() { app.Shutdown() })
+// Run shows the tray icon and blocks until Quit. It runs its own Win32
+// message loop, so it must be called on a goroutine of its own (the window
+// has the main thread); the goroutine is locked to its OS thread here.
+func Run(app *bridge.App, win Window) {
+	runtime.LockOSThread()
+	systray.Run(func() { onReady(app, win) }, nil)
 }
 
 func describe(st bridge.Status) (title, tip string) {
@@ -53,7 +63,7 @@ func describe(st bridge.Status) (title, tip string) {
 	return title, tip
 }
 
-func onReady(app *bridge.App) {
+func onReady(app *bridge.App, win Window) {
 	icons := map[bridge.State][]byte{}
 	iconFor := func(s bridge.State) []byte {
 		if b, ok := icons[s]; ok {
@@ -68,7 +78,7 @@ func onReady(app *bridge.App) {
 	mStatus := systray.AddMenuItem(AppName, "")
 	mStatus.Disable()
 	systray.AddSeparator()
-	mPage := systray.AddMenuItem("Open status page", "Status, recent requests, settings")
+	mOpen := systray.AddMenuItem("Open PioBridge", "HUD, odds, ranges, settings")
 	mFolder := systray.AddMenuItem("Open solves folder", "")
 	mRestart := systray.AddMenuItem("Restart solver", "Stop PioSOLVER; it restarts on the next request")
 	systray.AddSeparator()
@@ -93,8 +103,8 @@ func onReady(app *bridge.App) {
 	go func() {
 		for {
 			select {
-			case <-mPage.ClickedCh:
-				_ = winutil.OpenURL(app.URL())
+			case <-mOpen.ClickedCh:
+				win.Show()
 			case <-mFolder.ClickedCh:
 				_ = winutil.OpenFolder(app.Config().SolvesDir)
 			case <-mRestart.ClickedCh:
@@ -103,7 +113,7 @@ func onReady(app *bridge.App) {
 				if app.CheckNow() {
 					app.Logf("update: check requested from the tray")
 				}
-				_ = winutil.OpenURL(app.URL())
+				win.Show() // the settings page shows the update's progress
 			case <-mAuto.ClickedCh:
 				on := !mAuto.Checked()
 				if err := winutil.SetAutostart(AppName, on); err != nil {
@@ -117,7 +127,7 @@ func onReady(app *bridge.App) {
 				}
 				app.Logf("start with Windows: %v", fmt.Sprint(on))
 			case <-mQuit.ClickedCh:
-				systray.Quit()
+				win.Quit()
 				return
 			}
 		}

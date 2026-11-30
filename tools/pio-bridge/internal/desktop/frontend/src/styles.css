@@ -1,0 +1,16 @@
+/* The site's theme and styles, as is (colours, HUD colours, cards). */
+@import "../../../../../../src/app/globals.css";
+
+/* Classes used by the site's components this window shows. */
+@source "../../../../../../src/components/poker";
+@source "../../../../../../src/lib/hud";
+@source "../../../../../../src/lib/poker.ts";
+
+html,
+body,
+#root {
+  height: 100%;
+}
+body {
+  overflow: hidden;
+}

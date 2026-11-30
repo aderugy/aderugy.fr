@@ -29,18 +29,26 @@ type App struct {
 	addr    string
 	token   string // CSRF token for the status page forms (per run)
 
+	// Desktop window hooks (nil when headless): bring the window to the front,
+	// and whether it is shown (its requests don't hold back an update while
+	// it sits hidden in the tray).
+	show    func()
+	visible func() bool
+
 	logMu   sync.Mutex
 	reqs    []ReqLog
 	logTail []string
 }
 
 type ReqLog struct {
-	Time     time.Time `json:"time"`
-	Method   string    `json:"method"`
-	Path     string    `json:"path"`
-	Origin   string    `json:"origin,omitempty"`
-	Status   int       `json:"status"`
-	Duration int64     `json:"ms"`
+	Time   time.Time `json:"time"`
+	Method string    `json:"method"`
+	Path   string    `json:"path"`
+	Origin string    `json:"origin,omitempty"`
+	// App: made by the PioBridge window rather than a browser tab.
+	App      bool  `json:"app,omitempty"`
+	Status   int   `json:"status"`
+	Duration int64 `json:"ms"`
 }
 
 func NewApp(cfg Config, cfgPath, version string) *App {
@@ -55,6 +63,11 @@ func NewApp(cfg Config, cfgPath, version string) *App {
 	a.upd.kick = make(chan struct{}, 1)
 	return a
 }
+
+// SetWindow connects the desktop window (see internal/desktop).
+func (a *App) SetWindow(show func(), visible func() bool) { a.show, a.visible = show, visible }
+
+func (a *App) windowShown() bool { return a.visible != nil && a.visible() }
 
 func (a *App) Manager() *Manager { return a.m }
 func (a *App) Config() Config    { return a.m.Config() }

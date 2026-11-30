@@ -35,6 +35,14 @@ jobs:
       version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: tools/pio-bridge/internal/desktop/frontend/package-lock.json
+      - name: Window pages (embedded in the exe)
+        working-directory: tools/pio-bridge/internal/desktop/frontend
+        run: npm ci && npm run build
       - uses: actions/setup-go@v5
         with:
           go-version-file: tools/pio-bridge/go.mod
@@ -45,13 +53,13 @@ jobs:
           v="${GITHUB_REF_NAME#piobridge-v}"
           echo "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "::error::tag must be piobridge-vX.Y.Z, got $GITHUB_REF_NAME"; exit 1; }
           echo "version=$v" >> "$GITHUB_OUTPUT"
-      - run: go vet ./... && GOOS=windows go vet ./...
+      - run: go vet ./... && GOOS=windows go vet -tags desktop,production ./...
       - run: go test ./...
       - name: Build PioBridge.exe
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath \
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -tags desktop,production \
             -ldflags "-s -w -H windowsgui -X main.version=$VERSION" \
             -o dist/PioBridge.exe ./cmd/piobridge
       - uses: actions/upload-artifact@v4
@@ -94,6 +102,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $name = "PioBridge-Setup-$env:VERSION.exe"
-          $notes = "PioBridge $env:VERSION for Windows (x64).`n`nInstall: download **PioBridge-Setup.exe** and run it (no admin rights needed). Installed bridges update themselves."
+          $notes = "PioBridge $env:VERSION for Windows (x64): the HUD, odds and ranges window, and the bridge for aderugy.fr.`n`nInstall: download **PioBridge-Setup.exe** and run it (no admin rights needed). Installed bridges update themselves."
           gh release create $env:GITHUB_REF_NAME "dist\$name" "dist\$name.sha256" "dist\PioBridge-Setup.exe" `
             --title "PioBridge $env:VERSION" --notes $notes --latest

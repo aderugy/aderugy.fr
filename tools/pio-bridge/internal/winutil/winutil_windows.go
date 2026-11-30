@@ -37,8 +37,13 @@ func AutostartEnabled(name string) bool {
 		return false
 	}
 	exe, _ := os.Executable()
-	return v == `"`+exe+`"`
+	return v == autostartCommand(exe) || v == `"`+exe+`"` // before --background
 }
+
+// BackgroundFlag: started at logon, the app goes straight to the tray.
+const BackgroundFlag = "--background"
+
+func autostartCommand(exe string) string { return `"` + exe + `" ` + BackgroundFlag }
 
 func SetAutostart(name string, on bool) error {
 	k, err := registry.OpenKey(registry.CURRENT_USER, runKey, registry.SET_VALUE)
@@ -57,13 +62,18 @@ func SetAutostart(name string, on bool) error {
 	if err != nil {
 		return err
 	}
-	return k.SetStringValue(name, `"`+exe+`"`)
+	return k.SetStringValue(name, autostartCommand(exe))
 }
 
 // RunInstaller starts an Inno Setup installer silently, logging to logPath,
-// and does not wait for it.
-func RunInstaller(path, logPath string) error {
-	return exec.Command(path, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/LOG="+logPath).Start()
+// and does not wait for it. window: start the new version with its window
+// shown (else in the tray).
+func RunInstaller(path, logPath string, window bool) error {
+	args := BackgroundFlag
+	if window {
+		args = BackgroundFlag + "=false"
+	}
+	return exec.Command(path, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/LOG="+logPath, "/PioArgs="+args).Start()
 }
 
 // OpenURL opens a URL in the default browser.
