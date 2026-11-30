@@ -26,6 +26,10 @@ type Config struct {
 	// AutoUpdate: install new releases from GitHub by itself (checked every
 	// 6 h, installed when the bridge has been unused for a few minutes).
 	AutoUpdate bool `json:"autoUpdate"`
+	// aderugy.fr's Supabase project, for signing in from the window (the
+	// user's ranges). Public values: the site's own pages carry them.
+	SupabaseURL string `json:"supabaseUrl"`
+	SupabaseKey string `json:"supabaseKey"`
 }
 
 func DefaultConfig() Config {
@@ -41,6 +45,8 @@ func DefaultConfig() Config {
 		IdleMinutes: 15,
 		PT4:         "postgres://aderugy_ro@localhost:5432/PT4%20DB",
 		AutoUpdate:  true,
+		SupabaseURL: "https://illxmtdqcecpqirraxou.supabase.co",
+		SupabaseKey: "sb_publishable_Ej1MOtyRiZJ3As2w1qoXkA_M9n8oNT-",
 	}
 }
 

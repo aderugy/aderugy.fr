@@ -3,14 +3,15 @@ package bridge
 import (
 	"encoding/json"
 	"errors"
+	"html/template"
 	"io"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
+
+	"aderugy.fr/pio-bridge/internal/account"
 )
 
 // AppHandler serves the PioBridge window (internal/desktop). It is never on
@@ -23,9 +24,10 @@ import (
 //	POST /app/config        save settings (JSON Config)
 //	POST /app/restart       stop the solver (it restarts on the next request)
 //	POST /app/update        check for an update now
-//	GET  /app/ranges        the imported ranges file (404 when none)
-//	PUT  /app/ranges        replace it (body: the file as is)
-//	DELETE /app/ranges      remove it
+//	GET  /app/account       signed in to aderugy.fr? {signedIn, email}
+//	POST /app/login         start signing in: opens the browser (or returns {url})
+//	POST /app/logout        sign out
+//	GET  /app/ranges        the user's ranges (poker_ranges rows, from aderugy.fr)
 func (a *App) AppHandler() http.Handler {
 	mux := http.NewServeMux()
 	a.apiRoutes(mux)
@@ -34,9 +36,10 @@ func (a *App) AppHandler() http.Handler {
 	mux.HandleFunc("POST /app/config", a.appSaveConfig)
 	mux.HandleFunc("POST /app/restart", a.appRestart)
 	mux.HandleFunc("POST /app/update", a.appUpdate)
+	mux.HandleFunc("GET /app/account", a.appAccount)
+	mux.HandleFunc("POST /app/login", a.appLogin)
+	mux.HandleFunc("POST /app/logout", a.appLogout)
 	mux.HandleFunc("GET /app/ranges", a.appRanges)
-	mux.HandleFunc("PUT /app/ranges", a.appSaveRanges)
-	mux.HandleFunc("DELETE /app/ranges", a.appDeleteRanges)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t0 := time.Now()
 		sw := &statusWriter{ResponseWriter: w, status: 200}
@@ -145,63 +148,102 @@ func (a *App) appUpdate(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]string{"message": msg})
 }
 
-/* ---------------------------------------------------------------- ranges */
+/* --------------------------------------------------- aderugy.fr account */
 
-// RangesPath: the ranges file imported in the window, kept as is (the window
-// parses it).
-func RangesPath() string { return filepath.Join(DataDir(), "ranges.json") }
+func (a *App) callbackURL() string {
+	port := portNum(a.addr)
+	if port == 0 {
+		port = a.Config().Port
+	}
+	return "http://127.0.0.1:" + strconv.Itoa(port) + "/auth/callback"
+}
 
-const maxRanges = 64 << 20
+func (a *App) appAccount(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, 200, a.acct.Status())
+}
 
+func (a *App) appLogin(w http.ResponseWriter, r *http.Request) {
+	u, err := a.acct.LoginURL(a.callbackURL())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "login", err.Error())
+		return
+	}
+	opened := false
+	if a.open != nil {
+		if err := a.open(u); err == nil {
+			opened = true
+		} else {
+			a.Logf("account: cannot open the browser: %v", err)
+		}
+	}
+	writeJSON(w, 200, map[string]any{"url": u, "opened": opened})
+}
+
+func (a *App) appLogout(w http.ResponseWriter, r *http.Request) {
+	if err := a.acct.Logout(r.Context()); err != nil {
+		writeErr(w, http.StatusInternalServerError, "logout", err.Error())
+		return
+	}
+	a.Logf("account: signed out")
+	writeJSON(w, 200, a.acct.Status())
+}
+
+// authCallback: the browser, back from Supabase with a code.
+func (a *App) authCallback(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	page := func(status int, title, msg string) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")
+		w.WriteHeader(status)
+		_ = callbackTmpl.Execute(w, map[string]string{"Title": title, "Message": msg})
+	}
+	if e := q.Get("error_description"); e != "" || q.Get("error") != "" {
+		page(400, "Sign-in failed", firstNonEmpty(e, q.Get("error")))
+		return
+	}
+	if err := a.acct.Callback(r.Context(), q.Get("code")); err != nil {
+		a.Logf("account: sign-in failed: %v", err)
+		page(400, "Sign-in failed", err.Error())
+		return
+	}
+	st := a.acct.Status()
+	a.Logf("account: signed in as %s", st.Email)
+	if a.show != nil {
+		a.show()
+	}
+	page(200, "Signed in to PioBridge", "Signed in as "+st.Email+". You can close this tab and go back to PioBridge.")
+}
+
+var callbackTmpl = template.Must(template.New("cb").Parse(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>{{.Title}}</title>
+<style>body{font:15px system-ui,sans-serif;margin:0;display:grid;place-items:center;height:100vh;background:#111110;color:#eceae4}
+main{max-width:28rem;padding:1.5rem;border:1px solid #2c2c2a;border-radius:12px;background:#1a1a19}h1{font-size:17px;margin:0 0 .5rem}p{margin:0;color:#9a9a92}</style>
+</head><body><main><h1>{{.Title}}</h1><p>{{.Message}}</p></main></body></html>`))
+
+// appRanges: the signed-in user's poker_ranges rows, as PostgREST gives them.
 func (a *App) appRanges(w http.ResponseWriter, r *http.Request) {
-	b, err := os.ReadFile(RangesPath())
-	if errors.Is(err, os.ErrNotExist) {
-		writeErr(w, http.StatusNotFound, "no_ranges", "No ranges file imported yet")
+	raw, err := a.acct.Rest(r.Context(),
+		"poker_ranges?select=collection,grp,name,hero,villain,variant,range,sort&order=collection,grp,sort,name")
+	if errors.Is(err, account.ErrSignedOut) {
+		writeErr(w, http.StatusUnauthorized, "signed_out", "Sign in to aderugy.fr (Settings) to see your ranges")
 		return
 	}
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "read_failed", err.Error())
+		writeErr(w, http.StatusBadGateway, "ranges", err.Error())
 		return
 	}
-	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	_, _ = w.Write(b)
+	_, _ = w.Write(raw)
 }
 
-func (a *App) appSaveRanges(w http.ResponseWriter, r *http.Request) {
-	b, err := io.ReadAll(io.LimitReader(r.Body, maxRanges+1))
-	if err != nil {
-		writeErr(w, http.StatusBadRequest, "read_failed", err.Error())
-		return
+func firstNonEmpty(s ...string) string {
+	for _, x := range s {
+		if strings.TrimSpace(x) != "" {
+			return x
+		}
 	}
-	if len(b) > maxRanges {
-		writeErr(w, http.StatusRequestEntityTooLarge, "too_large", "The ranges file is over 64 MB")
-		return
-	}
-	path := RangesPath()
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		writeErr(w, http.StatusInternalServerError, "write_failed", err.Error())
-		return
-	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o644); err != nil {
-		writeErr(w, http.StatusInternalServerError, "write_failed", err.Error())
-		return
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		writeErr(w, http.StatusInternalServerError, "write_failed", err.Error())
-		return
-	}
-	a.Logf("ranges: imported %d bytes", len(b))
-	writeJSON(w, 200, map[string]int{"bytes": len(b)})
-}
-
-func (a *App) appDeleteRanges(w http.ResponseWriter, r *http.Request) {
-	if err := os.Remove(RangesPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
-		writeErr(w, http.StatusInternalServerError, "delete_failed", err.Error())
-		return
-	}
-	writeJSON(w, 200, map[string]bool{"ok": true})
+	return ""
 }
 
 func portNum(addr string) int {

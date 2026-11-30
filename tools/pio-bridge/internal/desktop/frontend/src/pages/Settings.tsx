@@ -24,6 +24,8 @@ export function SettingsPage({ active }: { active: boolean }) {
   const [flash, setFlash] = useState<{ ok: boolean; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const [showDsn, setShowDsn] = useState(false);
+  const [account, setAccount] = useState<{ signedIn: boolean; email?: string } | null>(null);
+  const [signingIn, setSigningIn] = useState(false);
 
   const reset = (c: AppConfig) => {
     setInfo(c);
@@ -34,7 +36,47 @@ export function SettingsPage({ active }: { active: boolean }) {
   useEffect(() => {
     api.config().then(reset, (e) => setFlash({ ok: false, text: String(e.message ?? e) }));
     api.autostart().then((r) => setAutostart(r.on), () => setAutostart(null));
+    api.account().then(setAccount, () => setAccount(null));
   }, []);
+
+  // While a sign-in is under way in the browser, watch for it to land.
+  useEffect(() => {
+    if (!signingIn) return;
+    const t = setInterval(async () => {
+      try {
+        const a = await api.account();
+        if (a.signedIn) {
+          setAccount(a);
+          setSigningIn(false);
+        }
+      } catch {
+        // keep waiting
+      }
+    }, 1500);
+    const stop = setTimeout(() => setSigningIn(false), 5 * 60 * 1000);
+    return () => {
+      clearInterval(t);
+      clearTimeout(stop);
+    };
+  }, [signingIn]);
+
+  const signIn = async () => {
+    try {
+      const r = await api.login();
+      setSigningIn(true);
+      if (!r.opened) setFlash({ ok: true, text: "Open this address in your browser to sign in: " + r.url });
+    } catch (e) {
+      setFlash({ ok: false, text: (e as Error).message });
+    }
+  };
+
+  const signOut = async () => {
+    try {
+      setAccount(await api.logout());
+    } catch (e) {
+      setFlash({ ok: false, text: (e as Error).message });
+    }
+  };
 
   // The live part polls only while the page is shown.
   useEffect(() => {
@@ -114,6 +156,35 @@ export function SettingsPage({ active }: { active: boolean }) {
           </button>
         </div>
       )}
+
+      <Card title="aderugy.fr account">
+        {account?.signedIn ? (
+          <div className="flex flex-wrap items-center gap-3 text-sm">
+            <span>
+              Signed in as <span className="font-medium">{account.email}</span>
+            </span>
+            <span className="text-muted">— your ranges come from there.</span>
+            <div className="ml-auto">
+              <Button onClick={signOut}>Sign out</Button>
+            </div>
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center gap-3 text-sm">
+            <span className="text-muted">
+              {signingIn
+                ? "Finish signing in in your browser (Google, then back here)…"
+                : "Sign in to read your ranges (private to your account)."}
+            </span>
+            <button
+              type="button"
+              onClick={signIn}
+              className="ml-auto rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-white"
+            >
+              {signingIn ? "Open the sign-in again" : "Sign in with Google"}
+            </button>
+          </div>
+        )}
+      </Card>
 
       <Card title="State" right={<span className="text-xs text-muted">{versionLabel(info?.version ?? status?.version)}</span>}>
         <dl className="grid grid-cols-[10rem_1fr] gap-x-4 gap-y-1.5 text-sm">

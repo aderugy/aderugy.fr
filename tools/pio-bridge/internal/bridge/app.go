@@ -9,10 +9,12 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"path/filepath"
 	"strconv"
 	"sync"
 	"time"
 
+	"aderugy.fr/pio-bridge/internal/account"
 	"aderugy.fr/pio-bridge/internal/pt4"
 	"aderugy.fr/pio-bridge/internal/update"
 )
@@ -24,6 +26,7 @@ type App struct {
 	cfgPath string
 	m       *Manager
 	pt4     *pt4.Service
+	acct    *account.Account
 	upd     updater
 	srv     *http.Server
 	addr    string
@@ -34,6 +37,7 @@ type App struct {
 	// it sits hidden in the tray).
 	show    func()
 	visible func() bool
+	open    func(url string) error // opens a URL in the default browser
 
 	logMu   sync.Mutex
 	reqs    []ReqLog
@@ -59,6 +63,7 @@ func NewApp(cfg Config, cfgPath, version string) *App {
 	a.m.Logf = a.Logf
 	a.pt4 = pt4.NewService(cfg.PT4)
 	a.pt4.Logf = a.Logf
+	a.acct = account.New(cfg.SupabaseURL, cfg.SupabaseKey, filepath.Join(DataDir(), "account.json"))
 	a.upd.checker = update.NewChecker()
 	a.upd.kick = make(chan struct{}, 1)
 	return a
@@ -66,6 +71,9 @@ func NewApp(cfg Config, cfgPath, version string) *App {
 
 // SetWindow connects the desktop window (see internal/desktop).
 func (a *App) SetWindow(show func(), visible func() bool) { a.show, a.visible = show, visible }
+
+// SetOpener: how to open the browser (sign-in to aderugy.fr).
+func (a *App) SetOpener(open func(url string) error) { a.open = open }
 
 func (a *App) windowShown() bool { return a.visible != nil && a.visible() }
 
