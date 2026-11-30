@@ -68,7 +68,7 @@ export function NotesBox({
   return (
     <div
       className={[
-        "flex flex-col rounded-lg border border-line bg-inset p-2.5 font-mono text-foreground",
+        "flex flex-col rounded-lg border border-line bg-inset p-2.5 font-mono text-foreground lg:h-full",
         conflict !== undefined ? "ring-1 ring-amber-500" : "",
       ].join(" ")}
     >
@@ -84,7 +84,8 @@ export function NotesBox({
       {/* The text is drawn by the layer behind (cards bold in their suit's
           colour); the textarea on top is transparent but for the caret.
           Same font, padding, border and wrapping, so the two line up. */}
-      <div className="relative rounded-md bg-surface">
+      {/* On wide screens the note takes all the height the column has left. */}
+      <div className="relative rounded-md bg-surface lg:min-h-24 lg:flex-1">
         <div
           ref={backdrop}
           aria-hidden
@@ -114,7 +115,7 @@ export function NotesBox({
           onScroll={(e) => {
             if (backdrop.current) backdrop.current.scrollTop = e.currentTarget.scrollTop;
           }}
-          className={`${FIELD} relative block w-full resize-y border-line bg-transparent text-transparent caret-foreground outline-none placeholder:text-muted focus:border-accent`}
+          className={`${FIELD} relative block w-full resize-y border-line lg:h-full lg:resize-none bg-transparent text-transparent caret-foreground outline-none placeholder:text-muted focus:border-accent`}
         />
       </div>
       {(dirty || note?.rich || error) && (
@@ -174,7 +175,11 @@ export function NotesBox({
           </div>
         </div>
       )}
-      {autos.length > 0 && <AutoNotes notes={autos} />}
+      {autos.length > 0 && (
+        <div className="lg:max-h-[50%] lg:shrink-0 lg:overflow-y-auto lg:[scrollbar-width:thin]">
+          <AutoNotes notes={autos} />
+        </div>
+      )}
     </div>
   );
 }
