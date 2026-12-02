@@ -30,7 +30,7 @@ func StateColor(s bridge.State) color.RGBA {
 //go:embed logo-32.png
 var logoPNG []byte
 
-// logo is the aderugy.fr logo (public/icons/icon-512.png) at 32×32.
+// logo is the app's logo (internal/desktop/frontend/src/logo.svg) at 32×32.
 var logo = func() image.Image {
 	img, err := png.Decode(bytes.NewReader(logoPNG))
 	if err != nil {
@@ -39,8 +39,9 @@ var logo = func() image.Image {
 	return img
 }()
 
-// Icon draws a 32×32 .ico: the aderugy.fr logo with a state dot in the bottom
-// right corner, cut out of the logo so it reads on any taskbar. A classic
+// Icon draws a 32×32 .ico: the logo with a state dot in the bottom right
+// corner (where the logo's own dot is), cut out of the logo so it reads on
+// any taskbar. A classic
 // 32-bit BMP icon (BITMAPINFOHEADER + BGRA rows bottom-up + AND mask), which
 // every Windows version loads.
 func Icon(c color.RGBA) []byte {

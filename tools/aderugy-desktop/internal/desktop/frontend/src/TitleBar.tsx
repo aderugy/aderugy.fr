@@ -1,6 +1,6 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { BridgeDot } from "./BridgeDot";
-import logo from "./logo.png";
+import logo from "./logo.svg";
 import { hideWindow, inDesktopWindow, isMaximised, minimise, toggleMaximise } from "./windowControls";
 
 export type Branch = "play" | "study";
@@ -44,7 +44,7 @@ export function TitleBar({
   return (
     <header style={DRAG} className="flex h-10 shrink-0 select-none items-stretch border-b border-line bg-surface">
       <div className="flex items-center gap-2.5 pl-3 pr-2.5">
-        <img src={logo} alt="" width={20} height={20} className="h-5 w-5 rounded-[5px]" draggable={false} />
+        <img src={logo} alt="" width={22} height={22} className="h-[22px] w-[22px]" draggable={false} />
         <div role="group" aria-label="Mode" style={NO_DRAG} className="flex gap-0.5 rounded-[7px] bg-inset p-0.5">
           {BRANCHES.map((b) => (
             <button
