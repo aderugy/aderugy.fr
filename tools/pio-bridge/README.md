@@ -49,10 +49,14 @@ Go, one `.exe`, shipped as a per-user installer that keeps itself up to date. Th
 
 ## Releases
 
-Push a tag; [`.github/workflows/piobridge-release.yml`](../../.github/workflows/piobridge-release.yml) does the rest:
+Automatic: every push to `main` that changes PioBridge (the same paths as the CI) publishes a release through
+[`.github/workflows/piobridge-release.yml`](../../.github/workflows/piobridge-release.yml). Its version is the latest
+`piobridge-vX.Y.Z` tag with the patch number + 1, and the release creates that tag on the pushed commit.
+
+To bump the major or minor number, push the tag yourself; the workflow releases it the same way:
 
 ```sh
-git tag piobridge-v0.2.0 && git push origin piobridge-v0.2.0
+git tag piobridge-v1.0.0 && git push origin piobridge-v1.0.0
 ```
 
 It runs vet and the tests, builds the exe with the version stamped in, builds the installer with Inno Setup
