@@ -37,6 +37,7 @@ func TestUpdaterInstallsNewerRelease(t *testing.T) {
 	a := NewApp(cfg, filepath.Join(t.TempDir(), "config.json"), "0.1.0")
 	defer a.Shutdown()
 	a.upd.checker.API = srv.URL + "/releases"
+	a.upd.checker.LatestAPI = "" // the fake list only, never the real GitHub
 	installed := make(chan string, 1)
 	a.SetInstaller(func(p string) error { installed <- p; return nil })
 	a.StartUpdater()

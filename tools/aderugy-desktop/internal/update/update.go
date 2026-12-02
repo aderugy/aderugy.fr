@@ -26,7 +26,10 @@ import (
 
 const (
 	DefaultAPI = "https://api.github.com/repos/aderugy/aderugy.fr/releases?per_page=50"
-	TagPrefix  = "aderugy-desktop-v"
+	// DefaultLatestAPI: GitHub's newest published release, up to date sooner
+	// than the list.
+	DefaultLatestAPI = "https://api.github.com/repos/aderugy/aderugy.fr/releases/latest"
+	TagPrefix        = "aderugy-desktop-v"
 	// MaxInstaller caps a download; the installer is about 3 MB.
 	MaxInstaller = 100 << 20
 )
@@ -42,12 +45,14 @@ type Release struct {
 }
 
 type Checker struct {
-	API    string
-	Client *http.Client
+	API string
+	// LatestAPI is read beside API; empty = the list only.
+	LatestAPI string
+	Client    *http.Client
 }
 
 func NewChecker() *Checker {
-	return &Checker{API: DefaultAPI, Client: &http.Client{Timeout: 5 * time.Minute}}
+	return &Checker{API: DefaultAPI, LatestAPI: DefaultLatestAPI, Client: &http.Client{Timeout: 5 * time.Minute}}
 }
 
 type ghRelease struct {
@@ -63,52 +68,79 @@ type ghRelease struct {
 
 // Latest returns the highest published release that has both assets, or nil
 // when there is none.
+//
+// It reads the release list and GitHub's "latest release" too: the list can
+// lag a new release by a long while (seen: v1.0.8 missing from it 15 minutes
+// after it was published, while /releases/latest already had it), so a
+// release found by either counts. Only one of the two failing is not an
+// error.
 func (c *Checker) Latest(ctx context.Context) (*Release, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.API, nil)
+	var list []ghRelease
+	listErr := c.getJSON(ctx, c.API, &list)
+	if c.LatestAPI != "" {
+		var one ghRelease
+		if err := c.getJSON(ctx, c.LatestAPI, &one); err == nil {
+			list = append(list, one)
+		} else if listErr != nil {
+			return nil, listErr
+		}
+	} else if listErr != nil {
+		return nil, listErr
+	}
+	var best *Release
+	for _, r := range list {
+		rel := candidate(r)
+		if rel != nil && (best == nil || Newer(rel.Version, best.Version)) {
+			best = rel
+		}
+	}
+	return best, nil
+}
+
+// candidate: an aderugy-desktop release that is published and has both assets.
+func candidate(r ghRelease) *Release {
+	if r.Draft || r.Prerelease || !strings.HasPrefix(r.TagName, TagPrefix) {
+		return nil
+	}
+	v := strings.TrimPrefix(r.TagName, TagPrefix)
+	if _, ok := parse(v); !ok {
+		return nil
+	}
+	name := "aderugy-desktop-Setup-" + v + ".exe"
+	rel := &Release{Version: v, Tag: r.TagName, Page: r.HTMLURL, InstallerName: name}
+	for _, a := range r.Assets {
+		switch a.Name {
+		case name:
+			rel.InstallerURL = a.URL
+		case name + ".sha256":
+			rel.ChecksumURL = a.URL
+		}
+	}
+	if rel.InstallerURL == "" || rel.ChecksumURL == "" {
+		return nil
+	}
+	return rel
+}
+
+func (c *Checker) getJSON(ctx context.Context, url string, v any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "aderugy-desktop-updater")
 	resp, err := c.Client.Do(req)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("release list: HTTP %d", resp.StatusCode)
+		return fmt.Errorf("releases: %s: HTTP %d", url, resp.StatusCode)
 	}
-	var list []ghRelease
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&list); err != nil {
-		return nil, fmt.Errorf("release list: %w", err)
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(v); err != nil {
+		return fmt.Errorf("releases: %w", err)
 	}
-	var best *Release
-	for _, r := range list {
-		if r.Draft || r.Prerelease || !strings.HasPrefix(r.TagName, TagPrefix) {
-			continue
-		}
-		v := strings.TrimPrefix(r.TagName, TagPrefix)
-		if _, ok := parse(v); !ok {
-			continue
-		}
-		name := "aderugy-desktop-Setup-" + v + ".exe"
-		rel := &Release{Version: v, Tag: r.TagName, Page: r.HTMLURL, InstallerName: name}
-		for _, a := range r.Assets {
-			switch a.Name {
-			case name:
-				rel.InstallerURL = a.URL
-			case name + ".sha256":
-				rel.ChecksumURL = a.URL
-			}
-		}
-		if rel.InstallerURL == "" || rel.ChecksumURL == "" {
-			continue
-		}
-		if best == nil || Newer(rel.Version, best.Version) {
-			best = rel
-		}
-	}
-	return best, nil
+	return nil
 }
 
 // Download fetches the installer into dir and checks its SHA-256. It returns

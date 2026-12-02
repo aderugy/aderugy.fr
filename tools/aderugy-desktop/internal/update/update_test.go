@@ -59,6 +59,11 @@ func fakeGitHub(t *testing.T, installer []byte, sum string) *httptest.Server {
 			asset("aderugy-desktop-Setup-0.2.4.exe"),
 			asset("aderugy-desktop-Setup-0.1.0.exe"), asset("aderugy-desktop-Setup-0.1.0.exe.sha256"))
 	})
+	// The list lags: 0.2.2 is only in /releases/latest.
+	mux.HandleFunc("/releases/latest", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `{"tag_name":"aderugy-desktop-v0.2.2","html_url":"https://example/r2","assets":[{"name":"aderugy-desktop-Setup-0.2.2.exe","browser_download_url":%q},{"name":"aderugy-desktop-Setup-0.2.2.exe.sha256","browser_download_url":%q}]}`,
+			srv.URL+"/dl/aderugy-desktop-Setup-0.2.2.exe", srv.URL+"/dl/aderugy-desktop-Setup-0.2.2.exe.sha256")
+	})
 	mux.HandleFunc("/dl/aderugy-desktop-Setup-0.2.1.exe", func(w http.ResponseWriter, r *http.Request) { w.Write(installer) })
 	mux.HandleFunc("/dl/aderugy-desktop-Setup-0.2.1.exe.sha256", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, sum)
@@ -114,5 +119,27 @@ func TestParseChecksum(t *testing.T) {
 		if _, err := parseChecksum(bad); err == nil {
 			t.Errorf("parseChecksum(%q) accepted", bad)
 		}
+	}
+}
+
+func TestLatestSeesWhatTheListMisses(t *testing.T) {
+	srv := fakeGitHub(t, nil, "")
+	c := &Checker{API: srv.URL + "/releases", LatestAPI: srv.URL + "/releases/latest", Client: srv.Client()}
+	rel, err := c.Latest(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rel == nil || rel.Version != "0.2.2" || rel.Page != "https://example/r2" {
+		t.Fatalf("latest = %+v", rel)
+	}
+	// The list down, /releases/latest still answers.
+	c.API = srv.URL + "/nope"
+	if rel, err := c.Latest(context.Background()); err != nil || rel == nil || rel.Version != "0.2.2" {
+		t.Fatalf("list down: %+v, %v", rel, err)
+	}
+	// Both down: an error.
+	c.LatestAPI = srv.URL + "/nope"
+	if _, err := c.Latest(context.Background()); err == nil {
+		t.Fatal("both down: no error")
 	}
 }
