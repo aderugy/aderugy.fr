@@ -39,6 +39,6 @@
   "exclude": [
     "node_modules",
     "supabase/functions",
-    "tools/pio-bridge/internal/desktop/frontend"
+    "tools/aderugy-desktop/internal/desktop/frontend"
   ]
 }

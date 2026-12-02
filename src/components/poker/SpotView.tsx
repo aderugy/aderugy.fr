@@ -61,7 +61,7 @@ import {
   type PioRunouts,
 } from "@/lib/solver/pio";
 import { asRunoutReport, runoutReport } from "@/lib/solver/runouts";
-import { pioBridge, PioBridgeError } from "@/lib/solver/pioBridge";
+import { desktopApp, DesktopAppError } from "@/lib/solver/desktopApp";
 import type { Seat } from "@/lib/solver/seats";
 import { RootInspector, ROOT_ID } from "@/components/poker/SpotRoot";
 import { NodeInspector, type ImportResult } from "@/components/poker/NodeInspector";
@@ -84,7 +84,7 @@ type Notice = { tone: "busy" | "ok" | "warn" | "error"; text: string; detail?: s
 /**
  * A spot, one node at a time (the study layout) — where it is also edited:
  * notes inline, the node's tools in a drawer, strategies imported from
- * PioSOLVER through PioBridge (or pasted as CSV). Holds the whole tree in
+ * PioSOLVER through aderugy-desktop (or pasted as CSV). Holds the whole tree in
  * memory and every mutation; SpotStudy draws it.
  */
 export function SpotView({
@@ -156,7 +156,7 @@ export function SpotView({
   }
 
   const fail = useCallback((e: unknown) => {
-    const text = e instanceof PioBridgeError || e instanceof Error ? e.message : String(e);
+    const text = e instanceof DesktopAppError || e instanceof Error ? e.message : String(e);
     setNotice({ tone: "error", text });
   }, []);
 
@@ -590,7 +590,7 @@ export function SpotView({
     const key = `${file}|${id}`;
     let p = pioNodes.current.get(key);
     if (!p) {
-      p = pioBridge.node(file, id);
+      p = desktopApp.node(file, id);
       p.catch(() => pioNodes.current.delete(key));
       pioNodes.current.set(key, p);
     }
@@ -599,7 +599,7 @@ export function SpotView({
   function pioTree(file: string) {
     let p = pioTrees.current.get(file);
     if (!p) {
-      p = pioBridge.tree(file);
+      p = desktopApp.tree(file);
       p.catch(() => pioTrees.current.delete(file));
       pioTrees.current.set(file, p);
     }
@@ -667,14 +667,14 @@ export function SpotView({
       const { file, pioId } = opts.at ?? (await resolvePio(node.id));
       const readDecision = async () => {
         try {
-          return await pioBridge.decision(file, pioId, resolveOkRef.current.has(file));
+          return await desktopApp.decision(file, pioId, resolveOkRef.current.has(file));
         } catch (e) {
-          if (!(e instanceof PioBridgeError && e.code === "not_in_save") || !allowResolve(file, "this river")) throw e;
+          if (!(e instanceof DesktopAppError && e.code === "not_in_save") || !allowResolve(file, "this river")) throw e;
           setNotice({ tone: "busy", text: "PioSOLVER is solving this river…" });
-          return pioBridge.decision(file, pioId, true);
+          return desktopApp.decision(file, pioId, true);
         }
       };
-      const [d, handOrder, tree] = await Promise.all([readDecision(), pioBridge.handOrder(), pioTree(file)]);
+      const [d, handOrder, tree] = await Promise.all([readDecision(), desktopApp.handOrder(), pioTree(file)]);
       const ss = streetStartId(pioId);
       const start = ss === pioId ? d.node.pot : (await pioNode(file, ss)).node.pot;
       const st = seats();
@@ -802,11 +802,11 @@ export function SpotView({
 
   /** Every card below a split from the bridge; cards the save doesn't hold are re-solved on the fly once allowed. */
   async function readRunouts(file: string, split: string, after?: string): Promise<PioRunouts> {
-    const r = await pioBridge.runouts(file, split, after, resolveOkRef.current.has(file));
+    const r = await desktopApp.runouts(file, split, after, resolveOkRef.current.has(file));
     const missing = r.cards.filter((c) => c.notes.includes("not in the save")).length;
     if (missing === 0 || !allowResolve(file, missing === r.cards.length ? "these rivers" : `${missing} of these rivers`)) return r;
     setNotice({ tone: "busy", text: `PioSOLVER is solving ${missing} rivers on the fly (about ${missing} s)…` });
-    return pioBridge.runouts(file, split, after, true);
+    return desktopApp.runouts(file, split, after, true);
   }
 
   function resolvedNote(r: PioRunouts): string {

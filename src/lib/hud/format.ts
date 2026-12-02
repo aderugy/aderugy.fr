@@ -3,7 +3,7 @@ import type { HudFilters, HudGroup, HudItem, HudLayout, StatValues } from "./typ
 /**
  * How a stat's [numerator, denominator] becomes the number PT4 shows. Most
  * stats are percentages; the exceptions are listed here (same kinds as the
- * bridge's catalogue, tools/pio-bridge/internal/pt4/stats.go).
+ * bridge's catalogue, tools/aderugy-desktop/internal/pt4/stats.go).
  */
 export type StatKind = "pct" | "ratio" | "count" | "bb100" | "sum";
 

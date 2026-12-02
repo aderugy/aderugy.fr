@@ -15,7 +15,7 @@ import type {
   Pt4Player,
   Pt4Status,
 } from "@/lib/hud/types";
-import { PioBridgeError } from "@/lib/solver/pioBridge";
+import { DesktopAppError } from "@/lib/solver/desktopApp";
 import { LIMPERS } from "@/lib/hud/extra";
 import { noteColor } from "@/lib/hud/noteColors";
 import { HudPanel } from "./HudPanel";
@@ -54,14 +54,14 @@ const filterKey = (f: HudFilters) => JSON.stringify(f);
 /**
  * /poker/hud — PokerTracker 4 HUDs of the players at the table.
  *
- * Players are searched in the local PT4 database through PioBridge and pinned
+ * Players are searched in the local PT4 database through aderugy-desktop and pinned
  * to a list (kept in this browser). The HUD of every pinned player is fetched
  * for the current filters and kept here, so clicking a player only re-renders;
  * the bridge is polled for new hands and the pinned HUDs refresh on their own.
  */
 export function HudView({ dense = false }: {
   /**
-   * PioBridge's window: a narrower player list without the stats recap, with
+   * aderugy-desktop's window: a narrower player list without the stats recap, with
    * bigger names, so more players fit; tighter padding around the HUD.
    */
   dense?: boolean;
@@ -133,7 +133,7 @@ export function HudView({ dense = false }: {
         setError(null);
       } catch (e) {
         if (ctl.signal.aborted) return;
-        setError(e instanceof PioBridgeError ? e.message : String(e));
+        setError(e instanceof DesktopAppError ? e.message : String(e));
       } finally {
         if (!quiet && inflight.current === ctl) setLoading(false);
       }
@@ -210,7 +210,7 @@ export function HudView({ dense = false }: {
       } catch (e) {
         if (!stop) {
           setStatus(null);
-          setError(e instanceof PioBridgeError ? e.message : String(e));
+          setError(e instanceof DesktopAppError ? e.message : String(e));
         }
       }
       if (!stop) timer = setTimeout(tick, document.hidden ? POLL_MS * 4 : POLL_MS);
@@ -675,7 +675,7 @@ function FiltersMenu({
               {reloading === "done"
                 ? "Done: every HUD was read again from PT4."
                 : reloading === "failed"
-                  ? "Failed: is PioBridge running?"
+                  ? "Failed: is aderugy-desktop running?"
                   : "After deleting, re-importing or recalculating hands in PT4. New hands come in on their own."}
             </span>
           </div>
@@ -767,9 +767,9 @@ function Filters({
 function BridgeState({ status, error }: { status: Pt4Status | null; error: string | null }) {
   if (status?.connected) return null;
   let msg: string;
-  if (!status) msg = error ?? "Connecting to PioBridge…";
+  if (!status) msg = error ?? "Connecting to aderugy-desktop…";
   else if (!status.configured)
-    msg = "PioBridge has no PokerTracker 4 database set. Open its status page (http://127.0.0.1:7878) → Settings.";
-  else msg = `PioBridge can't reach the PT4 database: ${status.error ?? "unknown error"}`;
+    msg = "aderugy-desktop has no PokerTracker 4 database set. Open its status page (http://127.0.0.1:7878) → Settings.";
+  else msg = `aderugy-desktop can't reach the PT4 database: ${status.error ?? "unknown error"}`;
   return <p className="mb-4 rounded-lg border border-line bg-surface px-3 py-2 text-sm text-muted">{msg}</p>;
 }
