@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { GRID_HANDS } from "@/lib/solver/cards";
 import { api, load, SignedOutError, store } from "../api";
 import {
@@ -224,11 +224,7 @@ export function RangesPage({ active, onSignIn }: { active: boolean; onSignIn: ()
                 </h1>
                 <span className="text-xs text-muted">{story(chart)}</span>
               </div>
-              <div className="min-h-0 flex-1" style={{ containerType: "size" }}>
-                <div style={{ width: "min(100cqw, 100cqh)", height: "min(100cqw, 100cqh)" }}>
-                  <Grid actions={shown.actions} hover={hover} onHover={setHover} />
-                </div>
-              </div>
+              <Grid actions={shown.actions} hover={hover} onHover={setHover} />
             </div>
             <div className="flex w-72 shrink-0 flex-col gap-3 overflow-y-auto pt-8">
               <Arriving shown={shown} hero={chart.hero} />
@@ -324,9 +320,26 @@ function Grid({
   hover: string | null;
   onHover: (h: string | null) => void;
 }) {
+  const box = useRef<HTMLDivElement>(null);
+  const fit = useCrispFit(box);
   return (
+    <div ref={box} className="min-h-0 flex-1">
+    {fit && (
+    <div className="relative" style={{ width: fit.size / fit.dpr, height: fit.size / fit.dpr }}>
     <div
-      className="grid h-full w-full grid-cols-13 grid-rows-13 gap-px overflow-hidden rounded-lg border border-line bg-line"
+      className="absolute left-0 top-0 grid overflow-hidden bg-line"
+      style={{
+        // Laid out in device pixels (1 CSS px here = 1 device px), then
+        // scaled back: every edge lands on a whole pixel.
+        gridTemplateColumns: `repeat(13, ${fit.cell}px)`,
+        gridTemplateRows: `repeat(13, ${fit.cell}px)`,
+        gap: fit.line,
+        padding: fit.line,
+        borderRadius: 8 * fit.dpr,
+        fontSize: fit.font,
+        transformOrigin: "0 0",
+        transform: `translate(${fit.dx}px, ${fit.dy}px) scale(${1 / fit.dpr})`,
+      }}
       onMouseLeave={() => onHover(null)}
     >
       {GRID_HANDS.map((hand) => {
@@ -340,26 +353,112 @@ function Grid({
             onMouseEnter={() => onHover(hand)}
           >
             {total > 0 && (
-              <span className="absolute inset-x-0 bottom-0 flex" style={{ height: `${total * 100}%` }}>
-                {parts.map((p, i) => (
-                  <span key={i} style={{ width: `${(p.f / sum) * 100}%`, backgroundColor: p.color }} />
+              // Whole pixels too: a fill a fraction of a pixel short of the
+              // top left a blurred strip that read as a thicker line.
+              <span className="absolute inset-x-0 bottom-0 flex" style={{ height: Math.round(total * fit.cell) }}>
+                {pixelWidths(
+                  parts.map((p) => p.f / sum),
+                  fit.cell,
+                ).map((w, i) => (
+                  <span key={i} className="shrink-0" style={{ width: w, backgroundColor: parts[i].color }} />
                 ))}
               </span>
             )}
             <span
               className={[
-                "absolute inset-0 flex items-center justify-center text-[clamp(9px,1.6cqmin,14px)] font-medium",
+                "absolute inset-0 flex items-center justify-center font-medium",
                 total > 0 ? "text-white [text-shadow:0_0_2px_rgb(0_0_0/0.6)]" : "text-muted",
               ].join(" ")}
             >
               {hand}
             </span>
-            {hover === hand && <span className="pointer-events-none absolute inset-0 ring-2 ring-foreground ring-inset" />}
+            {hover === hand && (
+              <span
+                className="pointer-events-none absolute inset-0"
+                style={{ boxShadow: `inset 0 0 0 ${2 * fit.line}px var(--foreground)` }}
+              />
+            )}
           </div>
         );
       })}
     </div>
+    </div>
+    )}
+    </div>
   );
+}
+
+/** Shares of a width in whole pixels that add up to it (cumulative rounding). */
+function pixelWidths(shares: number[], width: number): number[] {
+  let acc = 0;
+  let prev = 0;
+  return shares.map((f) => {
+    acc += f;
+    const edge = Math.round(acc * width);
+    const w = edge - prev;
+    prev = edge;
+    return w;
+  });
+}
+
+/**
+ * The grid's sizes in whole device pixels, so every line between cells is
+ * the same width. With a fluid square (100cqmin / 13) the cells fall on
+ * fractions of a pixel and the browser snaps each edge on its own: some lines
+ * came out 1 px, others 2 (worse at 125 % or 150 % Windows scaling). Here a
+ * cell is a whole number of device pixels, a line is one (two from 200 %),
+ * and the grid is nudged onto the device pixel grid.
+ */
+function useCrispFit(box: React.RefObject<HTMLDivElement | null>) {
+  const [fit, setFit] = useState<{
+    /** In device pixels. */
+    cell: number;
+    line: number;
+    size: number;
+    font: number;
+    dpr: number;
+    /** In CSS pixels: what puts the grid on the device pixel grid. */
+    dx: number;
+    dy: number;
+  } | null>(null);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const measure = () => {
+      const r = el.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      const line = Math.max(1, Math.round(dpr)); // device px
+      const cell = Math.floor((Math.min(r.width, r.height) * dpr - 14 * line) / 13);
+      if (cell <= 0) return setFit(null);
+      // Chromium first rounds a transformed box's position to a whole CSS
+      // pixel; at 125 % or 150 % that can still fall between two device
+      // pixels: nudge it onto the next one.
+      const snap = (v: number) => {
+        const dev = Math.round(v) * dpr;
+        return (Math.ceil(dev - 1e-6) - dev) / dpr;
+      };
+      const size = 13 * cell + 14 * line;
+      // Hand labels: 1.6 % of the grid, 9–14 px (CSS), in device pixels.
+      const font = Math.round(Math.min(14, Math.max(9, (size / dpr) * 0.016)) * dpr);
+      const next = { cell, line, size, font, dpr, dx: snap(r.left), dy: snap(r.top) };
+      setFit((cur) =>
+        cur && (Object.keys(next) as (keyof typeof next)[]).every((k) => cur[k] === next[k]) ? cur : next,
+      );
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    window.addEventListener("resize", measure);
+    // Moving the window to a screen with another scaling changes the ratio.
+    const mq = matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+    mq.addEventListener("change", measure);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", measure);
+      mq.removeEventListener("change", measure);
+    };
+  }, [box]);
+  return fit;
 }
 
 const pct = (x: number) => `${(x * 100).toFixed(1)}%`;
