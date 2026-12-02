@@ -195,7 +195,10 @@ export function rangeShare(hands: Map<string, number>): number {
  *   vs open   all hands        − call − 3bet
  *   vs 3bet   his Open raise   − call − 4bet
  *   vs 4bet   his 3bet vs him  − call − 5bet
- *   vs all-in his 5bet vs him  − call
+ *   vs all-in his 4bet vs him  − call   (he opened: villain 3-bet, then jammed his 4bet)
+ *             his 5bet vs him  − call   (villain opened)
+ *
+ * Who opened is read from the positions: the earlier one (SB before BB).
  */
 export type ChartWithFold = {
   /** null: every hand (first decision, or the previous chart is missing). */
@@ -208,11 +211,31 @@ export type ChartWithFold = {
   actions: RangeAction[];
 };
 
+/** Hero opened the pot: he acts before villain preflop (SB before BB). */
+export function heroOpened(chart: Pick<RangeChart, "hero" | "villain">): boolean {
+  const order = POSITIONS as readonly string[];
+  const h = order.indexOf(chart.hero);
+  const v = chart.villain ? order.indexOf(chart.villain) : -1;
+  return h >= 0 && v >= 0 && h < v;
+}
+
 /** The same player's previous decision in the pot, by chart order. */
-const PREVIOUS: Record<number, number> = { 2: 0, 3: 1, 4: 3 };
+function previousOrder(chart: RangeChart): number | null {
+  switch (chart.order) {
+    case 2:
+      return 0;
+    case 3:
+      return 1;
+    case 4:
+      // Called a jam over his 4bet (vs 3bet chart), or over his 5bet (vs 4bet chart).
+      return heroOpened(chart) ? 2 : 3;
+    default:
+      return null;
+  }
+}
 
 export function withFold(book: RangeBook, chart: RangeChart): ChartWithFold {
-  const prevOrder = PREVIOUS[chart.order] ?? null;
+  const prevOrder = previousOrder(chart);
   let from: ChartWithFold["from"] = null;
   if (prevOrder !== null) {
     const villain = prevOrder === 0 ? null : chart.villain;

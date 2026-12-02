@@ -67,6 +67,23 @@ test("vs all-in: his 5bet minus the call", () => {
   assert.deepEqual([...fold(f).keys()], ["A5s"]);
 });
 
+test("vs all-in after his 4bet: he opened (SB vs BB), fold = his 4bet minus the call", () => {
+  const bvb = buildBook([
+    row("OR", "SB", null, "AA,KK,QQ,AKs,A5s,72o"),
+    row("4bet", "SB", "BB", "AA,KK,QQ,AKs,[50]A5s[/50]"),
+    row("5bet", "SB", "BTN", "AA,KK,QQ,JJ"),
+    row("CAI", "SB", "BB", "AA,KK,AKs"),
+  ]);
+  const c = bvb.charts.find((x) => x.hero === "SB" && x.villain === "BB" && x.order === 4)!;
+  const f = withFold(bvb, c);
+  assert.equal(f.from?.chart.order, 2);
+  assert.equal(f.from?.action, "4bet");
+  assert.equal(f.missing, false);
+  assert.deepEqual([...fold(f).keys()].sort(), ["A5s", "QQ"]);
+  assert.equal(fold(f).get("A5s"), 0.5);
+  assert.equal(fold(f).get("72o"), undefined, "not in his 4bet: no fold");
+});
+
 test("previous decision missing: every hand, flagged", () => {
   const lone = buildBook([row("C3bet", "CO", "BTN", "QQ")]);
   const f = withFold(lone, lone.charts[0]);
