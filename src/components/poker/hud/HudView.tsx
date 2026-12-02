@@ -59,12 +59,19 @@ const filterKey = (f: HudFilters) => JSON.stringify(f);
  * for the current filters and kept here, so clicking a player only re-renders;
  * the bridge is polled for new hands and the pinned HUDs refresh on their own.
  */
-export function HudView({ dense = false }: {
+export function HudView({ dense = false, desktop = false }: {
   /**
    * aderugy-desktop's window: a narrower player list without the stats recap, with
    * bigger names, so more players fit; tighter padding around the HUD.
    */
   dense?: boolean;
+  /**
+   * aderugy-desktop's layout (the site's /poker/hud doesn't use it): the player
+   * list on a white rail with each player's hands and VPIP/PFR, a bar above
+   * the HUD with the player and the filters, the notes in a card. The HUD
+   * itself (main line, Avancé, popups) is the same.
+   */
+  desktop?: boolean;
 } = {}) {
   // Rendered in the browser only (HudClient, ssr: false): the stored state is
   // read in the initial render.
@@ -283,12 +290,18 @@ export function HudView({ dense = false }: {
       <aside
         className={[
           "flex shrink-0 flex-col border-b border-line lg:border-b-0 lg:border-r",
-          dense ? "lg:w-52" : "lg:w-72",
+          desktop ? "bg-surface lg:w-58" : dense ? "lg:w-52" : "lg:w-72",
         ].join(" ")}
       >
-        <div className={dense ? "p-2" : "p-3"}>
+        <div className={desktop ? "p-2.5" : dense ? "p-2" : "p-3"}>
           <PlayerSearch inputRef={searchRef} disabled={!connected} pinned={ids} onPick={pin} />
         </div>
+        {desktop && pins.length > 0 && (
+          <div className="hidden justify-between px-3.5 pb-1.5 pt-1 text-[11px] uppercase tracking-wide text-muted lg:flex">
+            <span>At the table</span>
+            <span className="tabular-nums">{pins.length}</span>
+          </div>
+        )}
         <ul
           className={[
             "flex overflow-x-auto lg:min-h-0 lg:flex-1 lg:flex-col lg:overflow-y-auto",
@@ -303,7 +316,8 @@ export function HudView({ dense = false }: {
               key={p.id}
               index={i}
               player={p}
-              dense={dense}
+              dense={dense && !desktop}
+              desktop={desktop}
               hud={huds[p.id]?.hud}
               note={notes[p.id]}
               active={p.id === selected}
@@ -319,7 +333,11 @@ export function HudView({ dense = false }: {
               setPins([]);
               setSelected(null);
             }}
-            className="hidden px-3 pb-3 text-left text-xs text-muted hover:text-foreground lg:block"
+            className={
+              desktop
+                ? "hidden border-t border-line px-3.5 py-2 text-left text-xs text-muted hover:text-foreground lg:block"
+                : "hidden px-3 pb-3 text-left text-xs text-muted hover:text-foreground lg:block"
+            }
           >
             Clear the table
           </button>
@@ -330,18 +348,47 @@ export function HudView({ dense = false }: {
       <main
         className={[
           "relative flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto lg:overflow-hidden",
-          dense ? "p-3" : "p-3 sm:p-5",
+          desktop ? "" : dense ? "p-3" : "p-3 sm:p-5",
         ].join(" ")}
       >
-        {/* Filters live in a menu: the HUD keeps the space while playing. */}
-        <div className={dense ? "absolute right-3 top-3 z-40" : "absolute right-3 top-3 z-40 sm:right-5 sm:top-4"}>
-          <FiltersMenu filters={filters} limits={limits} onChange={setFilters} onReload={reload} />
-        </div>
+        {/* Filters live in a menu: the HUD keeps the space while playing. In
+            the desktop window, in the bar above the HUD. */}
+        {!desktop && (
+          <div className={dense ? "absolute right-3 top-3 z-40" : "absolute right-3 top-3 z-40 sm:right-5 sm:top-4"}>
+            <FiltersMenu filters={filters} limits={limits} onChange={setFilters} onReload={reload} />
+          </div>
+        )}
+        {desktop && (
+          <div className="flex h-12 shrink-0 items-center gap-3 border-b border-line px-4">
+            {currentPin ? (
+              <>
+                <h1 className="truncate text-[15px] font-semibold tracking-tight">{currentPin.name}</h1>
+                <span className="shrink-0 text-xs text-muted">{currentPin.site}</span>
+                {current && (
+                  <span className="truncate text-xs tabular-nums text-muted">
+                    {current.hud.hands.toLocaleString()} hands
+                    {current.hud.hands !== current.hud.total && ` of ${current.hud.total.toLocaleString()}`} ·{" "}
+                    {describeFilters(filters, limitNames)}
+                  </span>
+                )}
+                {(loading || (current && current.key !== key)) && (
+                  <span className="shrink-0 text-xs text-accent">updating…</span>
+                )}
+              </>
+            ) : (
+              <span className="text-sm text-muted">HUD</span>
+            )}
+            <div className="relative z-40 ml-auto">
+              <FiltersMenu filters={filters} limits={limits} onChange={setFilters} onReload={reload} labelled />
+            </div>
+          </div>
+        )}
+        <div className={desktop ? "flex min-h-0 flex-1 flex-col px-4 pb-4 pt-3" : "contents"}>
         <BridgeState status={status} error={error} />
 
         {currentPin ? (
           <section className="flex flex-col lg:min-h-0 lg:flex-1">
-            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 pr-12">
+            <div className={desktop ? "hidden" : "flex flex-wrap items-baseline gap-x-3 gap-y-1 pr-12"}>
               <h1 className={dense ? "text-base font-semibold tracking-tight" : "text-lg font-semibold tracking-tight"}>
                 {currentPin.name}
               </h1>
@@ -357,7 +404,12 @@ export function HudView({ dense = false }: {
             </div>
             {/* Two columns filling the page: the HUD (⅔, scrolls on its own) and the
                 notes (⅓, full height). */}
-            <div className="mt-3 grid gap-4 lg:min-h-0 lg:flex-1 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+            <div
+              className={[
+                "grid gap-4 lg:min-h-0 lg:flex-1 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]",
+                desktop ? "" : "mt-3",
+              ].join(" ")}
+            >
               <div className="min-w-0 lg:min-h-0 lg:overflow-y-auto">
                 {current?.hud.error ? (
                   <p className="text-sm text-red-600">{current.hud.error}</p>
@@ -406,6 +458,7 @@ export function HudView({ dense = false }: {
                 {pins.map((p) => (
                   <div key={p.id} hidden={p.id !== selected} className="lg:h-full">
                     <NotesBox
+                      surface={desktop}
                       player={p.id}
                       note={notes[p.id]}
                       autos={autos[p.id]}
@@ -421,6 +474,7 @@ export function HudView({ dense = false }: {
             {pins.length ? "Pick a player on the left (or press 1–9)." : "No player at the table yet."}
           </p>
         )}
+        </div>
       </main>
     </div>
   );
@@ -432,6 +486,7 @@ function PinnedPlayer({
   index,
   player,
   dense,
+  desktop = false,
   hud,
   note,
   active,
@@ -442,6 +497,8 @@ function PinnedPlayer({
   player: Pt4Player;
   /** Name only, bigger: no stats recap. */
   dense: boolean;
+  /** aderugy-desktop: name, then hands; VPIP/PFR on the right. */
+  desktop?: boolean;
   hud: PlayerHud | undefined;
   note: Pt4Note | undefined;
   active: boolean;
@@ -451,6 +508,51 @@ function PinnedPlayer({
   const quick = (["VPIP", "PFR", "3Bet Preflop"] as const).map(
     (stat) => showStat({ t: "stat", stat, pos: 0 }, hud?.stats).text,
   );
+  const dot = note && noteColor(note.color);
+  if (desktop) {
+    return (
+      <li
+        className={[
+          "group flex min-w-44 shrink-0 items-center rounded-md lg:min-w-0",
+          active ? "bg-accent/10" : "hover:bg-inset",
+        ].join(" ")}
+      >
+        <button type="button" onClick={onSelect} className="flex min-w-0 flex-1 items-center gap-2 py-1.5 pl-2 text-left">
+          <span className="w-2.5 shrink-0 text-[10px] text-muted">{index < 9 ? index + 1 : ""}</span>
+          <span className="min-w-0 flex-1">
+            <span className="flex items-center gap-1.5">
+              <span className={["truncate text-[13px]", active ? "font-semibold" : ""].join(" ")}>{player.name}</span>
+              {dot && (
+                <span title={dot.name} style={{ backgroundColor: dot.hex }} className="h-2 w-2 shrink-0 rounded-full" />
+              )}
+              {note?.text && (
+                <span title={note.text} className="text-[11px] text-muted">
+                  ✎
+                </span>
+              )}
+            </span>
+            <span className="block text-[11px] tabular-nums text-muted">
+              {hud?.error ? "error" : hud ? `${shortCount(hud.total)} hands` : "…"}
+            </span>
+          </span>
+          <span
+            className={["shrink-0 font-mono text-xs tabular-nums group-hover:hidden", active ? "text-accent" : "text-muted"].join(" ")}
+            title="VPIP / PFR"
+          >
+            {hud && !hud.error ? `${quick[0]}/${quick[1]}` : ""}
+          </span>
+        </button>
+        <button
+          type="button"
+          onClick={onRemove}
+          aria-label={`Remove ${player.name}`}
+          className="shrink-0 rounded px-2 text-muted hover:text-foreground lg:opacity-0 lg:group-hover:opacity-100 lg:focus:opacity-100"
+        >
+          ×
+        </button>
+      </li>
+    );
+  }
   return (
     <li
       className={[
@@ -601,11 +703,14 @@ function FiltersMenu({
   limits,
   onChange,
   onReload,
+  labelled = false,
 }: {
   filters: HudFilters;
   limits: Pt4Limit[];
   onChange: (f: HudFilters) => void;
   onReload: () => Promise<void>;
+  /** "Filters" written beside the icon (aderugy-desktop's bar). */
+  labelled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [reloading, setReloading] = useState<"idle" | "busy" | "done" | "failed">("idle");
@@ -647,7 +752,8 @@ function FiltersMenu({
         aria-label="HUD filters"
         title="Filters: stakes, last hands, last days"
         className={[
-          "relative flex h-8 w-8 items-center justify-center rounded-md border text-muted hover:text-foreground",
+          "relative flex items-center justify-center rounded-md border text-muted hover:text-foreground",
+          labelled ? "h-7 gap-1.5 px-2.5 text-xs text-foreground" : "h-8 w-8",
           open ? "border-accent text-foreground" : "border-line bg-surface",
         ].join(" ")}
       >
@@ -657,6 +763,7 @@ function FiltersMenu({
           <circle cx="7.5" cy="10" r="1.6" />
           <circle cx="11.5" cy="15" r="1.6" />
         </svg>
+        {labelled && "Filters"}
         {active && <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-accent" />}
       </button>
       {open && (

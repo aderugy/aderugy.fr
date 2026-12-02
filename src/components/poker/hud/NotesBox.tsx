@@ -27,12 +27,15 @@ export function NotesBox({
   note,
   autos = [],
   onSaved,
+  surface = false,
 }: {
   player: number;
   note: Pt4Note | undefined;
   /** PT4's auto-notes, shown read-only under the note when expanded. */
   autos?: Pt4AutoNote[];
   onSaved: (n: Pt4Note) => void;
+  /** aderugy-desktop: a white card titled "Note" (the site keeps the inset box). */
+  surface?: boolean;
 }) {
   // A draft exists only while editing; otherwise the stored note is shown.
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -68,11 +71,13 @@ export function NotesBox({
   return (
     <div
       className={[
-        "flex flex-col rounded-lg border border-line bg-inset p-2.5 font-mono text-foreground lg:h-full",
+        "flex flex-col rounded-lg border border-line font-mono text-foreground lg:h-full",
+        surface ? "bg-surface p-3" : "bg-inset p-2.5",
         conflict !== undefined ? "ring-1 ring-amber-500" : "",
       ].join(" ")}
     >
       <div className="mb-1.5 flex flex-wrap items-center gap-1 text-[11px] text-muted">
+        {surface && <span className="mr-1.5 font-sans text-xs font-semibold text-foreground">Note</span>}
         <ColorChip value={0} active={color === 0} onClick={() => edit({ color: 0 })} />
         {NOTE_COLORS.map((c) => (
           <ColorChip key={c.id} value={c.id} active={color === c.id} onClick={() => edit({ color: c.id })} />
@@ -85,7 +90,7 @@ export function NotesBox({
           colour); the textarea on top is transparent but for the caret.
           Same font, padding, border and wrapping, so the two line up. */}
       {/* On wide screens the note takes all the height the column has left. */}
-      <div className="relative rounded-md bg-surface lg:min-h-24 lg:flex-1">
+      <div className={`relative rounded-md lg:min-h-24 lg:flex-1 ${surface ? "bg-background" : "bg-surface"}`}>
         <div
           ref={backdrop}
           aria-hidden

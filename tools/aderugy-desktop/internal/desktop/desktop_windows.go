@@ -53,6 +53,13 @@ func Run(app *bridge.App, background bool) error {
 		runtime.WindowUnminimise(ctx)
 		visible.Store(true)
 	}
+	// The window's own close button (the title bar is drawn by the page):
+	// hidden in the tray, like the system close.
+	hide := func() {
+		<-ready
+		runtime.WindowHide(ctx)
+		visible.Store(false)
+	}
 	quit := func() {
 		quitOnce.Do(func() {
 			quitting.Store(true)
@@ -83,11 +90,15 @@ func Run(app *bridge.App, background bool) error {
 		Height:    820,
 		MinWidth:  720,
 		MinHeight: 480,
+		// No system title bar: the page draws its own (logo, Play/Study, pages,
+		// status, window buttons) in one 40 px bar. Windows keeps the resize
+		// borders, snapping and the shadow.
+		Frameless: true,
 		// Started with Windows: tray only, the window opens from the icon.
 		StartHidden: background,
 		AssetServer: &assetserver.Options{
 			Assets:  assets,
-			Handler: extraRoutes(app),
+			Handler: extraRoutes(app, hide),
 		},
 		BackgroundColour: &options.RGBA{R: 17, G: 17, B: 16, A: 255},
 		OnStartup: func(c context.Context) {
@@ -120,8 +131,13 @@ func Run(app *bridge.App, background bool) error {
 //	POST /app/autostart        {"on": bool}
 //	POST /app/open-solves      open the solves folder in Explorer
 //	POST /app/open-data        open %APPDATA%\aderugy-desktop
-func extraRoutes(app *bridge.App) http.Handler {
+//	POST /app/window/hide      the title bar's close button: hide in the tray
+func extraRoutes(app *bridge.App, hide func()) http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("POST /app/window/hide", func(w http.ResponseWriter, r *http.Request) {
+		go hide()
+		writeJSON(w, 200, map[string]bool{"ok": true})
+	})
 	mux.HandleFunc("GET /app/autostart", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]bool{"on": winutil.AutostartEnabled(tray.AppName)})
 	})

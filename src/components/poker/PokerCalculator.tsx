@@ -32,7 +32,17 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "fold", label: "Fold equity" },
 ];
 
-export function PokerCalculator({ profiles }: { profiles: RakeProfile[] }) {
+export function PokerCalculator({
+  profiles,
+  layout = "tabs",
+}: {
+  profiles: RakeProfile[];
+  /**
+   * "split": pot odds and fold equity side by side, no tabs (aderugy-desktop's
+   * window, where switching tabs mid-hand costs time). The site uses tabs.
+   */
+  layout?: "tabs" | "split";
+}) {
   const [tab, setTab] = useState<Tab>("odds");
   const [selection, setSelection] = useState<RakeSelection>(() =>
     initialSelection(profiles),
@@ -53,6 +63,34 @@ export function PokerCalculator({ profiles }: { profiles: RakeProfile[] }) {
   };
 
   const rake = useMemo(() => resolveRake(selection, profiles), [selection, profiles]);
+
+  if (layout === "split") {
+    return (
+      <div className="space-y-3">
+        <div className="flex justify-end">
+          <RakeMenu profiles={profiles} selection={selection} onChange={update} />
+        </div>
+        <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_26rem]">
+          <section aria-labelledby="calc-odds" className="rounded-xl border border-line bg-surface">
+            <h2 id="calc-odds" className="border-b border-line px-4 py-3 text-sm font-semibold">
+              Pot odds
+            </h2>
+            <div className="p-4">
+              <PotOddsTab rake={rake} />
+            </div>
+          </section>
+          <section aria-labelledby="calc-fold" className="rounded-xl border border-line bg-surface">
+            <h2 id="calc-fold" className="border-b border-line px-4 py-3 text-sm font-semibold">
+              Fold equity
+            </h2>
+            <div className="p-4">
+              <FoldEquityTab rake={rake} />
+            </div>
+          </section>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-5">
