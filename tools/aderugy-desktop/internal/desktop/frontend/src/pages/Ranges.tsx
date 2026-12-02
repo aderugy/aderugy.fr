@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from "react";
 import { GRID_HANDS } from "@/lib/solver/cards";
 import { api, load, SignedOutError, store } from "../api";
 import {
   buildBook,
   handCount,
+  heroOpened,
   rangeCombos,
   withFold,
   type ChartWithFold,
@@ -133,7 +134,12 @@ export function RangesPage({ active, onSignIn }: { active: boolean; onSignIn: ()
                 {positions
                   .filter((p) => heroes.has(p))
                   .map((p) => (
-                    <Segment key={p} active={pick.hero === p} onClick={() => choose({ hero: p })}>
+                    <Segment
+                      key={p}
+                      active={pick.hero === p}
+                      title="Shift-click: his open range (villain None)"
+                      onClick={(e) => choose(e.shiftKey ? { hero: p, villain: NONE } : { hero: p })}
+                    >
                       {p}
                     </Segment>
                   ))}
@@ -254,7 +260,9 @@ function story(c: RangeChart): string {
     case 3:
       return `${v} opened, ${h} 3-bet, ${v} 4-bet`;
     case 4:
-      return `${h} 3-bet, ${v} 4-bet, ${h} 5-bet, ${v} all-in`;
+      return heroOpened(c)
+        ? `${h} opened, ${v} 3-bet, ${h} 4-bet, ${v} all-in`
+        : `${v} opened, ${h} 3-bet, ${v} 4-bet, ${h} 5-bet, ${v} all-in`;
     default:
       return "";
   }
@@ -275,17 +283,20 @@ function Segments({ children }: { children: ReactNode }) {
 function Segment({
   active,
   disabled,
+  title,
   onClick,
   children,
 }: {
   active: boolean;
   disabled?: boolean;
-  onClick: () => void;
+  title?: string;
+  onClick: (e: MouseEvent<HTMLButtonElement>) => void;
   children: ReactNode;
 }) {
   return (
     <button
       type="button"
+      title={title}
       disabled={disabled}
       aria-pressed={active}
       onClick={onClick}
