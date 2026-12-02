@@ -23,6 +23,8 @@ export function StrategyDetail({
   onIsolate,
   stats,
   focus = null,
+  onPick,
+  side = false,
 }: {
   actions: StrategyAction[];
   weights: StrategyWeights;
@@ -35,6 +37,10 @@ export function StrategyDetail({
   stats?: StrategyStats | null;
   /** Only these combos in colour (a category), the rest of the range in grey. */
   focus?: Set<string> | null;
+  /** Clicking an action in the legend (e.g. to follow it in a tree). */
+  onPick?: (index: number) => void;
+  /** The hovered hand's detail beside the grid instead of under it. */
+  side?: boolean;
 }) {
   const [hovered, setHovered] = useState<string | null>(null);
   if (actions.length === 0) return <p className="text-sm text-muted">This decision has no options yet.</p>;
@@ -49,8 +55,10 @@ export function StrategyDetail({
             onPointerLeave={() => onIsolate?.(null)}
             onFocus={() => onIsolate?.(i)}
             onBlur={() => onIsolate?.(null)}
+            onClick={onPick ? () => onPick(i) : undefined}
             className={[
               "flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs transition-colors",
+              onPick ? "hover:border-accent" : "",
               isolate === i ? "border-foreground/40 bg-background" : "border-line",
               isolate != null && isolate !== i ? "opacity-50" : "",
             ].join(" ")}
@@ -63,21 +71,26 @@ export function StrategyDetail({
             {stats?.ev?.actionTotals[i] != null && (
               <span className="tabular-nums text-muted/80">· EV {fmtBb(stats.ev.actionTotals[i]!)}</span>
             )}
+            {onPick && <span className="text-muted">→</span>}
           </button>
         ))}
       </div>
 
-      <StrategyGrid
-        actions={actions}
-        weights={weights}
-        dead={dead}
-        hovered={hovered}
-        onHoverHand={setHovered}
-        isolate={isolate}
-        focus={focus}
-      />
+      <div className={side ? "grid grid-cols-[minmax(0,3fr)_minmax(16rem,2fr)] items-start gap-5" : undefined}>
+        <div className={side ? "w-full max-w-[min(100%,calc(100vh-14rem))]" : undefined}>
+          <StrategyGrid
+            actions={actions}
+            weights={weights}
+            dead={dead}
+            hovered={hovered}
+            onHoverHand={setHovered}
+            isolate={isolate}
+            focus={focus}
+          />
+        </div>
 
-      <HoverDetail hand={hovered} actions={actions} weights={weights} dead={dead} stats={stats ?? null} />
+        <HoverDetail hand={hovered} actions={actions} weights={weights} dead={dead} stats={stats ?? null} side={side} />
+      </div>
     </div>
   );
 }
@@ -88,12 +101,14 @@ function HoverDetail({
   weights,
   dead,
   stats,
+  side = false,
 }: {
   hand: string | null;
   actions: StrategyAction[];
   weights: StrategyWeights;
   dead: Set<string>;
   stats: StrategyStats | null;
+  side?: boolean;
 }) {
   const len = actions.length;
   const combos = useMemo(() => {
@@ -108,7 +123,7 @@ function HoverDetail({
 
   if (!hand) {
     return (
-      <p className="mt-3 min-h-[22rem] border-t border-line pt-3 text-xs text-muted">
+      <p className={side ? "text-xs text-muted" : "mt-3 min-h-[22rem] border-t border-line pt-3 text-xs text-muted"}>
         Hover a hand to see its combo breakdown.
       </p>
     );
@@ -136,7 +151,7 @@ function HoverDetail({
   return (
     // A fixed minimum height: hovering hands must not push what is below the
     // grid up and down (on a phone the options column sits there).
-    <div className="mt-3 min-h-[22rem] space-y-3 border-t border-line pt-3">
+    <div className={side ? "space-y-3" : "mt-3 min-h-[22rem] space-y-3 border-t border-line pt-3"}>
       <div>
         <h4 className="text-sm font-medium">{hand}</h4>
         <div className="mt-1">
