@@ -1,6 +1,7 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { BridgeDot } from "./BridgeDot";
 import logo from "./logo.png";
+import { ThemeSwitch } from "./ThemeSwitch";
 import { hideWindow, inDesktopWindow, isMaximised, minimise, toggleMaximise } from "./windowControls";
 
 export type Branch = "play" | "study";
@@ -26,7 +27,7 @@ const NO_DRAG = { "--wails-draggable": "no-drag" } as CSSProperties;
 /**
  * The only bar of the window, 40 px: logo, Play / Study, the branch's pages
  * (the active one underlined: it is the page's title), solver and PT4 state,
- * settings, then the window's buttons. Its empty space moves the window;
+ * the dark mode switch, settings, then the window's buttons. Its empty space moves the window;
  * double-clicking it maximises.
  */
 export function TitleBar({
@@ -85,8 +86,9 @@ export function TitleBar({
 
       <div className="flex-1" />
 
-      <div style={NO_DRAG} className="flex items-center px-3">
+      <div style={NO_DRAG} className="flex items-center gap-3 px-3">
         <BridgeDot onClick={() => onPage("settings")} />
+        <ThemeSwitch />
       </div>
       <div style={NO_DRAG} className="flex items-center border-l border-line px-1.5">
         <button
