@@ -18,6 +18,7 @@ import {
   type PlayResult,
 } from "@/lib/live/hand";
 import { bestScore, categoryName, showdownWinners } from "@/lib/live/eval";
+import { BET_RAMP, colorForKind, FOLD_COLOR, PASSIVE_COLOR } from "@/lib/solver/colors";
 import {
   BOARD_SIZE,
   STREET_LABELS,
@@ -738,7 +739,8 @@ function ActionBar({
         <button
           type="button"
           onClick={() => onAct({ seat: o.seat, kind: o.canCheck ? "check" : "fold" })}
-          className="h-12 rounded-lg border border-line text-sm font-medium"
+          className="h-12 rounded-lg border text-sm font-medium"
+          style={tint(o.canCheck ? PASSIVE_COLOR : FOLD_COLOR)}
         >
           {o.canCheck ? "Check" : "Fold"}
         </button>
@@ -746,11 +748,12 @@ function ActionBar({
           type="button"
           disabled={!o.canCall}
           onClick={() => onAct({ seat: o.seat, kind: "call" })}
-          className="h-12 rounded-lg border border-sky-500/50 bg-sky-500/10 text-sm font-medium disabled:opacity-30"
+          className="h-12 rounded-lg border text-sm font-medium disabled:opacity-30"
+          style={tint(PASSIVE_COLOR)}
         >
           Call{o.canCall ? ` ${fmtChips(o.callAmount)}` : ""}
         </button>
-        <button type="button" onClick={allIn} className="h-12 rounded-lg border border-rose-500/60 bg-rose-500/15 text-sm font-semibold">
+        <button type="button" onClick={allIn} className="h-12 rounded-lg border text-sm font-semibold" style={tint(BET_RAMP[0])}>
           All-in{shoveTo !== null && o.aggressive ? ` ${fmtChips(shoveTo)}` : ""}
         </button>
       </div>
@@ -774,13 +777,19 @@ function ActionBar({
         <button
           type="submit"
           disabled={!o.aggressive || !amount.trim()}
-          className="h-11 w-24 rounded-lg bg-rose-600 text-sm font-medium text-white capitalize disabled:opacity-40"
+          className="h-11 w-24 rounded-lg text-sm font-medium text-white capitalize disabled:opacity-40"
+          style={{ backgroundColor: colorForKind("raise") }}
         >
           {o.aggressive ?? "raise"}
         </button>
       </form>
     </div>
   );
+}
+
+/** Action-button tint in the solver palette (fold blue, check/call green, raises red). */
+function tint(color: string) {
+  return { borderColor: `${color}b3`, backgroundColor: `${color}26` };
 }
 
 /* -------------------------------------------------------------- result */

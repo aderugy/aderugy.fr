@@ -3,6 +3,7 @@
 import type { CSSProperties } from "react";
 import { comboCards } from "@/lib/solver/cards";
 import type { Seat } from "@/lib/solver/seats";
+import { colorForKind } from "@/lib/solver/colors";
 import type { ActionKind } from "@/lib/solver/types";
 import { seatsFromHero, type Scene } from "@/lib/trainer/scene";
 import { CardBack, PlayingCard } from "@/components/poker/trainer/Cards";
@@ -68,14 +69,6 @@ function seatVars(i: number, prefix: "s" | "g"): CSSProperties {
     [`--${prefix}ty`]: `${ty}%`,
   } as CSSProperties;
 }
-
-const BUBBLE: Record<ActionKind, string> = {
-  fold: "bg-zinc-500",
-  check: "bg-slate-600",
-  call: "bg-sky-600",
-  bet: "bg-rose-600",
-  raise: "bg-rose-700",
-};
 
 /**
  * `fit` sizes the table to its container on phones instead of to the width:
@@ -201,8 +194,8 @@ export function PokerTable({
                   className={[
                     "trn-pop absolute left-1/2 z-40 -translate-x-1/2 whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-semibold text-white shadow-lg",
                     top ? "top-full mt-1.5" : "bottom-full mb-1.5",
-                    BUBBLE[bubble.kind],
                   ].join(" ")}
+                  style={{ backgroundColor: colorForKind(bubble.kind) }}
                 >
                   {bubble.text}
                 </span>
