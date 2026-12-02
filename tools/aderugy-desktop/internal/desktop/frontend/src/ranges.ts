@@ -18,6 +18,7 @@
  */
 
 import { GRID_HANDS, RANKS, handShape } from "@/lib/solver/cards";
+import { FOLD_COLOR } from "@/lib/solver/colors";
 
 export const POSITIONS = ["UTG", "UTG1", "UTG2", "LJ", "HJ", "CO", "BTN", "SB", "BB"] as const;
 
@@ -39,6 +40,9 @@ export type RangeChart = {
   villain: string | null;
   /** "Open", "vs open", "vs 3bet"… with the variant: "vs open · 3bet or fold". */
   situation: string;
+  /** The folder's variant ("3bet or fold"), "" when there is none. */
+  variant: string;
+  /** 0 Open · 1 vs open · 2 vs 3bet · 3 vs 4bet · 4 vs all-in · 9 unknown folder. */
   order: number;
   actions: RangeAction[];
 };
@@ -77,7 +81,7 @@ export function buildBook(rows: RangeRow[]): RangeBook {
     const key = [r.collection, hero, villain ?? "", situation].join("|");
     let c = charts.get(key);
     if (!c) {
-      c = { collection: r.collection, hero, villain, situation, order: d.order, actions: [] };
+      c = { collection: r.collection, hero, villain, situation, variant: r.variant ?? "", order: d.order, actions: [] };
       charts.set(key, c);
     }
     c.actions.push({
@@ -176,4 +180,72 @@ export function rangeShare(hands: Map<string, number>): number {
   let combos = 0;
   for (const [h, f] of hands) combos += handCount(h) * Math.min(1, f);
   return combos / 1326;
+}
+
+/**
+ * What a chart's player arrives with, and his fold.
+ *
+ * Heads-up the betting goes: 1 opens, 2 3-bets, 1 4-bets, 2 5-bets, 1 goes
+ * all-in. A player's fold at a decision is the range he arrived with (his
+ * aggressive range at his previous decision in this pot) minus every range
+ * that continues now. Open and vs open are his first decision: he arrives
+ * with every hand.
+ *
+ *   Open      all hands        − raise
+ *   vs open   all hands        − call − 3bet
+ *   vs 3bet   his Open raise   − call − 4bet
+ *   vs 4bet   his 3bet vs him  − call − 5bet
+ *   vs all-in his 5bet vs him  − call
+ */
+export type ChartWithFold = {
+  /** null: every hand (first decision, or the previous chart is missing). */
+  arriving: Map<string, number> | null;
+  /** The previous decision's chart, when there is one. */
+  from: { chart: RangeChart; action: string } | null;
+  /** The previous decision should exist but isn't among the ranges. */
+  missing: boolean;
+  /** The chart's actions, then "fold". */
+  actions: RangeAction[];
+};
+
+/** The same player's previous decision in the pot, by chart order. */
+const PREVIOUS: Record<number, number> = { 2: 0, 3: 1, 4: 3 };
+
+export function withFold(book: RangeBook, chart: RangeChart): ChartWithFold {
+  const prevOrder = PREVIOUS[chart.order] ?? null;
+  let from: ChartWithFold["from"] = null;
+  if (prevOrder !== null) {
+    const villain = prevOrder === 0 ? null : chart.villain;
+    const candidates = book.charts.filter(
+      (c) => c.collection === chart.collection && c.hero === chart.hero && c.villain === villain && c.order === prevOrder,
+    );
+    const prev =
+      candidates.find((c) => c.variant === chart.variant) ?? candidates.find((c) => !c.variant) ?? candidates[0];
+    const action = prev?.actions.find((a) => a.name !== "call");
+    if (prev && action) from = { chart: prev, action: action.name };
+  }
+  const arriving = from ? from.chart.actions.find((a) => a.name === from.action)!.hands : null;
+
+  const fold = new Map<string, number>();
+  for (const hand of GRID_HANDS) {
+    const start = arriving ? (arriving.get(hand) ?? 0) : 1;
+    if (start <= 0) continue;
+    const goes = chart.actions.reduce((sum, a) => sum + (a.hands.get(hand) ?? 0), 0);
+    const f = start - goes;
+    if (f > 1e-9) fold.set(hand, Math.min(1, f));
+  }
+  return {
+    arriving,
+    from,
+    missing: prevOrder !== null && !from,
+    actions: [...chart.actions, { name: "fold", color: FOLD_COLOR, hands: fold }],
+  };
+}
+
+/** Combos of a range (frequencies weighted); every hand = 1326. */
+export function rangeCombos(hands: Map<string, number> | null): number {
+  if (!hands) return 1326;
+  let combos = 0;
+  for (const [h, f] of hands) combos += handCount(h) * Math.min(1, f);
+  return combos;
 }

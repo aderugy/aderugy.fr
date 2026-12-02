@@ -141,188 +141,264 @@ export function SettingsPage({ active }: { active: boolean }) {
     (JSON.stringify({ ...form, allowedOrigins: [] }) !== JSON.stringify({ ...info.config, allowedOrigins: [] }) ||
       origins.trim() !== info.config.allowedOrigins.join("\n").trim());
 
-  return (
-    <main className="mx-auto w-full max-w-3xl space-y-5 px-6 py-6">
-      {flash && (
-        <div
-          className={[
-            "flex items-start justify-between gap-3 rounded-lg border px-3 py-2 text-sm",
-            flash.ok ? "border-line bg-surface" : "border-red-500/40 bg-red-500/10",
-          ].join(" ")}
-        >
-          <span>{flash.text}</span>
-          <button type="button" className="text-muted hover:text-foreground" onClick={() => setFlash(null)}>
-            ×
-          </button>
-        </div>
-      )}
+  const dot = (color: string) => <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: color }} />;
+  const pt4State = !p
+    ? { color: "#9ca3af", text: "—" }
+    : !p.configured
+      ? { color: "#9ca3af", text: p.error || "Not configured" }
+      : p.connected
+        ? { color: "#16a34a", text: `Connected · ${p.database} · last hand #${p.maxHand}` }
+        : { color: "#dc2626", text: `Not connected · ${p.error ?? ""}` };
 
-      <Card title="aderugy.fr account">
-        {account?.signedIn ? (
-          <div className="flex flex-wrap items-center gap-3 text-sm">
-            <span>
-              Signed in as <span className="font-medium">{account.email}</span>
-            </span>
-            <span className="text-muted">— your ranges come from there.</span>
-            <div className="ml-auto">
-              <Button onClick={signOut}>Sign out</Button>
+  return (
+    <div className="flex h-full flex-col">
+      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
+        <div className="mx-auto max-w-[74rem] space-y-4">
+          {flash && (
+            <div
+              className={[
+                "flex items-start justify-between gap-3 rounded-lg border px-3 py-2 text-sm",
+                flash.ok ? "border-line bg-surface" : "border-red-500/40 bg-red-500/10",
+              ].join(" ")}
+            >
+              <span>{flash.text}</span>
+              <button type="button" className="text-muted hover:text-foreground" onClick={() => setFlash(null)}>
+                ×
+              </button>
+            </div>
+          )}
+
+          <div className="grid items-start gap-4 lg:grid-cols-2">
+            <div className="space-y-4">
+              <Card title="aderugy.fr account">
+                {account?.signedIn ? (
+                  <div className="flex flex-wrap items-center gap-3 text-sm">
+                    <span className="min-w-0 flex-1">
+                      Signed in as <span className="font-medium">{account.email}</span>
+                      <span className="block text-xs text-muted">Your ranges come from there.</span>
+                    </span>
+                    <Button onClick={signOut}>Sign out</Button>
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-3 text-sm">
+                    <span className="min-w-0 flex-1 text-muted">
+                      {signingIn
+                        ? "Finish signing in in your browser (Google, then back here)…"
+                        : "Sign in to read your ranges (private to your account)."}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={signIn}
+                      className="rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-white"
+                    >
+                      {signingIn ? "Open the sign-in again" : "Sign in with Google"}
+                    </button>
+                  </div>
+                )}
+              </Card>
+
+              <Card
+                title="PioSOLVER"
+                right={
+                  <span className="flex items-center gap-1.5 text-xs text-muted">
+                    {dot(status ? (STATE_COLORS[s!.state] ?? "#9ca3af") : "#dc2626")}
+                    {status ? (STATE_LABELS[s!.state] ?? s!.state) : "No answer"}
+                  </span>
+                }
+              >
+                <dl className="mb-3 grid grid-cols-[7rem_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
+                  {s?.message && (
+                    <>
+                      <dt className="text-muted">Message</dt>
+                      <dd className="break-words">{s.message}</dd>
+                    </>
+                  )}
+                  <dt className="text-muted">Version</dt>
+                  <dd>{s?.pioVersion || "—"}</dd>
+                  <dt className="text-muted">Loaded save</dt>
+                  <dd className="break-all">{s?.file || "—"}</dd>
+                  <dt className="text-muted">Board</dt>
+                  <dd>{s?.board?.join(" ") || "—"}</dd>
+                </dl>
+                {form && (
+                  <div className="space-y-3">
+                    <Field label="PioSOLVER executable">
+                      <Input value={form.pioPath} onChange={(v) => set("pioPath", v)} />
+                    </Field>
+                    <Field label="Solves folder · only .cfr files under it can be opened">
+                      <Input value={form.solvesDir} onChange={(v) => set("solvesDir", v)} />
+                    </Field>
+                    <div className="flex flex-wrap items-end gap-2">
+                      <Field label="Stop the solver after (minutes idle, 0 = never)">
+                        <div className="w-24">
+                          <Input value={String(form.idleMinutes)} onChange={(v) => set("idleMinutes", Number(v) || 0)} />
+                        </div>
+                      </Field>
+                      <div className="ml-auto flex gap-2">
+                        <Button onClick={() => action(api.restartSolver)}>Restart solver</Button>
+                        <Button onClick={() => api.openSolves()}>Open solves folder</Button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </Card>
+
+              <Card
+                title="PokerTracker 4"
+                right={
+                  <span className="flex min-w-0 items-center gap-1.5 truncate text-xs text-muted" title={pt4State.text}>
+                    {dot(pt4State.color)}
+                    <span className="truncate">{pt4State.text}</span>
+                  </span>
+                }
+              >
+                {form && (
+                  <Field
+                    label="Database (read-only role)"
+                    hint="postgres://aderugy_ro:PASSWORD@localhost:5432/PT4%20DB — a space in the database name is written %20, special characters in the password too (@ → %40). Empty = off."
+                  >
+                    <div className="flex gap-2">
+                      <Input type={showDsn ? "text" : "password"} value={form.pt4} onChange={(v) => set("pt4", v)} />
+                      <Button onClick={() => setShowDsn((x) => !x)}>{showDsn ? "Hide" : "Show"}</Button>
+                    </div>
+                  </Field>
+                )}
+              </Card>
+            </div>
+
+            <div className="space-y-4">
+              <Card title="App" right={<span className="text-xs text-muted">{versionLabel(info?.version ?? status?.version)}</span>}>
+                <div className="flex flex-wrap items-center gap-3 text-sm">
+                  <span className="min-w-0 flex-1">
+                    {u?.state
+                      ? [UPDATE_LABELS[u.state] ?? u.state, u.latest && u.state !== "up_to_date" ? "v" + u.latest : "", u.message]
+                          .filter(Boolean)
+                          .join(" · ")
+                      : "—"}
+                    <span className="block text-xs text-muted">
+                      Last check:{" "}
+                      {u?.checked && !u.checked.startsWith("0001") ? new Date(u.checked).toLocaleString() : "—"}
+                    </span>
+                  </span>
+                  <Button onClick={() => action(api.checkUpdate)}>Check for updates now</Button>
+                </div>
+                <div className="mt-3 space-y-2 text-sm">
+                  {form && (
+                    <label className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        className="accent-accent"
+                        checked={form.autoUpdate}
+                        onChange={(e) => set("autoUpdate", e.target.checked)}
+                      />
+                      Install updates automatically
+                    </label>
+                  )}
+                  <label className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      className="accent-accent"
+                      checked={autostart ?? false}
+                      disabled={autostart === null}
+                      onChange={toggleAutostart}
+                    />
+                    Start with Windows (in the tray)
+                  </label>
+                </div>
+                <p className="mt-2 text-xs text-muted">
+                  A newer version found by the button installs right away. Automatic updates wait until aderugy-desktop
+                  has been unused for 5 minutes. Either way it closes, updates and starts again by itself, keeping your
+                  settings.
+                </p>
+                <div className="mt-3 flex items-center gap-2 border-t border-line pt-3 text-xs text-muted">
+                  <span className="min-w-0 flex-1 truncate" title={info?.configPath}>
+                    {info?.configPath}
+                  </span>
+                  <Button onClick={() => api.openData()}>Open data folder</Button>
+                </div>
+              </Card>
+
+              <Card
+                title="Bridge"
+                right={
+                  <span className="flex items-center gap-1.5 text-xs text-muted">
+                    {dot(info?.listenPort ? "#16a34a" : "#dc2626")}
+                    {info?.listenPort ? `Listening on 127.0.0.1:${info.listenPort}` : "Not listening"}
+                  </span>
+                }
+              >
+                {form && (
+                  <div className="grid gap-3 sm:grid-cols-[7rem_minmax(0,1fr)]">
+                    <Field label="Port">
+                      <Input value={String(form.port)} onChange={(v) => set("port", Number(v) || 0)} />
+                    </Field>
+                    <Field
+                      label="Sites allowed to use the bridge (one per line)"
+                      hint="The first time, Chrome asks whether the site may access apps on this computer: allow it."
+                    >
+                      <textarea
+                        className="h-20 w-full rounded-md border border-line bg-background px-2.5 py-1.5 font-mono text-xs outline-none focus:border-accent"
+                        value={origins}
+                        onChange={(e) => setOrigins(e.target.value)}
+                      />
+                    </Field>
+                  </div>
+                )}
+              </Card>
+
+              <Activity status={status} />
             </div>
           </div>
-        ) : (
-          <div className="flex flex-wrap items-center gap-3 text-sm">
-            <span className="text-muted">
-              {signingIn
-                ? "Finish signing in in your browser (Google, then back here)…"
-                : "Sign in to read your ranges (private to your account)."}
-            </span>
+        </div>
+      </div>
+
+      {dirty && (
+        <div className="flex shrink-0 items-center gap-3 border-t border-line bg-surface px-6 py-2.5">
+          <span className="text-xs text-muted">Unsaved changes</span>
+          <div className="ml-auto flex items-center gap-2">
+            <Button onClick={() => info && reset(info)}>Discard</Button>
             <button
               type="button"
-              onClick={signIn}
-              className="ml-auto rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-white"
+              disabled={saving}
+              onClick={save}
+              className="rounded-md bg-accent px-4 py-1.5 text-sm font-medium text-white disabled:opacity-40"
             >
-              {signingIn ? "Open the sign-in again" : "Sign in with Google"}
+              {saving ? "Saving…" : "Save"}
             </button>
           </div>
-        )}
-      </Card>
-
-      <Card title="State" right={<span className="text-xs text-muted">{versionLabel(info?.version ?? status?.version)}</span>}>
-        <dl className="grid grid-cols-[10rem_1fr] gap-x-4 gap-y-1.5 text-sm">
-          <dt className="text-muted">Solver</dt>
-          <dd className="flex items-center gap-2">
-            <span
-              className="h-2 w-2 shrink-0 rounded-full"
-              style={{ backgroundColor: status ? (STATE_COLORS[s!.state] ?? "#9ca3af") : "#dc2626" }}
-            />
-            {status ? (STATE_LABELS[s!.state] ?? s!.state) : "No answer"}
-          </dd>
-          {s?.message && (
-            <>
-              <dt className="text-muted">Message</dt>
-              <dd className="break-words">{s.message}</dd>
-            </>
-          )}
-          <dt className="text-muted">PioSOLVER</dt>
-          <dd>{s?.pioVersion || "—"}</dd>
-          <dt className="text-muted">Loaded save</dt>
-          <dd className="break-all">{s?.file || "—"}</dd>
-          <dt className="text-muted">Board</dt>
-          <dd>{s?.board?.join(" ") || "—"}</dd>
-          <dt className="text-muted">PokerTracker 4</dt>
-          <dd className="break-words">
-            {!p
-              ? "—"
-              : !p.configured
-                ? p.error || "not configured"
-                : p.connected
-                  ? `connected · ${p.database} · last hand #${p.maxHand} · ${p.cachedPlayers} players in memory`
-                  : `not connected · ${p.database} · ${p.error ?? ""}`}
-          </dd>
-          <dt className="text-muted">Site API</dt>
-          <dd>{info?.listenPort ? `http://127.0.0.1:${info.listenPort}` : "not listening"}</dd>
-        </dl>
-        <div className="mt-3 flex flex-wrap gap-2">
-          <Button onClick={() => action(api.restartSolver)}>Restart solver</Button>
-          <Button onClick={() => api.openSolves()}>Open solves folder</Button>
-          <Button onClick={() => api.openData()}>Open data folder</Button>
         </div>
-      </Card>
+      )}
+    </div>
+  );
+}
 
-      <Card title="Updates">
-        <dl className="grid grid-cols-[10rem_1fr] gap-x-4 gap-y-1.5 text-sm">
-          <dt className="text-muted">Status</dt>
-          <dd>
-            {u?.state
-              ? [UPDATE_LABELS[u.state] ?? u.state, u.latest && u.state !== "up_to_date" ? "v" + u.latest : "", u.message]
-                  .filter(Boolean)
-                  .join(" · ")
-              : "—"}
-          </dd>
-          <dt className="text-muted">Last check</dt>
-          <dd>{u?.checked && !u.checked.startsWith("0001") ? new Date(u.checked).toLocaleString() : "—"}</dd>
-        </dl>
-        <div className="mt-3 flex flex-wrap items-center gap-4">
-          <Button onClick={() => action(api.checkUpdate)}>Check for updates now</Button>
-          <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={autostart ?? false} disabled={autostart === null} onChange={toggleAutostart} />
-            Start with Windows (in the tray)
-          </label>
+/** Requests and log, behind two tabs. */
+function Activity({ status }: { status: BridgeStatus | null }) {
+  const [tab, setTab] = useState<"requests" | "log">("requests");
+  return (
+    <Card
+      title="Activity"
+      right={
+        <div role="tablist" className="flex gap-0.5 rounded-[7px] bg-inset p-0.5">
+          {(["requests", "log"] as const).map((t) => (
+            <button
+              key={t}
+              type="button"
+              role="tab"
+              aria-selected={tab === t}
+              onClick={() => setTab(t)}
+              className={[
+                "rounded-[5px] px-2.5 py-0.5 text-xs",
+                tab === t ? "bg-surface font-semibold shadow-sm" : "text-muted hover:text-foreground",
+              ].join(" ")}
+            >
+              {t === "requests" ? "Requests" : "Log"}
+            </button>
+          ))}
         </div>
-        <p className="mt-2 text-xs text-muted">
-          A newer version found by the button installs right away. Automatic updates wait until aderugy-desktop has been
-          unused for 5 minutes. Either way it closes, updates and starts again by itself, keeping your settings.
-        </p>
-      </Card>
-
-      <Card title="Settings">
-        {!form ? (
-          <p className="text-sm text-muted">Loading…</p>
-        ) : (
-          <div className="space-y-3">
-            <Field label="PioSOLVER executable">
-              <Input value={form.pioPath} onChange={(v) => set("pioPath", v)} />
-            </Field>
-            <Field label="Solves folder (only .cfr files under it can be opened)">
-              <Input value={form.solvesDir} onChange={(v) => set("solvesDir", v)} />
-            </Field>
-            <div className="grid grid-cols-2 gap-3">
-              <Field label="Port of the site API">
-                <Input value={String(form.port)} onChange={(v) => set("port", Number(v) || 0)} />
-              </Field>
-              <Field label="Stop the solver after (minutes idle, 0 = never)">
-                <Input value={String(form.idleMinutes)} onChange={(v) => set("idleMinutes", Number(v) || 0)} />
-              </Field>
-            </div>
-            <Field
-              label="PokerTracker 4 database (read-only role)"
-              hint="postgres://aderugy_ro:PASSWORD@localhost:5432/PT4%20DB — a space in the database name is written %20, special characters in the password too (@ → %40). Empty = off."
-            >
-              <div className="flex gap-2">
-                <Input
-                  type={showDsn ? "text" : "password"}
-                  value={form.pt4}
-                  onChange={(v) => set("pt4", v)}
-                />
-                <Button onClick={() => setShowDsn((x) => !x)}>{showDsn ? "Hide" : "Show"}</Button>
-              </div>
-            </Field>
-            <Field
-              label="Sites allowed to use the bridge (one per line)"
-              hint="aderugy.fr's solver notes and HUD reach aderugy-desktop on 127.0.0.1. The first time, Chrome asks whether the site may access apps on this computer: allow it."
-            >
-              <textarea
-                className="h-24 w-full rounded-md border border-line bg-background px-2.5 py-1.5 font-mono text-xs outline-none focus:border-accent"
-                value={origins}
-                onChange={(e) => setOrigins(e.target.value)}
-              />
-            </Field>
-            <label className="flex items-center gap-2 text-sm">
-              <input type="checkbox" checked={form.autoUpdate} onChange={(e) => set("autoUpdate", e.target.checked)} />
-              Install updates automatically
-            </label>
-            <div className="flex items-center gap-3 pt-1">
-              <button
-                type="button"
-                disabled={!dirty || saving}
-                onClick={save}
-                className="rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-white disabled:opacity-40"
-              >
-                {saving ? "Saving…" : "Save"}
-              </button>
-              {dirty && (
-                <button type="button" className="text-sm text-muted hover:text-foreground" onClick={() => info && reset(info)}>
-                  Discard changes
-                </button>
-              )}
-              <span className="ml-auto truncate text-xs text-muted" title={info?.configPath}>
-                {info?.configPath}
-              </span>
-            </div>
-          </div>
-        )}
-      </Card>
-
-      <Card title="Recent requests">
+      }
+    >
+      {tab === "requests" ? (
         <div className="max-h-72 overflow-auto">
           <table className="w-full text-xs">
             <thead className="text-left text-muted">
@@ -356,14 +432,12 @@ export function SettingsPage({ active }: { active: boolean }) {
             </tbody>
           </table>
         </div>
-      </Card>
-
-      <Card title="Log">
+      ) : (
         <pre className="max-h-72 overflow-auto rounded-md bg-inset p-2 text-[11px] leading-snug whitespace-pre-wrap">
           {(status?.log ?? []).slice(-120).join("\n") || "—"}
         </pre>
-      </Card>
-    </main>
+      )}
+    </Card>
   );
 }
 
@@ -374,12 +448,12 @@ function versionLabel(v: string | undefined) {
 
 function Card({ title, right, children }: { title: string; right?: ReactNode; children: ReactNode }) {
   return (
-    <section className="rounded-xl border border-line bg-surface p-4">
-      <div className="mb-3 flex items-center justify-between">
-        <h2 className="text-sm font-semibold tracking-tight">{title}</h2>
+    <section className="rounded-xl border border-line bg-surface">
+      <div className="flex min-h-11 items-center justify-between gap-3 border-b border-line px-4 py-2">
+        <h2 className="shrink-0 text-[13px] font-semibold tracking-tight">{title}</h2>
         {right}
       </div>
-      {children}
+      <div className="p-4">{children}</div>
     </section>
   );
 }

@@ -2,12 +2,18 @@
 
 The poker desktop app for Windows, and the local bridge between aderugy.fr and PioSOLVER / PokerTracker 4.
 
-- **Window** (Wails, WebView2): four pages, Ctrl+1…4.
-  - **HUD**: the site's /poker/hud (PT4 players, pinned table, notes), same components.
-  - **Odds**: the site's pot odds / fold equity calculator. Rake presets are a copy of the site's
+- **Window** (Wails, WebView2, frameless): one 40 px bar of its own (logo, **Play / Study**, the branch's pages,
+  solver and PT4 state, settings, window buttons; its empty space moves the window). Play holds HUD, Ranges and Odds,
+  Study holds Pio; Settings is the gear, from both. Ctrl+1…4 opens a page, Ctrl+5 Settings. The close button hides the
+  window in the tray, like before.
+  - **HUD**: the site's /poker/hud (PT4 players, pinned table, notes), same components, in their desktop layout
+    (`HudView desktop`: player rail with hands and VPIP/PFR, a bar with the player and the filters, notes in a card).
+  - **Odds**: the site's pot odds / fold equity calculator, side by side (`layout="split"`). Rake presets are a copy of the site's
     (`internal/desktop/frontend/src/rake-profiles.json`, refreshed by hand when they change).
   - **Ranges**: preflop charts — hero's position, villain's, then the situations there are for that pair
-    (open, vs open, vs 3bet, vs 4bet, vs all-in) on a 13×13 grid, every action's frequency per hand. The ranges are
+    (open, vs open, vs 3bet, vs 4bet, vs all-in) on a 13×13 grid, every action's frequency per hand. Fold is
+    computed: what the player arrived with (his aggressive range at his previous decision in the pot — heads-up 1 opens,
+    2 3-bets, 1 4-bets, 2 5-bets, 1 jams) minus what continues; hands outside it stay blank (`ranges.ts`, `withFold`). The ranges are
     the user's own, on aderugy.fr (table `poker_ranges`, private to each account): the window signs in to
     aderugy.fr to read them (Settings → *Sign in with Google*). See *aderugy.fr account* below.
   - **Settings**: what the status page held — solver and PT4 state, updates, start with Windows, settings, recent

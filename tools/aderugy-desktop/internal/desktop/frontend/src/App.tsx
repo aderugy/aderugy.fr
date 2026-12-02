@@ -3,47 +3,56 @@ import { HudView } from "@/components/poker/hud/HudView";
 import { PokerCalculator } from "@/components/poker/PokerCalculator";
 import type { RakeProfile } from "@/lib/poker";
 import { load, store } from "./api";
-import { BridgeDot } from "./BridgeDot";
 import { PioPage } from "./pages/Pio";
 import { RangesPage } from "./pages/Ranges";
 import { SettingsPage } from "./pages/Settings";
 import rakeProfiles from "./rake-profiles.json";
-
-type Page = "hud" | "odds" | "ranges" | "pio" | "settings";
-
-const PAGES: { id: Page; label: string; key: string }[] = [
-  { id: "hud", label: "HUD", key: "1" },
-  { id: "odds", label: "Odds", key: "2" },
-  { id: "ranges", label: "Ranges", key: "3" },
-  { id: "pio", label: "Pio", key: "4" },
-  { id: "settings", label: "Settings", key: "5" },
-];
+import { BRANCHES, TitleBar, type Branch, type Page } from "./TitleBar";
 
 const PAGE_KEY = "aderugy-desktop.page";
+const LAST_KEY = "aderugy-desktop.lastPages";
+
+const branchOf = (p: Page): Branch | null => BRANCHES.find((b) => b.pages.some((x) => x.id === p))?.id ?? null;
+const ALL: Page[] = [...BRANCHES.flatMap((b) => b.pages.map((p) => p.id)), "settings"];
+const DEFAULT_LAST: Record<Branch, Page> = { play: "hud", study: "pio" };
 
 /**
- * The aderugy-desktop window. Every page stays mounted (hidden when not shown), so
- * the HUD keeps its table and the calculator its numbers between tabs.
- * Ctrl+1…5 switches pages.
+ * The aderugy-desktop window: two branches, Play (HUD, Ranges, Odds) and
+ * Study (Pio), and Settings from the gear, reachable from both. Every page
+ * stays mounted (hidden when not shown), so the HUD keeps its table and the
+ * calculator its numbers between pages. Ctrl+1…4 opens a page, Ctrl+5
+ * Settings; switching branch goes back to the page last open there.
  */
 export function App() {
   const [page, setPage] = useState<Page>(() => {
     const p = load<Page>(PAGE_KEY, "hud");
-    return PAGES.some((x) => x.id === p) ? p : "hud";
+    return ALL.includes(p) ? p : "hud";
   });
+  const [last, setLast] = useState<Record<Branch, Page>>(() => ({ ...DEFAULT_LAST, ...load(LAST_KEY, DEFAULT_LAST) }));
+  // Settings belongs to no branch: the bar keeps showing the one it came from.
+  const [branch, setBranch] = useState<Branch>(() => branchOf(page) ?? "play");
 
   const go = (p: Page) => {
     setPage(p);
     store(PAGE_KEY, p);
+    const b = branchOf(p);
+    if (b) {
+      setBranch(b);
+      setLast((cur) => {
+        const next = { ...cur, [b]: p };
+        store(LAST_KEY, next);
+        return next;
+      });
+    }
   };
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!e.ctrlKey || e.altKey || e.metaKey) return;
-      const p = PAGES.find((x) => x.key === e.key);
+      const p = e.key === "5" ? "settings" : BRANCHES.flatMap((b) => b.pages).find((x) => x.key === e.key)?.id;
       if (!p) return;
       e.preventDefault();
-      go(p.id);
+      go(p);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -51,48 +60,27 @@ export function App() {
 
   return (
     <div className="flex h-full flex-col bg-background text-foreground">
-      <header className="flex h-11 shrink-0 items-center gap-5 border-b border-line bg-surface px-4">
-        <span className="text-sm font-semibold tracking-tight">aderugy-desktop</span>
-        <nav className="flex min-w-0 items-center gap-4">
-          {PAGES.map((p) => (
-            <button
-              key={p.id}
-              type="button"
-              onClick={() => go(p.id)}
-              title={`Ctrl+${p.key}`}
-              className={[
-                "shrink-0 text-sm",
-                page === p.id ? "font-semibold tracking-tight" : "text-muted hover:text-foreground",
-              ].join(" ")}
-            >
-              {p.label}
-            </button>
-          ))}
-        </nav>
-        <div className="ml-auto">
-          <BridgeDot onClick={() => go("settings")} />
-        </div>
-      </header>
+      <TitleBar branch={branch} page={page} onBranch={(b) => go(last[b])} onPage={go} />
 
       <div className={page === "hud" ? "min-h-0 flex-1 overflow-hidden" : "hidden"}>
-        <HudView dense />
-      </div>
-
-      <div className={page === "odds" ? "min-h-0 flex-1 overflow-y-auto" : "hidden"}>
-        <main className="mx-auto w-full max-w-3xl px-6 py-6">
-          <PokerCalculator profiles={rakeProfiles as RakeProfile[]} />
-        </main>
+        <HudView dense desktop />
       </div>
 
       <div className={page === "ranges" ? "min-h-0 flex-1 overflow-hidden" : "hidden"}>
         <RangesPage active={page === "ranges"} onSignIn={() => go("settings")} />
       </div>
 
+      <div className={page === "odds" ? "min-h-0 flex-1 overflow-y-auto" : "hidden"}>
+        <main className="mx-auto w-full max-w-6xl px-5 py-3">
+          <PokerCalculator profiles={rakeProfiles as RakeProfile[]} layout="split" />
+        </main>
+      </div>
+
       <div className={page === "pio" ? "min-h-0 flex-1 overflow-hidden" : "hidden"}>
         <PioPage active={page === "pio"} />
       </div>
 
-      <div className={page === "settings" ? "min-h-0 flex-1 overflow-y-auto" : "hidden"}>
+      <div className={page === "settings" ? "min-h-0 flex-1 overflow-hidden" : "hidden"}>
         <SettingsPage active={page === "settings"} />
       </div>
     </div>
