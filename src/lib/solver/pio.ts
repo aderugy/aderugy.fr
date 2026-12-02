@@ -1,7 +1,7 @@
 /**
- * PioSOLVER data (as PioBridge returns it) → the spot model. Pure functions.
+ * PioSOLVER data (as aderugy-desktop returns it) → the spot model. Pure functions.
  *
- * Solver conventions (checked on real saves, see tools/pio-bridge):
+ * Solver conventions (checked on real saves, see tools/aderugy-desktop):
  * - Node ids: `r` is the tree root (the flop dealt), `r:0` the first decision,
  *   then one token per step: `c` check / call, `f` fold, `bN` bet / raise, a
  *   card (`7h`) for a card dealt. A card token leads straight to the first

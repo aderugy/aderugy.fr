@@ -1,0 +1,9 @@
+// Windows resources of aderugy-desktop.exe: the app icon (the aderugy.fr logo,
+// public/icons/icon-512.png). ID 3 is the one Wails loads for the window
+// (winc.AppIconID); Explorer, the taskbar and the Start menu use it too.
+//
+// Rebuild rsrc_windows_amd64.syso after changing app.ico (Go links it by itself;
+// needs llvm-rc and the MinGW binutils, e.g. apt install llvm binutils-mingw-w64-x86-64):
+//   llvm-rc -no-preprocess /fo app.res app.rc
+//   x86_64-w64-mingw32-windres -J res -O coff -i app.res -o rsrc_windows_amd64.syso
+3 ICON "app.ico"

@@ -1,0 +1,132 @@
+# Builds and publishes an aderugy-desktop release:
+#
+#   - on every push to main that changes aderugy-desktop (same paths as aderugy-desktop-ci.yml):
+#     the version is the latest aderugy-desktop-vX.Y.Z tag with Z + 1, and the release
+#     creates that tag on the pushed commit;
+#   - when a tag aderugy-desktop-vX.Y.Z is pushed by hand (to bump X or Y):
+#       git tag aderugy-desktop-v1.0.0 && git push origin aderugy-desktop-v1.0.0
+#   - by hand from the Actions tab (workflow_dispatch on main): same as a push.
+#
+# The release carries:
+#   aderugy-desktop-Setup-X.Y.Z.exe          the installer (per-user, no admin)
+#   aderugy-desktop-Setup-X.Y.Z.exe.sha256   its checksum (the bridge's updater checks it)
+#   aderugy-desktop-Setup.exe                the same installer under a fixed name, for
+#                                      https://github.com/aderugy/aderugy.fr/releases/latest/download/aderugy-desktop-Setup.exe
+#
+# Installed bridges find it through the GitHub releases API (internal/update)
+# and install it by themselves. See tools/aderugy-desktop/README.md → Releases.
+
+name: aderugy-desktop release
+
+on:
+  push:
+    branches: [main]
+    tags: ["aderugy-desktop-v*"]
+    # Not evaluated for tag pushes. Keep in sync with aderugy-desktop-ci.yml.
+    paths: ["tools/aderugy-desktop/**", "src/components/poker/**", "src/lib/hud/**", "src/lib/poker.ts", "src/lib/solver/**", "src/app/globals.css"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: aderugy-desktop-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Test and build the exe
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: tools/aderugy-desktop
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: tools/aderugy-desktop/internal/desktop/frontend/package-lock.json
+      - name: Window pages (embedded in the exe)
+        working-directory: tools/aderugy-desktop/internal/desktop/frontend
+        run: npm ci && npm run build
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: tools/aderugy-desktop/go.mod
+          cache-dependency-path: tools/aderugy-desktop/go.sum
+      - name: Version (from the pushed tag, or the latest tag + 1 patch)
+        id: version
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            v="${GITHUB_REF_NAME#aderugy-desktop-v}"
+            echo "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "::error::tag must be aderugy-desktop-vX.Y.Z, got $GITHUB_REF_NAME"; exit 1; }
+          else
+            [ "$GITHUB_REF_NAME" = main ] || { echo "::error::automatic releases only from main, got $GITHUB_REF_NAME"; exit 1; }
+            last=$(git ls-remote --tags --refs origin 'aderugy-desktop-v*' | sed 's#.*refs/tags/aderugy-desktop-v##' \
+              | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
+            if [ -z "$last" ]; then
+              v=1.0.0 # first release under this name (PioBridge stopped at 0.4.x)
+            else
+              v="${last%.*}.$(( ${last##*.} + 1 ))"
+            fi
+            echo "latest tag aderugy-desktop-v${last:-none} -> $v"
+          fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "tag=aderugy-desktop-v$v" >> "$GITHUB_OUTPUT"
+      - run: go vet ./... && GOOS=windows go vet -tags desktop,production ./...
+      - run: go test ./...
+      - name: Build aderugy-desktop.exe
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -tags desktop,production \
+            -ldflags "-s -w -H windowsgui -X main.version=$VERSION" \
+            -o dist/aderugy-desktop.exe ./cmd/aderugy-desktop
+      - uses: actions/upload-artifact@v4
+        with:
+          name: exe
+          path: tools/aderugy-desktop/dist/aderugy-desktop.exe
+          if-no-files-found: error
+
+  installer:
+    name: Build the installer and publish
+    needs: build
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: tools/aderugy-desktop
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+      TAG: ${{ needs.build.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: exe
+          path: tools/aderugy-desktop/dist
+      - name: Inno Setup
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc "/DAppVersion=$env:VERSION" installer\aderugy-desktop.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Checksum and fixed-name copy
+        run: |
+          $name = "aderugy-desktop-Setup-$env:VERSION.exe"
+          $hash = (Get-FileHash "dist\$name" -Algorithm SHA256).Hash.ToLower()
+          [IO.File]::WriteAllText("$PWD\dist\$name.sha256", "$hash  $name`n")
+          Copy-Item "dist\$name" "dist\aderugy-desktop-Setup.exe"
+          Get-ChildItem dist
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $name = "aderugy-desktop-Setup-$env:VERSION.exe"
+          $notes = "aderugy-desktop $env:VERSION for Windows (x64): the HUD, odds and ranges window, and the bridge for aderugy.fr.`n`nInstall: download **aderugy-desktop-Setup.exe** and run it (no admin rights needed). Installed bridges update themselves."
+          # On a push to main the tag doesn't exist yet: --target creates it on the built commit.
+          gh release create $env:TAG "dist\$name" "dist\$name.sha256" "dist\aderugy-desktop-Setup.exe" `
+            --target $env:GITHUB_SHA --title "aderugy-desktop $env:VERSION" --notes $notes --latest

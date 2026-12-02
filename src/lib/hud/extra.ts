@@ -2,7 +2,7 @@ import type { HudGroup, HudItem, HudPos } from "./types";
 
 /**
  * Panels of our own, beside the ones exported from PT4. Their stats must be
- * in the bridge's catalogue (tools/pio-bridge/internal/pt4/stats.go).
+ * in the bridge's catalogue (tools/aderugy-desktop/internal/pt4/stats.go).
  */
 
 const COLS: [string, HudPos][] = [

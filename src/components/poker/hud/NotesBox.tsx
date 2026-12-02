@@ -6,7 +6,7 @@ import type { Pt4AutoNote, Pt4Note } from "@/lib/hud/types";
 import { AutoNotes } from "./AutoNotes";
 import { CardText } from "./CardText";
 import { NOTE_COLORS, noteColor } from "@/lib/hud/noteColors";
-import { PioBridgeError } from "@/lib/solver/pioBridge";
+import { DesktopAppError } from "@/lib/solver/desktopApp";
 
 
 type Draft = { text: string; color: number; base: string };
@@ -59,7 +59,7 @@ export function NotesBox({
       setConflict(undefined);
     } catch (e) {
       if (e instanceof NoteConflictError) setConflict(e.current);
-      else setError(e instanceof PioBridgeError ? e.message : String(e));
+      else setError(e instanceof DesktopAppError ? e.message : String(e));
     } finally {
       setSaving(false);
     }

@@ -3,7 +3,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { DECK, RANKS, SUITS } from "@/lib/solver/cards";
-import { pioBridge, PioBridgeError, type PioFileEntry } from "@/lib/solver/pioBridge";
+import { desktopApp, DesktopAppError, type PioFileEntry } from "@/lib/solver/desktopApp";
 import { PlayingCard } from "@/components/poker/trainer/Cards";
 
 /** A centred dialog over the page. */
@@ -50,7 +50,7 @@ export function Modal({
 }
 
 /**
- * Browse the solves folder through PioBridge and pick a `.cfr`. Starts in the
+ * Browse the solves folder through aderugy-desktop and pick a `.cfr`. Starts in the
  * folder of `near` (a save already used in this spot) when given.
  */
 export function PioFilePicker({
@@ -73,7 +73,7 @@ export function PioFilePicker({
 
   useEffect(() => {
     let cancelled = false;
-    pioBridge
+    desktopApp
       .files(dir)
       .then((r) => {
         if (cancelled) return;
@@ -83,7 +83,7 @@ export function PioFilePicker({
       .catch((e: unknown) => {
         if (cancelled) return;
         setEntries([]);
-        setError(e instanceof PioBridgeError ? e.message : String(e));
+        setError(e instanceof DesktopAppError ? e.message : String(e));
       });
     return () => {
       cancelled = true;
@@ -113,7 +113,7 @@ export function PioFilePicker({
       </nav>
       {error && <p className="mb-3 rounded border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-500">{error}</p>}
       {entries === null ? (
-        <p className="text-sm text-muted">Asking PioBridge…</p>
+        <p className="text-sm text-muted">Asking aderugy-desktop…</p>
       ) : entries.length === 0 && !error ? (
         <p className="text-sm text-muted">Nothing here.</p>
       ) : (

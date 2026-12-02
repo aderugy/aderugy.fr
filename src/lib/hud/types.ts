@@ -1,6 +1,6 @@
 /**
  * The PokerTracker 4 HUD (/poker/hud): the layout exported from PT4 and the
- * data PioBridge serves from the local PT4 database.
+ * data aderugy-desktop serves from the local PT4 database.
  *
  * layout.json is generated from a .pt4hud export:
  *   python scripts/poker/pt4hud_layout.py "Cash - HUD.pt4hud" src/lib/hud/layout.json

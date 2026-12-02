@@ -1,6 +1,6 @@
 /**
  * Pio import, checked on the real solver's answers recorded by PioProbe on
- * 8h5d3d.cfr (tools/pio-bridge/testdata). Run with `npm test`.
+ * 8h5d3d.cfr (tools/aderugy-desktop/testdata). Run with `npm test`.
  */
 
 import { test } from "node:test";
@@ -25,7 +25,7 @@ import { handDisplayVector } from "./strategy";
 
 /* ------------------------------------------------ the recorded solver */
 
-const transcript = readFileSync(path.join(process.cwd(), "tools/pio-bridge/testdata/probe-8h5d3d.txt"), "utf8");
+const transcript = readFileSync(path.join(process.cwd(), "tools/aderugy-desktop/testdata/probe-8h5d3d.txt"), "utf8");
 const answers = new Map<string, string[]>();
 {
   let cur: string | null = null;

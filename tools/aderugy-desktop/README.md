@@ -1,0 +1,255 @@
+# aderugy-desktop
+
+The poker desktop app for Windows, and the local bridge between aderugy.fr and PioSOLVER / PokerTracker 4.
+
+- **Window** (Wails, WebView2): four pages, Ctrl+1…4.
+  - **HUD**: the site's /poker/hud (PT4 players, pinned table, notes), same components.
+  - **Odds**: the site's pot odds / fold equity calculator. Rake presets are a copy of the site's
+    (`internal/desktop/frontend/src/rake-profiles.json`, refreshed by hand when they change).
+  - **Ranges**: preflop charts — hero's position, villain's, then the situations there are for that pair
+    (open, vs open, vs 3bet, vs 4bet, vs all-in) on a 13×13 grid, every action's frequency per hand. The ranges are
+    the user's own, on aderugy.fr (table `poker_ranges`, private to each account): the window signs in to
+    aderugy.fr to read them (Settings → *Sign in with Google*). See *aderugy.fr account* below.
+  - **Settings**: what the status page held — solver and PT4 state, updates, start with Windows, settings, recent
+    requests, log.
+- **Bridge**: the site asks it for a Decision of a `.cfr` save (strategy, range, equity, EV and EV per action)
+  instead of a CSV pasted from PioViewer, and for PT4 HUDs. It keeps answering on `http://127.0.0.1:7878` as before,
+  window open or not.
+
+Closing the window hides it in the tray; *Quit* in the tray menu quits. Started with Windows, it opens in the tray
+only (`--background`).
+
+Design and phase 0 results: project doc `poker/pio-bridge.md`.
+
+Go, one `.exe`, shipped as a per-user installer that keeps itself up to date. The bridge stays thin: it runs the solver and returns its data as is
+(chips, 1326-value vectors in solver hand order). Poker logic (labels, bb, combos, totals) belongs to the site.
+
+## Install
+
+1. Download [aderugy-desktop-Setup.exe](https://github.com/aderugy/aderugy.fr/releases/latest/download/aderugy-desktop-Setup.exe)
+   and run it. No admin rights: it installs to `%LOCALAPPDATA%\Programs\aderugy-desktop`, adds a Start menu entry
+   and (box ticked by default) starts with Windows. It shows up in *Settings → Apps* with an uninstaller.
+2. The installer is not code-signed, so SmartScreen says "Windows protected your PC" the first time:
+   *More info* → *Run anyway*.
+3. Coming from **PioBridge** (the app's name up to 0.4.x): PioBridge doesn't update itself to aderugy-desktop, so
+   install aderugy-desktop once by hand. Setup quits PioBridge and uninstalls it (a portable `PioBridge.exe` is
+   only closed: delete the file). On its first start aderugy-desktop copies the settings and the aderugy.fr
+   sign-in from `%APPDATA%\PioBridge`; the window's own storage (HUD table, pinned players) starts empty.
+4. Settings live in `%APPDATA%\aderugy-desktop`; install, update and uninstall never touch them.
+
+## Updates
+
+- An installed bridge checks the GitHub releases of this repo 2 minutes after it starts, then every 6 hours.
+- A newer version is downloaded, checked against its SHA-256 and installed **once the bridge has been unused for
+  5 minutes** (site pings like `/api/health` and `/pt4/status` don't count as use), so it never restarts in the
+  middle of a session. The silent installer closes the bridge, replaces the exe and starts it again (a few
+  seconds; PioSOLVER, if it was running, starts again on the next request).
+- *Check for updates* (tray menu or status page) installs a newer version right away.
+- Turn automatic updates off on the status page (*Install updates automatically*), or `"autoUpdate": false` in
+  the config.
+- Local builds (`./build.sh`) are version `dev` and never update themselves.
+- Install log of the last update: `%APPDATA%\aderugy-desktop\update-install.log`.
+
+## Releases
+
+Automatic: every push to `main` that changes aderugy-desktop (the same paths as the CI) publishes a release through
+[`.github/workflows/aderugy-desktop-release.yml`](../../.github/workflows/aderugy-desktop-release.yml). Its version is the latest
+`aderugy-desktop-vX.Y.Z` tag with the patch number + 1, and the release creates that tag on the pushed commit.
+
+To bump the major or minor number, push the tag yourself; the workflow releases it the same way:
+
+```sh
+git tag aderugy-desktop-v1.0.0 && git push origin aderugy-desktop-v1.0.0
+```
+
+It runs vet and the tests, builds the exe with the version stamped in, builds the installer with Inno Setup
+(`installer/aderugy-desktop.iss`) on a Windows runner and publishes a release with `aderugy-desktop-Setup-X.Y.Z.exe`, its
+`.sha256` and `aderugy-desktop-Setup.exe` (same file, fixed name for the download link). Versions are `X.Y.Z` and must
+go up; drafts and pre-releases are ignored by the updater.
+
+## Use
+
+1. Start aderugy-desktop from the Start menu: the window opens, and an icon appears in the tray (next to the clock, maybe
+   under ^). Starting it again brings the running one's window to the front.
+2. Icon: the aderugy.fr logo with a dot: **green** ready · **amber** working · **red** error · **grey** PioSOLVER not found.
+   Hover it for the loaded save; click it for the menu:
+   - open aderugy-desktop (the window)
+   - solves folder
+   - restart solver
+   - check for updates
+   - start with Windows
+   - quit
+3. Settings page of the window (or the old status page, `http://127.0.0.1:7878/` in a browser): state, recent
+   requests, the log and the settings.
+   - Config: `%APPDATA%\aderugy-desktop\config.json`.
+   - Log: `%APPDATA%\aderugy-desktop\bridge.log`.
+   - The window's own storage (HUD table, pinned players, page): `%APPDATA%\aderugy-desktop\webview`.
+   - Defaults: `D:\Programs\PioSOLVER\PioSOLVER3-edge.exe`, `D:\Poker\Solvers`, port 7878, allowed sites
+     `https://aderugy.fr`, `https://www.aderugy.fr`, `http://localhost:3000`, solver stopped after 15 min idle.
+4. The first time aderugy.fr calls the bridge, Chrome asks to let the site reach apps on this computer: allow.
+
+## API (GET only, JSON)
+
+`file` = path of a `.cfr` relative to the solves folder, forward slashes (e.g.
+`BB vs BTN/Second souffle/8h5d3d.cfr`). `id` = solver node id (`r:0`, `r:0:c:c:As`, …).
+
+| Endpoint | Returns |
+|---|---|
+| `/api/health` | version, state (`idle` · `starting` · `ready` · `busy` · `error` · `pio_missing`), loaded save |
+| `/api/files?dir=` | folders and `.cfr` files |
+| `/api/tree?file=` | board (from the root: the tree info `#Board#` can be wrong → `infoBoardMatches`), root, first decision, effective stack, tree info, starting ranges |
+| `/api/hand-order` | the 1326 combos in solver order (`2d2c … AsAh`); every vector follows it |
+| `/api/node?file=&id=` | node + children |
+| `/api/decision?file=&id=&stats=1&villain=1` | node, children (= actions, in strategy row order), `strategy` (rows × 1326), `range`, `villainRange`, `globalFreq`, and with `stats`: `equity`, `equityWeights`, `equityTotal`, `ev`, `evWeights`, `childEv` (EV of each action), with `villain` also `villainEquity*` and `villainEv` / `villainEvWeights` (the other player's equity and EV), `notes` |
+| `/api/runouts?file=&id=` | `id` = a split node (where the turn or river is dealt). Per card: the decision after it (`node`, `children`), `strategy` (each option's average frequency over the actor's range), `equity` and `ev` by player (solver's equity total 0–1, EV in chips averaged with `calc_ev`'s weights), `notes`. Runs `load_all_nodes` once per save first. With `after=` (e.g. `c`, `c:b150`): the same line below every card instead of the card's first decision (a later node of the street on every runout). Cards the save doesn't hold (rivers of a `no_rivers` save, whose split is flagged `UNSOLVED`) come back with `node.solved: false` and the note `not in the save`; with `resolve=1` they are read anyway (PioSOLVER re-solves each river on the fly, about 1 s each) and noted `re-solved on the fly`. |
+
+A node is `{id, type, player, last, board, pot: {oop, ip, start}, children, flags, solved}`.
+- `last` is the action token: `c`, `f`, `b495`, or a card.
+- `bNNN` and `pot.oop` / `pot.ip` are the chips each player has put in **during the whole hand**, not the bet
+  on that street.
+- EVs are in chips, on the basis PioViewer shows.
+- Combos out of range are `null` in EV and equity.
+- Averages over the range: weight by `evWeights` / `equityWeights`. `equityTotal` is the solver's own figure.
+
+Errors: `{error, message}` with a code:
+- `not_in_save` (409: river of a `no_rivers` save; `&resolve=1` lets the solver re-solve it)
+- `not_a_decision`
+- `bad_node_id`
+- `forbidden_path` · `not_cfr` · `not_found`
+- `pio_missing` · `solver_unavailable` · `solver_error`
+- `origin_not_allowed`
+
+## PokerTracker 4 (the HUD on /poker/hud)
+
+The bridge also reads the local PokerTracker 4 database (PostgreSQL) so the site can show the HUD of the players
+at the table, and reads/writes their PT4 notes. A role with `SELECT`, plus `INSERT, UPDATE` on `notes` only; every
+session opens with `default_transaction_read_only = on`, and only the note save switches its own transaction to
+read-write.
+
+1. Create the role once (pgAdmin, or `psql -U postgres -d "PT4 DB"`):
+   ```sql
+   CREATE ROLE aderugy_ro LOGIN PASSWORD '…';
+   GRANT CONNECT ON DATABASE "PT4 DB" TO aderugy_ro;
+   GRANT USAGE ON SCHEMA public TO aderugy_ro;
+   GRANT SELECT ON ALL TABLES IN SCHEMA public TO aderugy_ro;
+   ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO aderugy_ro;
+   ALTER ROLE aderugy_ro SET default_transaction_read_only = on;
+   -- player notes (optional: without it, saving a note answers pt4_no_write)
+   GRANT INSERT, UPDATE ON public.notes TO aderugy_ro;
+   ```
+2. Status page → Settings → *PokerTracker 4 database*:
+   `postgres://aderugy_ro:PASSWORD@localhost:5432/PT4%20DB` (space = `%20`, `@` in the password = `%40`).
+   The status card then shows `connected · … · last hand #N`.
+3. Check the stats against PT4 for a regular: `http://127.0.0.1:7878/pt4/verify?id=<id_player>` (the id is in
+   `/pt4/players?q=name`). It compares the unfiltered totals with PT4's own `cash_cache` counters, mismatches first.
+
+How it works (`internal/pt4/`):
+- A small built-in PostgreSQL client (`pgwire.go`: protocol 3, SCRAM-SHA-256 / MD5, simple queries): no driver to
+  download.
+- The first time a player is asked for, all his hands are loaded (one indexed query on
+  `cash_hand_player_statistics`, about 0.6 s for 60 000 hands) and kept in memory; afterwards only hands with a
+  higher `id_hand` are fetched, when `max(id_hand)` moves (checked at most every 2 s). Up to 200 players stay
+  cached.
+- A HUD for a filter (stakes, last N hands, last N days) is computed from those hands in a few ms and cached until
+  new hands arrive.
+- `stats.go` re-derives every stat of the HUD layout by its PT4 name from the `flg_*` / `enum_*` columns and
+  `cash_hand_summary.str_aggressors_*` / `str_actors_*`. The four custom stats exported with the HUD use PT4's own
+  formulas. Positions come from PT4's `lookup_positions`.
+
+| Endpoint | Returns |
+|---|---|
+| `/pt4/status` | `configured`, `connected`, `database` (no password), `error`, `maxHand`, `cachedPlayers` |
+| `/pt4/players?q=` | up to 25 cash players whose name contains `q` (prefix matches first) with their hand count |
+| `/pt4/limits` | stakes that have hands |
+| `/pt4/hud?ids=1,2&limits=3,4&last=500&days=30` | per player: `name`, `site`, `hands` (matching), `total`, `stats`: `{name: [[num, den] × 7]}` — index 0 all positions, then BB, SB, EP, MP, CO, BTN |
+| `/pt4/verify?id=` | the check against `cash_cache` |
+| `/pt4/verify-all?n=20` | the same for the `n` players with the most hands, added up by stat (fewest matching players first, with the worst player for each) — save it and send it back to fix formulas |
+| `/pt4/notes?ids=1,2` | PT4 player notes: `{notes: {"1": {id, color, date, text, rich}}}` (players without one absent) |
+| `/pt4/autonotes?ids=1,2` | PT4's auto-generated notes (`notes_auto`, read-only): `{autonotes: {"1": [{category, text, count, hands, updated}]}}`, by category then most frequent |
+| `POST /pt4/notes` `{player, color, text, expected}` | saves a note (JSON only); `expected` = the `date` it was loaded with (`""` for a new one), 409 `note_changed` with PT4's current note if it changed meanwhile |
+| `POST /pt4/reload` `{}` | forgets every cached hand and HUD so the next requests read PT4 again (JSON only): after hands were deleted, re-imported or recalculated in PT4. New hands need nothing, they are picked up within 2 s. Button "Reload from PT4" in the HUD settings menu |
+
+Notes (`notes.go`): table `notes`, `enum_type = 'P'`, `id_x` = player, one per player. The text is wxWidgets rich text;
+the site edits plain text (one line per paragraph) and a save keeps the note's `<paragraphlayout>` (font, margins)
+but drops inline formatting — `rich: true` warns about it. A new note takes `max(id_note) + 1` under
+`LOCK TABLE notes IN EXCLUSIVE MODE`; every save moves `date_note`, which is the version checked against `expected`.
+
+Errors: `pt4_not_configured`, `pt4_error` (with the database's message).
+
+## aderugy.fr account (the Ranges page)
+
+The window signs in to aderugy.fr like the site does — Google, through Supabase — but in the default browser, since
+Google refuses sign-in inside an embedded webview (`internal/account`):
+
+1. *Sign in with Google* opens `…supabase.co/auth/v1/authorize?provider=google&redirect_to=http://127.0.0.1:7878/auth/callback`
+   with a PKCE challenge.
+2. After Google, Supabase sends the browser back to the bridge's `/auth/callback` with a code, which the bridge
+   exchanges (with the verifier only it has) for a session, kept in `%APPDATA%\aderugy-desktop\account.json` and
+   refreshed on its own.
+3. `GET /app/ranges` reads `poker_ranges` through PostgREST with that session: row level security returns the
+   user's rows only.
+
+**One-time Supabase setting**: *Authentication → URL Configuration → Redirect URLs* must list
+`http://127.0.0.1:7878/auth/callback` (with another port if the bridge's port was changed). Without it Supabase
+sends the browser to the Site URL instead and the window never gets signed in.
+
+## Security
+
+- Listens on `127.0.0.1` only (no firewall prompt, not reachable from the LAN).
+- `Host` must be `127.0.0.1` / `localhost` (DNS rebinding).
+- CORS only for the allowed sites. Answers Chrome's Private Network preflight.
+- Only `.cfr` under the solves folder (symlinks resolved).
+- Node ids limited to `r`, digits, `c`, `f`, `bN`, cards: nothing else reaches the solver.
+- No raw-command endpoint.
+- Status page and settings: same origin + per-run token.
+- The window doesn't use the network API: Wails's asset server hands its requests to the Go side in-process
+  (`bridge.AppHandler`), so its settings endpoints (`/app/*`) aren't on the port at all. The only `/app` route
+  there is `POST /app/show` (a second aderugy-desktop.exe bringing the window up), refused to anything sending an
+  `Origin`, i.e. any browser.
+- PT4: read-only role and read-only sessions; the search text is quoted (and its `%` / `_` escaped), every other
+  parameter is a number. The one write (`POST /pt4/notes`) needs JSON, so a browser sends a preflight the guard
+  only answers for allowed sites; it touches only `notes`.
+- The solver runs hidden, inside a job object: it dies with the bridge.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `cmd/aderugy-desktop/` | the app (window + tray on Windows, headless elsewhere for tests); `app.ico` (the aderugy.fr logo) compiled into `rsrc_windows_amd64.syso` for the exe, window and installer icon (see `app.rc` to rebuild it) |
+| `cmd/devwindow/` | the window's pages and API on `http://127.0.0.1:5180`, to work on them in a browser on any OS |
+| `internal/desktop/` | the window (Wails): `desktop_windows.go`, and `frontend/` (Vite + React + Tailwind, importing the site's `src/` as `@/`) |
+| `cmd/probe/` | PioProbe, the phase 0 recorder |
+| `internal/upi/` | UPI client: start (hidden, job object), `set_end_string`, one command at a time, `show_node` parsing |
+| `internal/bridge/` | config, solver manager (start on demand, reload on change, retry once after a crash, idle stop), HTTP API, status page, the window's API (`app_routes.go`) |
+| `internal/pt4/` | PokerTracker 4: PostgreSQL client, hand loading and cache, stat catalogue, check against `cash_cache` |
+| `internal/tray/`, `internal/winutil/` | tray icon (the logo, `logo-32.png`, with a state dot) and menu; single instance, start with Windows, open URL / folder, run the installer |
+| `internal/update/` | finds the newest `aderugy-desktop-v*` release, downloads and checks its installer |
+| `installer/` | Inno Setup script for the per-user installer |
+| `testdata/pt4_fixture.sql` | four hands with known stats for the PT4 integration test |
+| `testdata/` | real solver transcripts (`probe-8h5d3d*.txt`, licence line redacted) + `replay_pio.py` that replays them + `fake_pio.py` |
+
+## Build and test
+
+- `./build.sh` (Git Bash / WSL) or `.\build.ps1` (PowerShell): with Docker, `node:22` builds the window's pages,
+  then `golang:1.26` runs `go mod tidy`, vet and tests and builds both `.exe` into `dist/`. The exe needs
+  `-tags desktop,production` (Wails) and the pages built first (they are embedded).
+- Every push touching the bridge runs `.github/workflows/aderugy-desktop-ci.yml`, which keeps the built exe as the
+  `aderugy-desktop-exe` artifact of the run: a way to try a branch before tagging a release (a `dev` build, it never
+  updates itself).
+- Working on the pages: `npm run build` in `internal/desktop/frontend`, then `go run ./cmd/devwindow` and open
+  `http://127.0.0.1:5180` (or `npm run dev` with devwindow running, for hot reload).
+- Tests: they drive the HTTP API against `testdata/replay_pio.py`, which replays the real solver's answers. They
+  need `python3` and are skipped without it.
+- What they check:
+  - EV(node) = Σ strategy × EV(action) on the flop and a turn;
+  - pots and bet tokens;
+  - river refused;
+  - the tree info's wrong `#Board#` flagged;
+  - path traversal, id injection, foreign origin, DNS rebinding, CSRF on settings;
+  - Private Network preflight;
+  - solver crash → restart + retry;
+  - idle stop / restart;
+  - PioSOLVER missing.
+- PT4: unit tests on the stats, and every stat of the site's layout (`src/lib/hud/layout.json`) must be in the
+  catalogue. The integration test runs when `PT4_TEST_DSN` points to a PostgreSQL holding an empty PT4 schema
+  (`pg_dump -s` of a real database) plus `testdata/pt4_fixture.sql`.

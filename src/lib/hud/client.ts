@@ -1,34 +1,34 @@
 /**
- * Client for PioBridge's PokerTracker 4 endpoints (/pt4/*). The bridge reads
+ * Client for aderugy-desktop's PokerTracker 4 endpoints (/pt4/*). The bridge reads
  * the local PT4 database with a read-only role and keeps each player's hands
  * in memory, so a HUD comes back in milliseconds once the player is loaded.
  * Browser only.
  */
 
-import { OFFLINE_MESSAGE, PIO_BRIDGE_URL, PioBridgeError } from "@/lib/solver/pioBridge";
+import { OFFLINE_MESSAGE, DESKTOP_APP_URL, DesktopAppError } from "@/lib/solver/desktopApp";
 import { filterParams } from "./format";
 import type { HudFilters, PlayerHud, Pt4AutoNote, Pt4Limit, Pt4Note, Pt4Player, Pt4Status } from "./types";
 
 /** Saving a note PT4 changed meanwhile: `current` is PT4's version. */
-export class NoteConflictError extends PioBridgeError {
+export class NoteConflictError extends DesktopAppError {
   constructor(public current: Pt4Note | null) {
     super("note_changed", "This note was changed in PokerTracker meanwhile");
   }
 }
 
 async function call<T>(path: string, params: Record<string, string | undefined> = {}, signal?: AbortSignal): Promise<T> {
-  const url = new URL(PIO_BRIDGE_URL + path);
+  const url = new URL(DESKTOP_APP_URL + path);
   for (const [k, v] of Object.entries(params)) if (v !== undefined) url.searchParams.set(k, v);
   let res: Response;
   try {
     res = await fetch(url, { cache: "no-store", signal, targetAddressSpace: "loopback" } as RequestInit);
   } catch (e) {
     if (signal?.aborted) throw e;
-    throw new PioBridgeError("offline", OFFLINE_MESSAGE);
+    throw new DesktopAppError("offline", OFFLINE_MESSAGE);
   }
   const body = (await res.json().catch(() => null)) as (T & { error?: string; message?: string }) | null;
   if (!res.ok || !body) {
-    throw new PioBridgeError(body?.error ?? `http_${res.status}`, body?.message ?? `PioBridge answered ${res.status}`);
+    throw new DesktopAppError(body?.error ?? `http_${res.status}`, body?.message ?? `aderugy-desktop answered ${res.status}`);
   }
   return body;
 }
@@ -36,7 +36,7 @@ async function call<T>(path: string, params: Record<string, string | undefined> 
 async function saveNote(player: number, color: number, text: string, expected: string): Promise<Pt4Note> {
   let res: Response;
   try {
-    res = await fetch(PIO_BRIDGE_URL + "/pt4/notes", {
+    res = await fetch(DESKTOP_APP_URL + "/pt4/notes", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ player, color, text, expected }),
@@ -44,12 +44,12 @@ async function saveNote(player: number, color: number, text: string, expected: s
       targetAddressSpace: "loopback",
     } as RequestInit);
   } catch {
-    throw new PioBridgeError("offline", OFFLINE_MESSAGE);
+    throw new DesktopAppError("offline", OFFLINE_MESSAGE);
   }
   const body = (await res.json().catch(() => null)) as { note?: Pt4Note | null; error?: string; message?: string } | null;
   if (res.status === 409) throw new NoteConflictError(body?.note ?? null);
   if (!res.ok || !body?.note) {
-    throw new PioBridgeError(body?.error ?? `http_${res.status}`, body?.message ?? `PioBridge answered ${res.status}`);
+    throw new DesktopAppError(body?.error ?? `http_${res.status}`, body?.message ?? `aderugy-desktop answered ${res.status}`);
   }
   return body.note;
 }
@@ -58,7 +58,7 @@ async function saveNote(player: number, color: number, text: string, expected: s
 async function reload(): Promise<number> {
   let res: Response;
   try {
-    res = await fetch(PIO_BRIDGE_URL + "/pt4/reload", {
+    res = await fetch(DESKTOP_APP_URL + "/pt4/reload", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: "{}",
@@ -66,11 +66,11 @@ async function reload(): Promise<number> {
       targetAddressSpace: "loopback",
     } as RequestInit);
   } catch {
-    throw new PioBridgeError("offline", OFFLINE_MESSAGE);
+    throw new DesktopAppError("offline", OFFLINE_MESSAGE);
   }
   const body = (await res.json().catch(() => null)) as { players?: number; error?: string; message?: string } | null;
   if (!res.ok || !body) {
-    throw new PioBridgeError(body?.error ?? `http_${res.status}`, body?.message ?? `PioBridge answered ${res.status}`);
+    throw new DesktopAppError(body?.error ?? `http_${res.status}`, body?.message ?? `aderugy-desktop answered ${res.status}`);
   }
   return body.players ?? 0;
 }
