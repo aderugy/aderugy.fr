@@ -77,7 +77,7 @@ go up; drafts and pre-releases are ignored by the updater.
 
 1. Start aderugy-desktop from the Start menu: the window opens, and an icon appears in the tray (next to the clock, maybe
    under ^). Starting it again brings the running one's window to the front.
-2. Icon: the aderugy.fr logo with a dot: **green** ready · **amber** working · **red** error · **grey** PioSOLVER not found.
+2. Icon: the logo (`internal/desktop/frontend/src/logo.svg`) with a dot in place of its pink one: **green** ready · **amber** working · **red** error · **grey** PioSOLVER not found.
    Hover it for the loaded save; click it for the menu:
    - open aderugy-desktop (the window)
    - solves folder
@@ -221,7 +221,7 @@ sends the browser to the Site URL instead and the window never gets signed in.
 
 | Path | What |
 |---|---|
-| `cmd/aderugy-desktop/` | the app (window + tray on Windows, headless elsewhere for tests); `app.ico` (the aderugy.fr logo) compiled into `rsrc_windows_amd64.syso` for the exe, window and installer icon (see `app.rc` to rebuild it) |
+| `cmd/aderugy-desktop/` | the app (window + tray on Windows, headless elsewhere for tests); `app.ico` (the logo, `internal/desktop/frontend/src/logo.svg`) compiled into `rsrc_windows_amd64.syso` for the exe, window and installer icon (see `app.rc` to rebuild it) |
 | `cmd/devwindow/` | the window's pages and API on `http://127.0.0.1:5180`, to work on them in a browser on any OS |
 | `internal/desktop/` | the window (Wails): `desktop_windows.go`, and `frontend/` (Vite + React + Tailwind, importing the site's `src/` as `@/`) |
 | `cmd/probe/` | PioProbe, the phase 0 recorder |
