@@ -73,20 +73,24 @@ export function RangesPage({ active, onSignIn }: { active: boolean; onSignIn: ()
   const collection = book?.collections.includes(pick.collection) ? pick.collection : (book?.collections[0] ?? "");
   const inCollection = useMemo(() => book?.charts.filter((c) => c.collection === collection) ?? [], [book, collection]);
 
+  const heroes = useMemo(() => new Set(inCollection.map((c) => c.hero)), [inCollection]);
+  const positions = book?.positions ?? [];
+  // A saved pick can point at a position that no longer has ranges (a renamed
+  // range): fall back to the first hero, then to the first villain he has.
+  const hero = heroes.has(pick.hero) ? pick.hero : (positions.find((p) => heroes.has(p)) ?? pick.hero);
+
   const villains = useMemo(() => {
-    const vs = new Set(inCollection.filter((c) => c.hero === pick.hero).map((c) => c.villain ?? NONE));
+    const vs = new Set(inCollection.filter((c) => c.hero === hero).map((c) => c.villain ?? NONE));
     return [NONE, ...(book?.positions ?? [])].filter((p) => vs.has(p));
-  }, [book, inCollection, pick.hero]);
+  }, [book, inCollection, hero]);
+  const villain = villains.includes(pick.villain) ? pick.villain : (villains[0] ?? pick.villain);
 
   const charts = useMemo(
-    () => inCollection.filter((c) => c.hero === pick.hero && (c.villain ?? NONE) === pick.villain),
-    [inCollection, pick.hero, pick.villain],
+    () => inCollection.filter((c) => c.hero === hero && (c.villain ?? NONE) === villain),
+    [inCollection, hero, villain],
   );
   const chart: RangeChart | undefined = charts.find((c) => c.situation === pick.situation) ?? charts[0];
   const shown = useMemo(() => (book && chart ? withFold(book, chart) : null), [book, chart]);
-
-  const heroes = useMemo(() => new Set(inCollection.map((c) => c.hero)), [inCollection]);
-  const positions = book?.positions ?? [];
 
   return (
     <div className="flex h-full min-h-0 overflow-hidden">
@@ -136,7 +140,7 @@ export function RangesPage({ active, onSignIn }: { active: boolean; onSignIn: ()
                   .map((p) => (
                     <Segment
                       key={p}
-                      active={pick.hero === p}
+                      active={hero === p}
                       title="Shift-click: his open range (villain None)"
                       onClick={(e) => choose(e.shiftKey ? { hero: p, villain: NONE } : { hero: p })}
                     >
@@ -149,11 +153,11 @@ export function RangesPage({ active, onSignIn }: { active: boolean; onSignIn: ()
               <Label>Villain</Label>
               <Segments>
                 {[NONE, ...positions]
-                  .filter((p) => p !== pick.hero)
+                  .filter((p) => p !== hero)
                   .map((p) => (
                     <Segment
                       key={p}
-                      active={pick.villain === p}
+                      active={villain === p}
                       disabled={!villains.includes(p)}
                       onClick={() => choose({ villain: p })}
                     >
@@ -236,8 +240,8 @@ export function RangesPage({ active, onSignIn }: { active: boolean; onSignIn: ()
           book &&
           book.charts.length > 0 && (
             <p className="text-sm text-muted">
-              No range for {pick.hero}
-              {pick.villain !== NONE ? ` vs ${pick.villain}` : " (open)"}.
+              No range for {hero}
+              {villain !== NONE ? ` vs ${villain}` : " (open)"}.
             </p>
           )
         )}
