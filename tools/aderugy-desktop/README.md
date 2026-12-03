@@ -4,7 +4,7 @@ The poker desktop app for Windows, and the local bridge between aderugy.fr and P
 
 - **Window** (Wails, WebView2, frameless): one 40 px bar of its own (logo, **Play / Study**, the branch's pages,
   solver and PT4 state, settings, window buttons; its empty space moves the window). Play holds HUD, Ranges and Odds,
-  Study holds Pio; Settings is the gear, from both. Ctrl+1…4 opens a page, Ctrl+5 Settings. The close button hides the
+  Study holds Pio and Converter; Settings is the gear, from both. Ctrl+1…5 opens a page, Ctrl+6 Settings. The close button hides the
   window in the tray, like before.
   - **HUD**: the site's /poker/hud (PT4 players, pinned table, notes), same components, in their desktop layout
     (`HudView desktop`: player rail with hands and VPIP/PFR, a bar with the player and the filters, notes in a card).
@@ -16,6 +16,9 @@ The poker desktop app for Windows, and the local bridge between aderugy.fr and P
     2 3-bets, 1 4-bets, 2 5-bets, 1 jams) minus what continues; hands outside it stay blank (`ranges.ts`, `withFold`). The ranges are
     the user's own, on aderugy.fr (table `poker_ranges`, private to each account): the window signs in to
     aderugy.fr to read them (Settings → *Sign in with Google*). See *aderugy.fr account* below.
+  - **Converter**: range text between PioSOLVER (`AA,AKs:0.8`) and Flopzilla (`AA,[80%]AKs[/80%]`): two boxes, type
+    or paste in either and the other follows; the range on the grid underneath (`rangeFormat.ts`). Hands, ranges and
+    combos are written the same in both; Pio gets plain hands (99-66 → 99,88,77,66).
   - **Settings**: what the status page held — solver and PT4 state, updates, start with Windows, settings, recent
     requests, log.
 - **Bridge**: the site asks it for a Decision of a `.cfr` save (strategy, range, equity, EV and EV per action)

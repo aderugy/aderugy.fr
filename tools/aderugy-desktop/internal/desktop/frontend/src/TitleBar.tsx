@@ -5,7 +5,7 @@ import { ThemeSwitch } from "./ThemeSwitch";
 import { hideWindow, inDesktopWindow, isMaximised, minimise, toggleMaximise } from "./windowControls";
 
 export type Branch = "play" | "study";
-export type Page = "hud" | "ranges" | "odds" | "pio" | "settings";
+export type Page = "hud" | "ranges" | "odds" | "pio" | "convert" | "settings";
 
 export const BRANCHES: { id: Branch; label: string; pages: { id: Page; label: string; key: string }[] }[] = [
   {
@@ -17,7 +17,14 @@ export const BRANCHES: { id: Branch; label: string; pages: { id: Page; label: st
       { id: "odds", label: "Odds", key: "3" },
     ],
   },
-  { id: "study", label: "Study", pages: [{ id: "pio", label: "Pio", key: "4" }] },
+  {
+    id: "study",
+    label: "Study",
+    pages: [
+      { id: "pio", label: "Pio", key: "4" },
+      { id: "convert", label: "Converter", key: "5" },
+    ],
+  },
 ];
 
 /** Wails moves the window from what is `drag`, and leaves `no-drag` to the page. */
@@ -94,7 +101,7 @@ export function TitleBar({
         <button
           type="button"
           onClick={() => onPage("settings")}
-          title="Settings (Ctrl+5)"
+          title="Settings (Ctrl+6)"
           aria-label="Settings"
           aria-current={page === "settings" ? "page" : undefined}
           className={[
