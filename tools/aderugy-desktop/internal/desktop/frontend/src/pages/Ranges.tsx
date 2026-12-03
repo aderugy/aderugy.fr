@@ -311,7 +311,7 @@ function Segment({
   );
 }
 
-function Grid({
+export function Grid({
   actions,
   hover,
   onHover,
