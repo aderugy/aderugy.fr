@@ -16,7 +16,7 @@ The poker desktop app for Windows, and the local bridge between aderugy.fr and P
     2 3-bets, 1 4-bets, 2 5-bets, 1 jams) minus what continues; hands outside it stay blank (`ranges.ts`, `withFold`). The ranges are
     the user's own, on aderugy.fr (table `poker_ranges`, private to each account): the window signs in to
     aderugy.fr to read them (Settings → *Sign in with Google*). See *aderugy.fr account* below.
-  - **Converter**: range text between PioSOLVER (`AA,AKs:0.8`) and Flopzilla (`AA,[80%]AKs[/80%]`): two boxes, type
+  - **Converter**: range text between PioSOLVER (`AA,AKs:0.8`) and Flopzilla (`AA,[80.0000]AKs,AcQc[/80.0000]`, as it exports): two boxes, type
     or paste in either and the other follows; the range on the grid underneath (`rangeFormat.ts`). Hands, ranges and
     combos are written the same in both; Pio gets plain hands (99-66 → 99,88,77,66).
   - **Settings**: what the status page held — solver and PT4 state, updates, start with Windows, settings, recent

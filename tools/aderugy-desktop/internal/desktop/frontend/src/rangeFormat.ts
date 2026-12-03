@@ -7,10 +7,11 @@
  *   Pio        AA,AKs:0.8,QJs:0.5
  *   Flopzilla  AA,[80%]AKs[/80%],[50%]QJs[/50%]
  *
- * Flopzilla also groups: "[50]99,A5s-A3s[/50]" (the % is optional, and
- * "[/75.00%]" closes too). The parser reads both syntaxes from either box, so
- * pasting into the wrong one still works. Pio gets plain hands only (99-66 →
- * 99,88,77,66), Flopzilla keeps what was written.
+ * Flopzilla groups the hands of one weight: "[50.0000]99,A5s-A3s[/50.0000]"
+ * (also read: "[50%]AA[/50%]", "[50]…[/50]"). The parser reads both syntaxes
+ * from either box, so pasting into the wrong one still works. Pio gets plain
+ * hands only (99-66 → 99,88,77,66), Flopzilla keeps what was written. Combos
+ * stay as written (JcJh), in both.
  */
 
 import { RANKS, SUITS, comboToHand, handCombos } from "@/lib/solver/cards";
@@ -19,7 +20,7 @@ import { expand } from "./ranges";
 export type RangeEntry = {
   /** As it is written in both formats: "AKs", "99-66", "KTs+", "AhKh". */
   token: string;
-  /** Hand labels ("AKs") it covers, or the one combo ("AhKh"). */
+  /** Hand labels ("AKs") it covers, or the one combo, ordered as handCombos does ("JhJc" for JcJh). */
   hands: string[];
   combo: boolean;
   /** 0–1. */
@@ -35,17 +36,18 @@ const WEIGHT = /^(.+?):\s*(\d*\.?\d+)$/;
 
 const rank = (r: string) => RANKS.indexOf(r.toUpperCase() as (typeof RANKS)[number]);
 
-/** "khAh" → "AhKh"; a pair's suits in s, h, d, c order (as handCombos). */
-function normCombo(text: string): string | null {
+/** "khAh" → ["khAh" → "Kh"+"Ah" as written, "AhKh" ordered as handCombos]. */
+function readCombo(text: string): { written: string; key: string } | null {
   const m = COMBO.exec(text);
   if (!m) return null;
   let a = m[1].toUpperCase() + m[2].toLowerCase();
   let b = m[3].toUpperCase() + m[4].toLowerCase();
   if (a === b) return null;
+  const written = a + b;
   const ra = rank(a[0]);
   const rb = rank(b[0]);
   if (rb < ra || (ra === rb && SUITS.indexOf(b[1] as never) < SUITS.indexOf(a[1] as never))) [a, b] = [b, a];
-  return a + b;
+  return { written, key: a + b };
 }
 
 /** "akS" → "AKs", "99-66" kept, "kt+" → "KT+". */
@@ -88,9 +90,9 @@ export function parseAnyRange(text: string): ParsedRange {
       continue;
     }
     weight = Math.min(1, Math.max(0, weight));
-    const combo = normCombo(token);
+    const combo = readCombo(token);
     if (combo) {
-      entries.push({ token: combo, hands: [combo], combo: true, weight });
+      entries.push({ token: combo.written, hands: [combo.key], combo: true, weight });
       continue;
     }
     const hands = expand(token);
@@ -105,8 +107,8 @@ export function parseAnyRange(text: string): ParsedRange {
 
 /** 0.8 → "0.8", 1/3 → "0.3333". */
 const fmtWeight = (w: number) => String(Number(w.toFixed(4)));
-/** 0.8 → "80", 1/3 → "33.33". */
-const fmtPct = (w: number) => String(Number((w * 100).toFixed(2)));
+/** 0.8 → "80.0000", as Flopzilla writes its weights. */
+const fmtPct = (w: number) => (w * 100).toFixed(4);
 
 /**
  * Pio: plain hands, in the order written, a later weight for the same hand
@@ -114,20 +116,28 @@ const fmtPct = (w: number) => String(Number((w * 100).toFixed(2)));
  */
 export function toPio(entries: RangeEntry[]): string {
   const out = new Map<string, number>();
-  for (const e of entries) for (const h of e.hands) out.set(h, e.weight);
+  for (const e of entries) for (const h of e.combo ? [e.token] : e.hands) out.set(h, e.weight);
   return [...out].map(([h, w]) => (w >= 1 ? h : `${h}:${fmtWeight(w)}`)).join(",");
 }
 
 /**
- * Flopzilla: the full-weight hands first, then each weighted one in its own
- * bracket ("[25%]AA[/25%]"), as Flopzilla writes them itself.
+ * Flopzilla, as it exports: the full-weight hands, then one bracket per
+ * weight, heaviest first ("[75.0000]JJ,AQo[/75.0000],[25.0000]AA[/25.0000]").
  */
 export function toFlopzilla(entries: RangeEntry[]): string {
   const out = new Map<string, number>();
   for (const e of entries) out.set(e.token, e.weight);
-  const full = [...out].filter(([, w]) => w >= 1).map(([t]) => t);
-  const part = [...out].filter(([, w]) => w < 1).map(([t, w]) => `[${fmtPct(w)}%]${t}[/${fmtPct(w)}%]`);
-  return [...full, ...part].join(",");
+  const groups = new Map<string, { w: number; tokens: string[] }>();
+  for (const [t, w] of out) {
+    const k = w >= 1 ? "full" : fmtPct(w);
+    const g = groups.get(k) ?? { w, tokens: [] };
+    g.tokens.push(t);
+    groups.set(k, g);
+  }
+  return [...groups]
+    .sort(([, a], [, b]) => b.w - a.w)
+    .map(([k, g]) => (k === "full" ? g.tokens.join(",") : `[${k}]${g.tokens.join(",")}[/${k}]`))
+    .join(",");
 }
 
 /**
