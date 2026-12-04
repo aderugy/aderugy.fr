@@ -136,12 +136,14 @@ func TestProtocol(t *testing.T) {
 
 	s.send(`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
 	tools := s.recv()["result"].(map[string]any)["tools"].([]any)
-	if len(tools) != 5 {
+	if len(tools) != 9 {
 		t.Fatalf("%d tools", len(tools))
 	}
+	writes := map[string]bool{"pio_solve_start": true, "pio_job_cancel": true}
 	for _, x := range tools {
 		tool := x.(map[string]any)
-		if tool["inputSchema"].(map[string]any)["type"] != "object" || tool["annotations"].(map[string]any)["readOnlyHint"] != true {
+		ro := tool["annotations"].(map[string]any)["readOnlyHint"] == true
+		if tool["inputSchema"].(map[string]any)["type"] != "object" || ro == writes[tool["name"].(string)] {
 			t.Errorf("tool %v", tool)
 		}
 	}
@@ -391,5 +393,64 @@ func TestAgainstBridge(t *testing.T) {
 	}
 	if text, isErr = s.call(6, "pio_status", nil); isErr || !strings.Contains(text, `"gameMode": true`) {
 		t.Fatalf("status in game mode: %v %s", isErr, text)
+	}
+}
+
+// Solving through the MCP: plan, start, follow — real bridge, fake solver.
+func TestSolveThroughMCP(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake solver is a Python script")
+	}
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 needed")
+	}
+	old := bridge.SliceSeconds
+	bridge.SliceSeconds = 1
+	t.Cleanup(func() { bridge.SliceSeconds = old })
+	fake, _ := filepath.Abs("../../testdata/fake_pio_solve.py")
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := bridge.DefaultConfig()
+	cfg.PioPath, cfg.SolvesDir, cfg.Port, cfg.PT4 = fake, t.TempDir(), ln.Addr().(*net.TCPAddr).Port, ""
+	app := bridge.NewApp(cfg, filepath.Join(t.TempDir(), "config.json"), "test")
+	srv := &http.Server{Handler: app.Handler()}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close(); app.Shutdown() })
+	s := startServer(t, "http://"+ln.Addr().String())
+
+	args := map[string]any{"name": "As7s2h4c x-x", "board": "As7s2h4c", "pot": 88, "stack": 960, "maxMinutes": 1,
+		"oopRange": "77,66,A9s,K9s,QJo,JTo,T9o,98s:0.75,65s,54s", "ipRange": "AA,KK,QQ,AKs,AQs,KQs,QJs,JTs,AKo"}
+	text, isErr := s.call(1, "pio_solve_plan", args)
+	if isErr || !strings.Contains(text, `"saveAs": "Claude/As7s2h4c x-x.cfr"`) || !strings.Contains(text, `"decisions"`) {
+		t.Fatalf("plan: %v %s", isErr, text)
+	}
+	text, isErr = s.call(2, "pio_solve_start", args)
+	if isErr || !strings.Contains(text, `"state": "running"`) {
+		t.Fatalf("start: %v %s", isErr, text)
+	}
+	var j map[string]any
+	for i := 0; i < 300; i++ {
+		text, isErr = s.call(3+i, "pio_job", map[string]any{"id": "1"})
+		if isErr {
+			t.Fatal(text)
+		}
+		_ = json.Unmarshal([]byte(text), &j)
+		if j["state"] != "running" {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if j["state"] != "done" || j["warnings"] != nil || !strings.Contains(j["next"].(string), "Claude/As7s2h4c x-x.cfr") {
+		t.Fatalf("job: %s", text)
+	}
+	t.Logf("pio_job when done:\n%s", text)
+	if text, isErr = s.call(500, "pio_job", nil); isErr || !strings.Contains(text, `"state": "done"`) {
+		t.Fatalf("list: %s", text)
+	}
+	bad := map[string]any{"name": "x", "board": "As7s", "oopRange": "AA", "ipRange": "KK", "pot": 88, "stack": 960}
+	if text, isErr = s.call(501, "pio_solve_plan", bad); !isErr || !strings.Contains(text, "board") {
+		t.Fatalf("bad spec: %v %s", isErr, text)
 	}
 }

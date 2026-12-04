@@ -53,6 +53,13 @@ func (a *App) Handler() http.Handler {
 	// A second aderugy-desktop.exe started by the user asks this one to show its
 	// window. No browser can send it: their cross-site POSTs carry an Origin.
 	mux.HandleFunc("POST /app/show", a.noOrigin(a.showWindow))
+	// Solve jobs (jobs.go): local programs only (the MCP server), never a
+	// browser — a site can't start minutes of solving on this PC.
+	mux.HandleFunc("POST /jobs/plan", a.noOrigin(a.jobPlan))
+	mux.HandleFunc("POST /jobs/solve", a.noOrigin(a.jobStart))
+	mux.HandleFunc("GET /jobs", a.noOrigin(a.jobList))
+	mux.HandleFunc("GET /jobs/{id}", a.noOrigin(a.jobGet))
+	mux.HandleFunc("POST /jobs/{id}/cancel", a.noOrigin(a.jobCancel))
 	// Supabase sends the browser back here after signing in (account.go).
 	mux.HandleFunc("GET /auth/callback", a.authCallback)
 	return a.guard(mux)
@@ -212,6 +219,8 @@ func writeError(w http.ResponseWriter, err error) {
 		writeErr(w, http.StatusNotFound, "not_found", err.Error())
 	case errors.Is(err, ErrGameMode):
 		writeErr(w, http.StatusLocked, "game_mode", "Game mode is on in aderugy-desktop: PioSOLVER is off until it is turned off")
+	case errors.Is(err, ErrSolving):
+		writeErr(w, http.StatusConflict, "solving", err.Error())
 	case errors.Is(err, ErrPioMissing):
 		writeErr(w, http.StatusServiceUnavailable, "pio_missing", "PioSOLVER executable not found — check the path in aderugy-desktop settings")
 	case errors.As(err, &se):

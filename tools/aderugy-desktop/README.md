@@ -135,6 +135,7 @@ Errors: `{error, message}` with a code:
 - `bad_node_id`
 - `forbidden_path` · `not_cfr` · `not_found`
 - `game_mode` (423: game mode is on, the solver is off until it is switched back to normal)
+- `solving` (409: a solve job has the solver; reads work again when it ends)
 - `pio_missing` · `solver_unavailable` · `solver_error`
 - `origin_not_allowed`
 
@@ -230,7 +231,8 @@ sends the browser to the Site URL instead and the window never gets signed in.
   only answers for allowed sites; it touches only `notes`.
 - The solver runs hidden, inside a job object: it dies with the bridge.
 - Game mode: the solver manager refuses every request before starting anything (`423 game_mode`).
-- `--mcp` reads only, through the same API and guards as the site: no raw command, no path outside the solves folder.
+- `--mcp` goes through the same API and guards as the site: no raw command, no path outside the solves folder. Solves
+  write only new files under `<solves>/Claude/`, and only local programs can start them.
 
 ## Layout
 
@@ -243,6 +245,7 @@ sends the browser to the Site URL instead and the window never gets signed in.
 | `internal/upi/` | UPI client: start (hidden, job object), `set_end_string`, one command at a time, `show_node` parsing |
 | `internal/bridge/` | config, solver manager (start on demand, reload on change, retry once after a crash, idle stop), HTTP API, status page, the window's API (`app_routes.go`) |
 | `internal/mcp/` | `--mcp`: the MCP server for Claude (JSON-RPC on stdio, tools relaying to the running app's API, summaries) |
+| `internal/solve/` | solve specs: range parser, board, betting tree → `add_line` lines and expected node ids |
 | `internal/pt4/` | PokerTracker 4: PostgreSQL client, hand loading and cache, stat catalogue, check against `cash_cache` |
 | `internal/tray/`, `internal/winutil/` | tray icon (the logo, `logo-32.png`, with a state dot) and menu; single instance, start with Windows, open URL / folder, run the installer |
 | `internal/update/` | finds the newest `aderugy-desktop-v*` release, downloads and checks its installer |
@@ -278,14 +281,13 @@ sends the browser to the Site URL instead and the window never gets signed in.
 
 ## Claude (MCP)
 
-`aderugy-desktop.exe --mcp` is an MCP server for Claude Desktop or Claude Code, on stdin/stdout. For now it only
-**tests the interface** Claude → MCP → bridge → PioSOLVER: it reads, never builds or solves. Investigation and next
-steps: project doc `poker/pio-mcp.md`.
+`aderugy-desktop.exe --mcp` is an MCP server for Claude Desktop or Claude Code, on stdin/stdout: Claude reads saves and
+runs new solves. Investigation and next steps: project doc `poker/pio-mcp.md`.
 
-- It never starts PioSOLVER itself: each tool call becomes a GET on the aderugy-desktop already running (port from the
-  config), which keeps the one solver process and its queue. If the app isn't running, the tools say so.
+- It never starts PioSOLVER itself: each tool call becomes a request to the aderugy-desktop already running (port
+  from the config), which keeps the one solver process and its queue. If the app isn't running, the tools say so.
 - Answers are summaries (≈ 1–3 k characters): Claude never receives a 1326-value vector.
-- Game mode applies: the tools answer that the solver is off and Claude is told not to retry.
+- Game mode applies: the tools answer that the solver is off and Claude is told not to retry; a running solve stops.
 - No dependency: the JSON-RPC loop is in `internal/mcp/server.go` (protocol versions 2024-11-05 to 2025-11-25).
 - Log: stderr (Claude's MCP logs) and `%APPDATA%\aderugy-desktop\mcp.log`.
 
@@ -296,6 +298,25 @@ steps: project doc `poker/pio-mcp.md`.
 | `pio_tree_info` | board, starting pot, effective stack, tree info lines (sizings, rake…), combos per range, first decision and its actions |
 | `pio_node` | a node (who acts, board, pot) and its actions in words (`bet 45 (75% pot)`, `call 45`, `raise to 135 …`) or dealt cards |
 | `pio_decision_summary` | per action: frequency, combos, EV over the range; range equity and EV; how often the node is reached; with `hands: ["88","AKs"]`, those hands' action mix, EV per action and equity |
+| `pio_solve_plan` | checks a spec (board, ranges, pot, stack, tree, accuracy, time limit) and builds its tree, nothing run: combos per range, decisions, lines, sizes, accuracy in chips |
+| `pio_solve_start` | starts a solve job (see below); returns the job at once |
+| `pio_job` | a job's state, phase, exploitability now vs. target, last readings, root EVs, warnings, the save to read; without `id`, the recent jobs |
+| `pio_job_cancel` | stops a running job (solver killed, nothing saved) |
+
+**Solve jobs** (`internal/solve`, `internal/bridge/jobs.go`).
+- The spec: board (3–5 cards: the tree starts on that street), PioSOLVER range text (`AA,AKs:0.5,99-66,A9s+,AsKh`), pot
+  and stack in chips, an optional tree (per street: OOP/IP bets in % of the pot, raises as multiples of the bet
+  faced; all-in above 67 % of the stack left, also offered under 2.5 pots; 3 bets a street), accuracy (% of the
+  pot, default 0.3) and a time limit (default 20 min). No rake.
+- The bridge turns the tree into `add_line` lines (cumulative chips per player, as in PioSOLVER's docs), sends
+  ranges / board / pot / stack / lines / info lines, `build_tree`, then compares `show_all_lines` with the planned
+  nodes (a difference becomes a warning on the job).
+- It solves in 15-second slices (`go 15 seconds`, `wait_for_solver`, `calc_results`) until the exploitability is
+  under the target or the time is up, then `dump_tree … full` to `<solves>/Claude/<name>.cfr` (never overwrites:
+  ` (2)`…). The tree stays loaded: reads of the new save answer at once.
+- One job at a time. Meanwhile every solver read answers `409 solving` (the site and the window included), the tray
+  and header dots are amber with the progress. Only local programs can start one (`POST /jobs/*` refuses anything
+  sending an `Origin`). Jobs are kept in memory (the last 20), not across restarts.
 
 Amounts are in chips, as the solver gives them; EVs are averaged with `calc_ev`'s weights, as the site does.
 
@@ -312,7 +333,7 @@ Amounts are in chips, as the solver gives them; EVs are averaged with `calc_ev`'
 }
 ```
 
-Restart Claude Desktop; the five `pio_*` tools appear. Claude Code: `claude mcp add aderugy-desktop -- "<path to the exe>" --mcp`.
+Restart Claude Desktop; the `pio_*` tools appear. Claude Code: `claude mcp add aderugy-desktop -- "<path to the exe>" --mcp`.
 
 **Updates.** While Claude Desktop runs `--mcp`, the exe is in use. The installer moves it aside
 (`aderugy-desktop.exe.old-<date>`) instead of failing to overwrite it, and the app deletes those files when it starts.
