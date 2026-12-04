@@ -96,10 +96,33 @@ func actionLabel(n node, child node) string {
 			return fmt.Sprintf("bet %s (%s%% pot)", num(added), num(round(100*added/potNow, 0)))
 		}
 		raise := added - toCall
-		return fmt.Sprintf("raise to %s in the hand (+%s, %s%% of the pot after calling)",
-			num(total), num(added), num(round(100*raise/(potNow+toCall), 0)))
+		pct := num(round(100*raise/(potNow+toCall), 0))
+		if firstRaiseOfStreet(n.ID) {
+			// The player has put nothing in on this street: the raise is
+			// added / bet, as PioSOLVER's tree builder counts it (3x, 4x…).
+			return fmt.Sprintf("raise to %s in the hand (%sx the bet, %s%% of the pot after calling)",
+				num(total), num(round(added/toCall, 2)), pct)
+		}
+		return fmt.Sprintf("raise to %s in the hand (+%s, %s%% of the pot after calling)", num(total), num(added), pct)
 	}
 	return last
+}
+
+// firstRaiseOfStreet: since the street began (the last dealt card, or the
+// root), exactly one bet was made — the one the player to act faces.
+func firstRaiseOfStreet(id string) bool {
+	toks := strings.Split(id, ":")
+	bets := 0
+	for i := len(toks) - 1; i >= 1; i-- {
+		t := toks[i]
+		if len(t) == 2 && rankValue(t[0]) >= 0 && strings.IndexByte("cdhs", t[1]) >= 0 {
+			break
+		}
+		if strings.HasPrefix(t, "b") {
+			bets++
+		}
+	}
+	return bets == 1
 }
 
 func num(x float64) string { return strconv.FormatFloat(round(x, 2), 'f', -1, 64) }

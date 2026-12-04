@@ -297,7 +297,7 @@ func (t *Tools) treeInfo(ctx context.Context, args map[string]any) (any, error) 
 		"effectiveStack": r.EffectiveStack,
 		"unit":           "chips",
 		"rangeCombos":    map[string]float64{"OOP": round(r.Ranges.OOP.sum(), 1), "IP": round(r.Ranges.IP.sum(), 1)},
-		"treeInfo":       r.Info,
+		"treeInfo":       compactInfo(r.Info),
 	}
 	if !r.InfoBoardMatches {
 		out["note"] = "The tree info's #Board# line doesn't match the save's real board (the solving script wrote it for another board); trust \"board\"."
@@ -372,6 +372,22 @@ func (t *Tools) order(ctx context.Context) ([]string, error) {
 	}
 	t.handOrder = r.Hands
 	return r.Hands, nil
+}
+
+// maxInfoValue: longer tree info values are left out. A flop save's ranges
+// are ~1 k characters; a turn save cut from a flop solve carries per-combo
+// weights (~20 k), which Claude doesn't need (rangeCombos says the size).
+const maxInfoValue = 1500
+
+func compactInfo(info map[string]string) map[string]string {
+	out := make(map[string]string, len(info))
+	for k, v := range info {
+		if len(v) > maxInfoValue {
+			v = fmt.Sprintf("(left out: %d characters, per-combo weights)", len(v))
+		}
+		out[k] = v
+	}
+	return out
 }
 
 func nonNil(s []string) []string {

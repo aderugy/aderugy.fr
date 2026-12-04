@@ -214,11 +214,31 @@ func TestActionLabels(t *testing.T) {
 	if got := actionLabel(n, node{Last: "c"}); got != "call 45" {
 		t.Error(got)
 	}
-	if got := actionLabel(n, node{Last: "b135"}); !strings.HasPrefix(got, "raise to 135 in the hand (+135, 60% ") {
+	if got := actionLabel(n, node{Last: "b135"}); got != "raise to 135 in the hand (3x the bet, 60% of the pot after calling)" {
 		t.Error(got)
+	}
+	// A re-raise: OOP bet 20, IP raised to 60 → no multiple (the street
+	// start isn't in the node).
+	n = node{ID: "r:0:b20:b60", Player: "OOP", Pot: pot{20, 60, 60}}
+	if got := actionLabel(n, node{Last: "b240"}); got != "raise to 240 in the hand (+220, 100% of the pot after calling)" {
+		t.Error(got)
+	}
+	// Turn: the flop's bet doesn't count.
+	for id, want := range map[string]bool{"r:0:b45": true, "r:0:b45:b135": false, "r:0:b45:c:As:c:b100": true, "r:0:c:b72": true} {
+		if got := firstRaiseOfStreet(id); got != want {
+			t.Errorf("firstRaiseOfStreet(%s) = %v", id, got)
+		}
 	}
 	if got := actionLabel(n, node{Last: "f"}); got != "fold" {
 		t.Error(got)
+	}
+}
+
+func TestCompactInfo(t *testing.T) {
+	long := strings.Repeat("AsAh:0.5,", 300)
+	got := compactInfo(map[string]string{"Range1": long, "Pot": "55"})
+	if got["Pot"] != "55" || !strings.HasPrefix(got["Range1"], "(left out: 2700 characters") {
+		t.Fatalf("%v", got)
 	}
 }
 
