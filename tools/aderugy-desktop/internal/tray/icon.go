@@ -13,9 +13,12 @@ import (
 	"aderugy.fr/aderugy-desktop/internal/bridge"
 )
 
-// Colors per state: green = usable, amber = working, red = error, grey = no solver.
+// Colors per state: green = usable, amber = working, red = error, blue =
+// game mode (solver off on purpose), grey = no solver.
 func StateColor(s bridge.State) color.RGBA {
 	switch s {
+	case bridge.StateGameMode:
+		return color.RGBA{0x0e, 0xa5, 0xe9, 0xff}
 	case bridge.StateReady, bridge.StateIdle:
 		return color.RGBA{0x1f, 0x9d, 0x55, 0xff}
 	case bridge.StateBusy, bridge.StateStarting:

@@ -23,6 +23,7 @@ import (
 //	GET  /app/config        settings, version, data folder
 //	POST /app/config        save settings (JSON Config)
 //	POST /app/restart       stop the solver (it restarts on the next request)
+//	POST /app/game-mode     {on}: game mode on (PioSOLVER off) or off
 //	POST /app/update        check for an update now
 //	GET  /app/account       signed in to aderugy.fr? {signedIn, email}
 //	POST /app/login         start signing in: opens the browser (or returns {url})
@@ -35,6 +36,7 @@ func (a *App) AppHandler() http.Handler {
 	mux.HandleFunc("GET /app/config", a.appConfig)
 	mux.HandleFunc("POST /app/config", a.appSaveConfig)
 	mux.HandleFunc("POST /app/restart", a.appRestart)
+	mux.HandleFunc("POST /app/game-mode", a.appGameMode)
 	mux.HandleFunc("POST /app/update", a.appUpdate)
 	mux.HandleFunc("GET /app/account", a.appAccount)
 	mux.HandleFunc("POST /app/login", a.appLogin)
@@ -138,6 +140,21 @@ func (a *App) appSaveConfig(w http.ResponseWriter, r *http.Request) {
 func (a *App) appRestart(w http.ResponseWriter, r *http.Request) {
 	go a.m.Stop("restart from the window")
 	writeJSON(w, 200, map[string]string{"message": "Solver stopped; it restarts on the next request."})
+}
+
+func (a *App) appGameMode(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		On *bool `json:"on"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<10)).Decode(&body); err != nil || body.On == nil {
+		writeErr(w, http.StatusBadRequest, "bad_json", `Expected {"on": true|false}`)
+		return
+	}
+	if err := a.SetGameMode(*body.On); err != nil {
+		writeErr(w, http.StatusInternalServerError, "save", "Game mode: "+err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]bool{"on": a.Config().GameMode})
 }
 
 func (a *App) appUpdate(w http.ResponseWriter, r *http.Request) {

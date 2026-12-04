@@ -30,6 +30,10 @@ type Config struct {
 	// user's ranges). Public values: the site's own pages carry them.
 	SupabaseURL string `json:"supabaseUrl"`
 	SupabaseKey string `json:"supabaseKey"`
+	// GameMode: while playing, PioSOLVER is stopped and every solver request
+	// is refused (ErrGameMode), whoever asks: aderugy.fr, the window, Claude.
+	// Switched from the window's title bar or the tray, never by the settings form.
+	GameMode bool `json:"gameMode"`
 }
 
 func DefaultConfig() Config {

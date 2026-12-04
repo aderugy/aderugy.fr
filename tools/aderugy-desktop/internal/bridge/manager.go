@@ -22,6 +22,7 @@ const (
 	StateBusy       State = "busy"        // answering a request
 	StateError      State = "error"       // last start or request failed
 	StatePioMissing State = "pio_missing" // the configured exe does not exist
+	StateGameMode   State = "game_mode"   // game mode: the solver is off and refuses requests
 )
 
 type Status struct {
@@ -34,6 +35,11 @@ type Status struct {
 }
 
 var ErrPioMissing = errors.New("PioSOLVER executable not found")
+
+// ErrGameMode: game mode is on, so the solver is off and nothing starts it.
+var ErrGameMode = errors.New("game mode is on: PioSOLVER is off until game mode is turned off in aderugy-desktop")
+
+const gameModeMessage = "PioSOLVER is off while game mode is on"
 
 // SolverError is an "ERROR …" answer from the solver (the process is fine).
 type SolverError struct{ Cmd, Msg string }
@@ -81,6 +87,9 @@ func NewManager(cfg Config) *Manager {
 	if _, err := os.Stat(cfg.PioPath); err != nil {
 		m.st = Status{State: StatePioMissing, Message: "Not found: " + cfg.PioPath, Updated: time.Now()}
 	}
+	if cfg.GameMode {
+		m.st = Status{State: StateGameMode, Message: gameModeMessage, Updated: time.Now()}
+	}
 	go m.idleLoop()
 	return m
 }
@@ -91,13 +100,19 @@ func (m *Manager) Config() Config {
 	return m.cfg
 }
 
-// SetConfig applies a new config; the solver is stopped if its path changed.
+// SetConfig applies a new config; the solver is stopped if its path changed
+// or game mode was switched (on: it stays off; off: it starts on demand again).
 func (m *Manager) SetConfig(cfg Config) {
 	m.cfgMu.Lock()
 	old := m.cfg
 	m.cfg = cfg
 	m.cfgMu.Unlock()
-	if old.PioPath != cfg.PioPath || old.SolvesDir != cfg.SolvesDir {
+	switch {
+	case old.GameMode != cfg.GameMode && cfg.GameMode:
+		m.Stop("game mode on")
+	case old.GameMode != cfg.GameMode:
+		m.Stop("game mode off")
+	case old.PioPath != cfg.PioPath || old.SolvesDir != cfg.SolvesDir:
 		m.Stop("settings changed")
 	}
 }
@@ -154,6 +169,10 @@ func (m *Manager) Stop(reason string) {
 		m.Logf("stopping solver (%s)", reason)
 	}
 	m.killLocked()
+	if m.Config().GameMode {
+		m.setStatus(StateGameMode, gameModeMessage)
+		return
+	}
 	if _, err := os.Stat(m.Config().PioPath); err != nil {
 		m.setStatus(StatePioMissing, "Not found: "+m.Config().PioPath)
 		return
@@ -195,9 +214,13 @@ func (m *Manager) idleLoop() {
 
 // Do runs f with the solver ready and, if file is not empty, that save loaded.
 // If the solver dies or hangs, it is restarted and f is retried once.
+// In game mode it returns ErrGameMode and the solver is not started.
 func (m *Manager) Do(file string, f func(s *Session) error) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.Config().GameMode {
+		return ErrGameMode
+	}
 	m.lastUse = time.Now()
 	var err error
 	for attempt := 0; attempt < 2; attempt++ {

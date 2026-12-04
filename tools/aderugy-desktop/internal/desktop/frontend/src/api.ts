@@ -33,6 +33,8 @@ export type BridgeStatus = {
   log: string[];
   pt4: { configured: boolean; connected: boolean; database?: string; error?: string; maxHand: number; cachedPlayers: number };
   update: { state: string; latest?: string; page?: string; message?: string; checked?: string };
+  /** Game mode: PioSOLVER is off and every solver request is refused. */
+  gameMode: boolean;
 };
 
 export class ApiError extends Error {}
@@ -60,6 +62,7 @@ export const api = {
   saveConfig: (c: Config) => req<{ message: string; config: Config }>("POST", "/app/config", c),
   status: () => req<BridgeStatus>("GET", "/api/status"),
   restartSolver: () => req<{ message: string }>("POST", "/app/restart"),
+  setGameMode: (on: boolean) => req<{ on: boolean }>("POST", "/app/game-mode", { on }),
   checkUpdate: () => req<{ message: string }>("POST", "/app/update"),
   autostart: () => req<{ on: boolean }>("GET", "/app/autostart"),
   setAutostart: (on: boolean) => req<{ on: boolean }>("POST", "/app/autostart", { on }),

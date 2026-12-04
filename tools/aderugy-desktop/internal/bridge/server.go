@@ -210,6 +210,8 @@ func writeError(w http.ResponseWriter, err error) {
 		writeErr(w, http.StatusBadRequest, "not_cfr", err.Error())
 	case errors.Is(err, ErrNotFound):
 		writeErr(w, http.StatusNotFound, "not_found", err.Error())
+	case errors.Is(err, ErrGameMode):
+		writeErr(w, http.StatusLocked, "game_mode", "Game mode is on in aderugy-desktop: PioSOLVER is off until it is turned off")
 	case errors.Is(err, ErrPioMissing):
 		writeErr(w, http.StatusServiceUnavailable, "pio_missing", "PioSOLVER executable not found — check the path in aderugy-desktop settings")
 	case errors.As(err, &se):
@@ -251,6 +253,7 @@ func (a *App) health(w http.ResponseWriter, r *http.Request) {
 		"status":    a.m.Status(),
 		"solvesDir": cfg.SolvesDir,
 		"pioPath":   cfg.PioPath,
+		"gameMode":  cfg.GameMode,
 	})
 }
 
@@ -750,6 +753,7 @@ func (a *App) statusJSON(w http.ResponseWriter, r *http.Request) {
 		"log":      tail,
 		"pt4":      a.pt4.Status(),
 		"update":   a.UpdateStatus(),
+		"gameMode": a.Config().GameMode,
 	})
 }
 

@@ -135,6 +135,26 @@ func (a *App) Shutdown() {
 	a.m.Close()
 }
 
+// SetGameMode switches game mode and saves it: on stops PioSOLVER and makes
+// every solver request fail with ErrGameMode until it is switched off.
+func (a *App) SetGameMode(on bool) error {
+	c := a.Config()
+	if c.GameMode == on {
+		return nil
+	}
+	c.GameMode = on
+	if err := c.Save(a.cfgPath); err != nil {
+		return err
+	}
+	a.m.SetConfig(c)
+	if on {
+		a.Logf("game mode on: PioSOLVER off")
+	} else {
+		a.Logf("game mode off: PioSOLVER starts on demand again")
+	}
+	return nil
+}
+
 // SaveConfig validates, writes and applies a new config. A port change needs
 // a restart of the bridge; the returned note says so.
 func (a *App) SaveConfig(c Config) (note string, err error) {
@@ -142,6 +162,7 @@ func (a *App) SaveConfig(c Config) (note string, err error) {
 		return "", err
 	}
 	old := a.Config()
+	c.GameMode = old.GameMode // only SetGameMode switches it
 	if err := c.Save(a.cfgPath); err != nil {
 		return "", err
 	}
