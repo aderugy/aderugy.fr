@@ -52,6 +52,34 @@ var (
 	idProp = map[string]any{"type": "string",
 		"description": `PioSOLVER node id, e.g. "r:0" (first decision), "r:0:c:b45", "r:0:c:c:As"`}
 	readOnly = map[string]any{"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false}
+	// Starting a solve writes a new save and takes the solver for minutes;
+	// it never overwrites anything.
+	solveHints  = map[string]any{"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false}
+	streetProps = map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{
+		"oopBets":   map[string]any{"type": "array", "items": map[string]any{"type": "number"}, "description": "OOP bet sizes, % of the pot"},
+		"ipBets":    map[string]any{"type": "array", "items": map[string]any{"type": "number"}, "description": "IP bet sizes, % of the pot"},
+		"oopRaises": map[string]any{"type": "array", "items": map[string]any{"type": "number"}, "description": "OOP raise sizes, multiples of the bet faced (3 = 3x)"},
+		"ipRaises":  map[string]any{"type": "array", "items": map[string]any{"type": "number"}, "description": "IP raise sizes, multiples of the bet faced"},
+	}}
+	specProps = map[string]any{
+		"name":     map[string]any{"type": "string", "description": `Save name, without .cfr (letters, digits, spaces, ( ) _ . + -). Saved as "Claude/<name>.cfr" in the solves folder; never overwrites (" (2)" added)`},
+		"board":    map[string]any{"type": "string", "description": `"As7s2h4c": 3 cards = tree from the flop, 4 = from the turn, 5 = river only`},
+		"oopRange": map[string]any{"type": "string", "description": `OOP range at the start of the tree, PioSOLVER syntax: "AA,AKs,AKo:0.5,99-66,A9s+,AsKh"`},
+		"ipRange":  map[string]any{"type": "string", "description": "IP range at the start of the tree, same syntax"},
+		"pot":      map[string]any{"type": "integer", "description": "Chips in the pot at the start of the tree"},
+		"stack":    map[string]any{"type": "integer", "description": "Effective stack left at the start of the tree, chips"},
+		"accuracyPct": map[string]any{"type": "number",
+			"description": "Stop when the exploitability is at most this % of the starting pot. Default 0.3"},
+		"maxMinutes": map[string]any{"type": "integer", "description": "Stop after this long anyway (default 20, max 180)"},
+		"tree": map[string]any{"type": "object", "additionalProperties": false,
+			"description": "Betting tree; leave out for the defaults (flop 33/75, turn OOP 50/100 IP 33/75/150, river 33/75/150, raises 3x, all-in over 67 % of the stack, at most 3 bets a street). Any street left out keeps its defaults.",
+			"properties": map[string]any{
+				"flop": streetProps, "turn": streetProps, "river": streetProps,
+				"allinThresholdPct": map[string]any{"type": "number", "description": "A bet putting in more than this % of the stack left becomes all-in (default 67)"},
+				"allinBelowPots":    map[string]any{"type": "number", "description": "All-in also offered when the stack left is at most this many pots (default 2.5)"},
+				"maxBetsPerStreet":  map[string]any{"type": "integer", "description": "Bets + raises per street (default 3)"},
+			}},
+	}
 )
 
 var defs = []toolDef{
@@ -97,12 +125,46 @@ var defs = []toolDef{
 		}, "file", "id"),
 		run: (*Tools).decisionSummary,
 	},
+	{
+		Name:  "pio_solve_plan",
+		Title: "Plan a solve",
+		Description: "Checks a solve spec and builds its tree WITHOUT running anything: combos in each range, tree size (decisions, lines), the sizes used, the accuracy in chips. " +
+			"Use it before pio_solve_start and show the plan to the user.",
+		InputSchema: obj(specProps, "name", "board", "oopRange", "ipRange", "pot", "stack"),
+		run:         (*Tools).solvePlan,
+	},
+	{
+		Name:  "pio_solve_start",
+		Title: "Start a solve",
+		Description: "Builds the tree in PioSOLVER, solves it until the accuracy or the time limit, saves it as Claude/<name>.cfr in the solves folder. Returns a job at once: " +
+			"follow it with pio_job (every 30–60 s is enough). While it runs, PioSOLVER answers nothing else (reads get 'busy solving'). Refused in game mode. No rake in the tree.",
+		InputSchema: obj(specProps, "name", "board", "oopRange", "ipRange", "pot", "stack"),
+		Annotations: solveHints,
+		run:         (*Tools).solveStart,
+	},
+	{
+		Name:        "pio_job",
+		Title:       "Follow a solve",
+		Description: "A solve job's state (running · done · failed · cancelled), phase, time solved, exploitability now and its target, warnings, and the save to read when done. Without id: the recent jobs.",
+		InputSchema: obj(map[string]any{"id": map[string]any{"type": "string", "description": "Job id from pio_solve_start; empty = list the recent jobs"}}),
+		run:         (*Tools).job,
+	},
+	{
+		Name:        "pio_job_cancel",
+		Title:       "Cancel a solve",
+		Description: "Stops a running solve job: PioSOLVER is stopped and nothing is saved.",
+		InputSchema: obj(map[string]any{"id": map[string]any{"type": "string", "description": "Job id"}}, "id"),
+		Annotations: map[string]any{"readOnlyHint": false, "destructiveHint": true, "idempotentHint": true, "openWorldHint": false},
+		run:         (*Tools).jobCancel,
+	},
 }
 
 func (t *Tools) List() []toolDef {
 	out := make([]toolDef, len(defs))
 	for i, d := range defs {
-		d.Annotations = readOnly
+		if d.Annotations == nil {
+			d.Annotations = readOnly
+		}
 		out[i] = d
 	}
 	return out
@@ -143,6 +205,8 @@ type BridgeError struct {
 
 func (e *BridgeError) Error() string {
 	switch e.Code {
+	case "solving":
+		return "PioSOLVER is busy with a solve job: follow it with pio_job, and read saves once it is done."
 	case "game_mode":
 		return "Game mode is on in aderugy-desktop: PioSOLVER is off while the user plays. Don't retry; it is switched off from the app's title bar or tray."
 	case "pio_missing":
@@ -159,9 +223,28 @@ func (t *Tools) get(ctx context.Context, path string, q url.Values, out any) err
 	if len(q) > 0 {
 		u += "?" + q.Encode()
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	return t.do(ctx, http.MethodGet, u, nil, out)
+}
+
+func (t *Tools) post(ctx context.Context, path string, body any, out any) error {
+	b, err := json.Marshal(body)
 	if err != nil {
 		return err
+	}
+	return t.do(ctx, http.MethodPost, t.Base+path, b, out)
+}
+
+func (t *Tools) do(ctx context.Context, method, u string, body []byte, out any) error {
+	var rd io.Reader
+	if body != nil {
+		rd = strings.NewReader(string(body))
+	}
+	req, err := http.NewRequestWithContext(ctx, method, u, rd)
+	if err != nil {
+		return err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
 	}
 	res, err := t.Client.Do(req)
 	if err != nil {
@@ -172,19 +255,19 @@ func (t *Tools) get(ctx context.Context, path string, q url.Values, out any) err
 		return fmt.Errorf("aderugy-desktop: %w", err)
 	}
 	defer res.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(res.Body, 64<<20))
+	data, err := io.ReadAll(io.LimitReader(res.Body, 64<<20))
 	if err != nil {
 		return err
 	}
-	if res.StatusCode != http.StatusOK {
+	if res.StatusCode != http.StatusOK && res.StatusCode != http.StatusAccepted {
 		var e struct{ Error, Message string }
-		_ = json.Unmarshal(body, &e)
+		_ = json.Unmarshal(data, &e)
 		if e.Error == "" {
-			e.Error, e.Message = "http_error", strings.TrimSpace(string(body))
+			e.Error, e.Message = "http_error", strings.TrimSpace(string(data))
 		}
 		return &BridgeError{Status: res.StatusCode, Code: e.Error, Message: e.Message}
 	}
-	return json.Unmarshal(body, out)
+	return json.Unmarshal(data, out)
 }
 
 func str(args map[string]any, key string) string {
@@ -402,4 +485,148 @@ func nonNilMaps(s []map[string]any) []map[string]any {
 		return []map[string]any{}
 	}
 	return s
+}
+
+/* ------------------------------------------------------------------ solves */
+
+type jobView struct {
+	ID        string     `json:"id"`
+	Name      string     `json:"name"`
+	State     string     `json:"state"`
+	Phase     string     `json:"phase"`
+	File      string     `json:"file"`
+	Board     string     `json:"board"`
+	Plan      planView   `json:"plan"`
+	Started   time.Time  `json:"started"`
+	Ended     *time.Time `json:"ended"`
+	SolveSec  float64    `json:"solveSeconds"`
+	ExplChips *float64   `json:"exploitabilityChips"`
+	ExplPct   *float64   `json:"exploitabilityPct"`
+	EVOOP     *float64   `json:"evOOP"`
+	EVIP      *float64   `json:"evIP"`
+	History   []struct {
+		S   float64 `json:"s"`
+		Pct float64 `json:"pct"`
+	} `json:"history"`
+	Warnings []string `json:"warnings"`
+	Error    string   `json:"error"`
+}
+
+type planView struct {
+	Streets       []string       `json:"streets"`
+	Pot           int            `json:"pot"`
+	Stack         int            `json:"stack"`
+	SPR           float64        `json:"spr"`
+	OOPCombos     float64        `json:"oopCombos"`
+	IPCombos      float64        `json:"ipCombos"`
+	Decisions     int            `json:"decisions"`
+	Terminals     int            `json:"terminals"`
+	Lines         int            `json:"lines"`
+	Sizes         []string       `json:"sizes"`
+	Tree          map[string]any `json:"tree"`
+	AccuracyPct   float64        `json:"accuracyPct"`
+	AccuracyChips float64        `json:"accuracyChips"`
+	MaxMinutes    int            `json:"maxMinutes"`
+	Rake          string         `json:"rake"`
+	Warnings      []string       `json:"warnings"`
+}
+
+func (t *Tools) solvePlan(ctx context.Context, args map[string]any) (any, error) {
+	var r struct {
+		Name  string   `json:"name"`
+		Board string   `json:"board"`
+		File  string   `json:"file"`
+		Plan  planView `json:"plan"`
+	}
+	if err := t.post(ctx, "/jobs/plan", args, &r); err != nil {
+		return nil, err
+	}
+	return map[string]any{
+		"name": r.Name, "board": r.Board, "saveAs": r.File,
+		"plan": r.Plan,
+		"next": "Nothing has run. pio_solve_start with the same arguments starts it.",
+	}, nil
+}
+
+func (t *Tools) solveStart(ctx context.Context, args map[string]any) (any, error) {
+	var j jobView
+	if err := t.post(ctx, "/jobs/solve", args, &j); err != nil {
+		return nil, err
+	}
+	return describeJob(j), nil
+}
+
+func (t *Tools) job(ctx context.Context, args map[string]any) (any, error) {
+	id := str(args, "id")
+	if id == "" {
+		var r struct {
+			Solving bool      `json:"solving"`
+			Jobs    []jobView `json:"jobs"`
+		}
+		if err := t.get(ctx, "/jobs", nil, &r); err != nil {
+			return nil, err
+		}
+		var list []map[string]any
+		for _, j := range r.Jobs {
+			list = append(list, map[string]any{"id": j.ID, "name": j.Name, "state": j.State, "file": j.File, "started": j.Started.Format("15:04")})
+		}
+		return map[string]any{"solving": r.Solving, "jobs": nonNilMaps(list)}, nil
+	}
+	var j jobView
+	if err := t.get(ctx, "/jobs/"+url.PathEscape(id), nil, &j); err != nil {
+		return nil, err
+	}
+	return describeJob(j), nil
+}
+
+func (t *Tools) jobCancel(ctx context.Context, args map[string]any) (any, error) {
+	if err := need(args, "id"); err != nil {
+		return nil, err
+	}
+	var j jobView
+	if err := t.post(ctx, "/jobs/"+url.PathEscape(str(args, "id"))+"/cancel", map[string]any{}, &j); err != nil {
+		return nil, err
+	}
+	return describeJob(j), nil
+}
+
+// describeJob: the job without its full history (the last 5 readings).
+func describeJob(j jobView) map[string]any {
+	out := map[string]any{
+		"id": j.ID, "name": j.Name, "state": j.State, "phase": j.Phase, "file": j.File, "board": j.Board,
+		"solvedSeconds": j.SolveSec,
+		"target":        map[string]any{"accuracyPct": j.Plan.AccuracyPct, "maxMinutes": j.Plan.MaxMinutes},
+		"tree":          map[string]any{"decisions": j.Plan.Decisions, "lines": j.Plan.Lines, "sizes": j.Plan.Sizes, "streets": j.Plan.Streets},
+	}
+	if j.ExplPct != nil {
+		out["exploitabilityPct"] = *j.ExplPct
+		out["exploitabilityChips"] = *j.ExplChips
+	}
+	if j.EVOOP != nil && j.EVIP != nil {
+		out["rootEV"] = map[string]float64{"OOP": *j.EVOOP, "IP": *j.EVIP}
+	}
+	if n := len(j.History); n > 0 {
+		h := j.History
+		if n > 5 {
+			h = h[n-5:]
+		}
+		var pts []string
+		for _, p := range h {
+			pts = append(pts, fmt.Sprintf("%.0fs: %.3f%%", p.S, p.Pct))
+		}
+		out["progress"] = pts
+	}
+	if len(j.Warnings) > 0 {
+		out["warnings"] = j.Warnings
+	}
+	if j.Error != "" {
+		out["error"] = j.Error
+	}
+	switch j.State {
+	case "running":
+		out["next"] = "Check again with pio_job in 30–60 s."
+	case "done":
+		out["next"] = fmt.Sprintf("Read it: pio_tree_info / pio_decision_summary with file %q, id \"r:0\".", j.File)
+	}
+	return out
 }

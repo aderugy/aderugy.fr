@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"aderugy.fr/aderugy-desktop/internal/upi"
@@ -41,6 +42,9 @@ var ErrGameMode = errors.New("game mode is on: PioSOLVER is off until game mode 
 
 const gameModeMessage = "PioSOLVER is off while game mode is on"
 
+// ErrSolving: a solve job has the solver; reads wait for it to end.
+var ErrSolving = errors.New("PioSOLVER is busy solving (a solve job is running); try again when it ends")
+
 // SolverError is an "ERROR …" answer from the solver (the process is fine).
 type SolverError struct{ Cmd, Msg string }
 
@@ -66,6 +70,12 @@ type Manager struct {
 
 	cfgMu sync.RWMutex
 	cfg   Config
+
+	// solving: a solve job holds the solver (Exclusive); other requests are
+	// refused at once instead of waiting minutes. exclusive: its process, so
+	// the job can be cut short (AbortExclusive) without the lock.
+	solving   atomic.Bool
+	exclusive atomic.Pointer[upi.Client]
 
 	stMu      sync.Mutex
 	st        Status
@@ -109,6 +119,9 @@ func (m *Manager) SetConfig(cfg Config) {
 	m.cfgMu.Unlock()
 	switch {
 	case old.GameMode != cfg.GameMode && cfg.GameMode:
+		if m.AbortExclusive() {
+			m.Logf("game mode on: stopping the solve job")
+		}
 		m.Stop("game mode on")
 	case old.GameMode != cfg.GameMode:
 		m.Stop("game mode off")
@@ -216,6 +229,12 @@ func (m *Manager) idleLoop() {
 // If the solver dies or hangs, it is restarted and f is retried once.
 // In game mode it returns ErrGameMode and the solver is not started.
 func (m *Manager) Do(file string, f func(s *Session) error) error {
+	if m.Config().GameMode {
+		return ErrGameMode
+	}
+	if m.solving.Load() {
+		return ErrSolving
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.Config().GameMode {
@@ -253,6 +272,88 @@ func (m *Manager) Do(file string, f func(s *Session) error) error {
 	}
 	return err
 }
+
+// Exclusive runs f with the solver to itself, for as long as it takes (a
+// solve): the loaded save is freed first, and every Do meanwhile fails at
+// once with ErrSolving. Game mode refuses it, and switching game mode on
+// cuts it short (AbortExclusive). If f leaves a save loaded (Session.Adopt),
+// reads use it directly afterwards.
+func (m *Manager) Exclusive(label string, f func(s *Session) error) error {
+	if m.Config().GameMode {
+		return ErrGameMode
+	}
+	if !m.solving.CompareAndSwap(false, true) {
+		return ErrSolving
+	}
+	defer m.solving.Store(false)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.Config().GameMode {
+		return ErrGameMode
+	}
+	m.lastUse = time.Now()
+	if err := m.ensureLocked(""); err != nil {
+		m.killLocked()
+		if errors.Is(err, ErrPioMissing) {
+			m.setStatus(StatePioMissing, "Not found: "+m.Config().PioPath)
+		} else {
+			m.setStatus(StateError, err.Error())
+		}
+		return err
+	}
+	s := &Session{m: m}
+	if m.file != "" {
+		if _, err := s.Raw("free_tree"); err != nil && !isSolverErr(err) {
+			m.killLocked()
+			return err
+		}
+	}
+	m.file, m.board, m.allNodes, m.unsolvedSplits = "", nil, false, nil
+	m.setLoaded("", nil, "")
+	m.exclusive.Store(m.c)
+	m.setStatus(StateBusy, label)
+	err := f(s)
+	m.exclusive.Store(nil)
+	m.lastUse = time.Now()
+	if err != nil {
+		if m.c != nil {
+			select {
+			case <-m.c.Exited():
+				m.killLocked()
+			default:
+			}
+		}
+		if errors.Is(err, upi.ErrExited) || errors.Is(err, upi.ErrTimeout) {
+			m.killLocked()
+		}
+		if m.file == "" {
+			m.board = nil
+		}
+	}
+	switch {
+	case m.Config().GameMode:
+		m.setStatus(StateGameMode, gameModeMessage)
+	case m.c != nil:
+		m.setStatus(StateReady, "")
+	default:
+		m.setStatus(StateIdle, "")
+	}
+	return err
+}
+
+// AbortExclusive kills the solver under a running Exclusive (its f then
+// fails with upi.ErrExited). False when no job is running.
+func (m *Manager) AbortExclusive() bool {
+	c := m.exclusive.Load()
+	if c == nil {
+		return false
+	}
+	go c.Close()
+	return true
+}
+
+// Solving: a job holds the solver.
+func (m *Manager) Solving() bool { return m.solving.Load() }
 
 func (m *Manager) ensureLocked(file string) error {
 	if m.c != nil {
@@ -345,6 +446,34 @@ func (s *Session) Raw(cmd string) ([]string, error) {
 		return nil, &SolverError{Cmd: cmd, Msg: strings.Join(r.Lines, " ")}
 	}
 	return r.Lines, nil
+}
+
+// RawTimeout is Raw with its own timeout (build_tree, wait_for_solver,
+// dump_tree on a big tree).
+func (s *Session) RawTimeout(cmd string, timeout time.Duration) ([]string, error) {
+	r, err := s.m.c.Command(cmd, timeout, nil)
+	if err != nil {
+		return nil, err
+	}
+	if r.Error != "" {
+		return nil, &SolverError{Cmd: cmd, Msg: strings.Join(r.Lines, " ")}
+	}
+	return r.Lines, nil
+}
+
+// Status shows a message on the tray, the window and the status page while
+// the session runs (a solve's progress).
+func (s *Session) Status(msg string) { s.m.setStatus(StateBusy, msg) }
+
+// Adopt: the tree in memory is now the save at abs (just written by
+// dump_tree): later reads use it without loading it again.
+func (s *Session) Adopt(abs, rel string, board []string) {
+	st, err := os.Stat(abs)
+	if err != nil {
+		return
+	}
+	s.m.file, s.m.fileMod, s.m.board, s.m.allNodes, s.m.unsolvedSplits = abs, st.ModTime(), board, true, nil
+	s.m.setLoaded(rel, board, "")
 }
 
 // Pot is chips put in by each player during the whole hand, plus the pot at

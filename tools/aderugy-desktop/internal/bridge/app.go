@@ -39,6 +39,8 @@ type App struct {
 	visible func() bool
 	open    func(url string) error // opens a URL in the default browser
 
+	jobs jobStore // solve jobs (jobs.go)
+
 	logMu   sync.Mutex
 	reqs    []ReqLog
 	logTail []string
