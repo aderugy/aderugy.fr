@@ -20,7 +20,7 @@
   .state { display:inline-flex; align-items:center; gap:8px; font-weight:600; }
   .dot { width:12px; height:12px; border-radius:50%; background:var(--off); }
   .ready .dot, .idle .dot { background: var(--ok); } .busy .dot, .starting .dot { background: var(--busy); }
-  .error .dot { background: var(--err); } .pio_missing .dot { background: var(--off); }
+  .error .dot { background: var(--err); } .pio_missing .dot { background: var(--off); } .game_mode .dot { background: #0ea5e9; }
   dl { display:grid; grid-template-columns: 140px 1fr; gap: 6px 12px; margin: 12px 0 0; }
   dt { color: var(--muted); } dd { margin:0; word-break: break-all; }
   label { display:block; margin: 10px 0 4px; color: var(--muted); font-size: 12px; }
@@ -118,7 +118,7 @@
 </main>
 <script>
 const labels = { idle: "Ready — the solver starts on the next request", ready: "Ready", busy: "Working…",
-  starting: "Starting…", error: "Error", pio_missing: "PioSOLVER not found" };
+  starting: "Starting…", error: "Error", pio_missing: "PioSOLVER not found", game_mode: "Game mode — PioSOLVER is off" };
 const updLabels = { dev: "Local build — updates are off", off: "Automatic updates are off", idle: "Waiting for the first check",
   checking: "Checking…", up_to_date: "Up to date", downloading: "Downloading", waiting: "Downloaded, waiting to install",
   installing: "Installing — aderugy-desktop restarts in a few seconds", error: "Error" };

@@ -533,3 +533,52 @@ func TestOriginAllowed(t *testing.T) {
 		}
 	}
 }
+
+func TestGameMode(t *testing.T) {
+	a := newTestApp(t)
+	if rec, _ := get(t, a, "/api/decision?"+q(saveRel, "r:0")); rec.Code != 200 {
+		t.Fatalf("before game mode: %d", rec.Code)
+	}
+	if err := a.SetGameMode(true); err != nil {
+		t.Fatal(err)
+	}
+	if s := a.Manager().Status().State; s != StateGameMode {
+		t.Fatalf("state %s", s)
+	}
+	for _, path := range []string{"/api/decision?" + q(saveRel, "r:0"), "/api/hand-order", "/api/tree?" + q(saveRel, "r")} {
+		rec, body := get(t, a, path)
+		if rec.Code != http.StatusLocked || body["error"] != "game_mode" {
+			t.Fatalf("%s in game mode: %d %v", path, rec.Code, body)
+		}
+	}
+	if _, body := get(t, a, "/api/health"); body["gameMode"] != true {
+		t.Errorf("health: %v", body)
+	}
+	// Saved, and kept by a settings save that doesn't know about it.
+	if saved, err := LoadConfig(a.cfgPath); err != nil || !saved.GameMode {
+		t.Fatalf("saved %+v %v", saved, err)
+	}
+	c := a.Config()
+	c.GameMode = false
+	c.IdleMinutes = 7
+	if _, err := a.SaveConfig(c); err != nil {
+		t.Fatal(err)
+	}
+	if !a.Config().GameMode || a.Config().IdleMinutes != 7 {
+		t.Fatalf("settings save switched game mode: %+v", a.Config())
+	}
+	// Restarted in game mode: still off.
+	if s := NewManager(a.Config()).Status().State; s != StateGameMode {
+		t.Errorf("new manager in game mode: %s", s)
+	}
+
+	if err := a.SetGameMode(false); err != nil {
+		t.Fatal(err)
+	}
+	if s := a.Manager().Status().State; s != StateIdle {
+		t.Fatalf("state after game mode: %s", s)
+	}
+	if rec, _ := get(t, a, "/api/decision?"+q(saveRel, "r:0")); rec.Code != 200 {
+		t.Fatalf("after game mode: %d", rec.Code)
+	}
+}

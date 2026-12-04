@@ -1,5 +1,5 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
-import { BridgeDot } from "./BridgeDot";
+import { BridgeDot, GameModeSwitch, useBridgeStatus } from "./BridgeDot";
 import logo from "./logo.svg";
 import { ThemeSwitch } from "./ThemeSwitch";
 import { hideWindow, inDesktopWindow, isMaximised, minimise, toggleMaximise } from "./windowControls";
@@ -33,7 +33,7 @@ const NO_DRAG = { "--wails-draggable": "no-drag" } as CSSProperties;
 
 /**
  * The only bar of the window, 40 px: logo, Play / Study, the branch's pages
- * (the active one underlined: it is the page's title), solver and PT4 state,
+ * (the active one underlined: it is the page's title), the game mode switch, solver and PT4 state,
  * the dark mode switch, settings, then the window's buttons. Its empty space moves the window;
  * double-clicking it maximises.
  */
@@ -49,6 +49,7 @@ export function TitleBar({
   onPage: (p: Page) => void;
 }) {
   const pages = BRANCHES.find((b) => b.id === branch)?.pages ?? [];
+  const { status, refresh } = useBridgeStatus();
   return (
     <header style={DRAG} className="flex h-10 shrink-0 select-none items-stretch border-b border-line bg-surface">
       <div className="flex items-center gap-2.5 pl-3 pr-2.5">
@@ -94,7 +95,8 @@ export function TitleBar({
       <div className="flex-1" />
 
       <div style={NO_DRAG} className="flex items-center gap-3 px-3">
-        <BridgeDot onClick={() => onPage("settings")} />
+        <GameModeSwitch status={status} onChanged={refresh} />
+        <BridgeDot status={status} onClick={() => onPage("settings")} />
         <ThemeSwitch />
       </div>
       <div style={NO_DRAG} className="flex items-center border-l border-line px-1.5">

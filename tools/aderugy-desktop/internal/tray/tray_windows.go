@@ -23,6 +23,7 @@ var labels = map[bridge.State]string{
 	bridge.StateStarting:   "Starting…",
 	bridge.StateError:      "Error",
 	bridge.StatePioMissing: "PioSOLVER not found",
+	bridge.StateGameMode:   "Game mode — PioSOLVER is off",
 }
 
 // Window is what the tray drives in the aderugy-desktop window (internal/desktop).
@@ -81,6 +82,7 @@ func onReady(app *bridge.App, win Window) {
 	mOpen := systray.AddMenuItem("Open aderugy-desktop", "HUD, odds, ranges, settings")
 	mFolder := systray.AddMenuItem("Open solves folder", "")
 	mRestart := systray.AddMenuItem("Restart solver", "Stop PioSOLVER; it restarts on the next request")
+	mGame := systray.AddMenuItemCheckbox("Game mode", "PioSOLVER off while you play: every solver request is refused", app.Config().GameMode)
 	systray.AddSeparator()
 	mUpdate := systray.AddMenuItem("Check for updates", "Install a newer version now, if there is one")
 	mAuto := systray.AddMenuItemCheckbox("Start with Windows", "", winutil.AutostartEnabled(AppName))
@@ -96,6 +98,11 @@ func onReady(app *bridge.App, win Window) {
 		}
 		systray.SetTooltip(tip)
 		mStatus.SetTitle(title)
+		if app.Config().GameMode {
+			mGame.Check()
+		} else {
+			mGame.Uncheck()
+		}
 	}
 	apply(app.Manager().Status())
 	app.Manager().OnStatus(apply)
@@ -109,6 +116,12 @@ func onReady(app *bridge.App, win Window) {
 				_ = winutil.OpenFolder(app.Config().SolvesDir)
 			case <-mRestart.ClickedCh:
 				go app.Manager().Stop("restart from the tray")
+			case <-mGame.ClickedCh:
+				go func(on bool) {
+					if err := app.SetGameMode(on); err != nil {
+						app.Logf("game mode: %v", err)
+					}
+				}(!app.Config().GameMode)
 			case <-mUpdate.ClickedCh:
 				if app.CheckNow() {
 					app.Logf("update: check requested from the tray")

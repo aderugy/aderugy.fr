@@ -25,6 +25,13 @@ The poker desktop app for Windows, and the local bridge between aderugy.fr and P
   instead of a CSV pasted from PioViewer, and for PT4 HUDs. It keeps answering on `http://127.0.0.1:7878` as before,
   window open or not.
 
+- **Game mode** (switch in the bar, or *Game mode* in the tray menu): while you play, PioSOLVER is stopped and every
+  solver request is refused, whoever asks — aderugy.fr, the window's Pio page, Claude — with `423 game_mode`. *Normal*
+  mode is the usual behaviour: the solver starts on demand. The choice is saved (`"gameMode"` in the config), so it
+  survives a restart; the settings form never changes it. The HUD, ranges and odds keep working: only the solver is
+  cut. Tray dot and header dot turn blue.
+- **Claude** (`--mcp`): a test MCP server, read-only, see *Claude (MCP)* below.
+
 Closing the window hides it in the tray; *Quit* in the tray menu quits. Started with Windows, it opens in the tray
 only (`--background`).
 
@@ -112,6 +119,8 @@ go up; drafts and pre-releases are ignored by the updater.
 | `/api/decision?file=&id=&stats=1&villain=1` | node, children (= actions, in strategy row order), `strategy` (rows × 1326), `range`, `villainRange`, `globalFreq`, and with `stats`: `equity`, `equityWeights`, `equityTotal`, `ev`, `evWeights`, `childEv` (EV of each action), with `villain` also `villainEquity*` and `villainEv` / `villainEvWeights` (the other player's equity and EV), `notes` |
 | `/api/runouts?file=&id=` | `id` = a split node (where the turn or river is dealt). Per card: the decision after it (`node`, `children`), `strategy` (each option's average frequency over the actor's range), `equity` and `ev` by player (solver's equity total 0–1, EV in chips averaged with `calc_ev`'s weights), `notes`. Runs `load_all_nodes` once per save first. With `after=` (e.g. `c`, `c:b150`): the same line below every card instead of the card's first decision (a later node of the street on every runout). Cards the save doesn't hold (rivers of a `no_rivers` save, whose split is flagged `UNSOLVED`) come back with `node.solved: false` and the note `not in the save`; with `resolve=1` they are read anyway (PioSOLVER re-solves each river on the fly, about 1 s each) and noted `re-solved on the fly`. |
 
+`/api/health` also says `gameMode` (true: every solver endpoint answers `423 game_mode`).
+
 A node is `{id, type, player, last, board, pot: {oop, ip, start}, children, flags, solved}`.
 - `last` is the action token: `c`, `f`, `b495`, or a card.
 - `bNNN` and `pot.oop` / `pot.ip` are the chips each player has put in **during the whole hand**, not the bet
@@ -125,6 +134,7 @@ Errors: `{error, message}` with a code:
 - `not_a_decision`
 - `bad_node_id`
 - `forbidden_path` · `not_cfr` · `not_found`
+- `game_mode` (423: game mode is on, the solver is off until it is switched back to normal)
 - `pio_missing` · `solver_unavailable` · `solver_error`
 - `origin_not_allowed`
 
@@ -219,6 +229,8 @@ sends the browser to the Site URL instead and the window never gets signed in.
   parameter is a number. The one write (`POST /pt4/notes`) needs JSON, so a browser sends a preflight the guard
   only answers for allowed sites; it touches only `notes`.
 - The solver runs hidden, inside a job object: it dies with the bridge.
+- Game mode: the solver manager refuses every request before starting anything (`423 game_mode`).
+- `--mcp` reads only, through the same API and guards as the site: no raw command, no path outside the solves folder.
 
 ## Layout
 
@@ -230,6 +242,7 @@ sends the browser to the Site URL instead and the window never gets signed in.
 | `cmd/probe/` | PioProbe, the phase 0 recorder |
 | `internal/upi/` | UPI client: start (hidden, job object), `set_end_string`, one command at a time, `show_node` parsing |
 | `internal/bridge/` | config, solver manager (start on demand, reload on change, retry once after a crash, idle stop), HTTP API, status page, the window's API (`app_routes.go`) |
+| `internal/mcp/` | `--mcp`: the MCP server for Claude (JSON-RPC on stdio, tools relaying to the running app's API, summaries) |
 | `internal/pt4/` | PokerTracker 4: PostgreSQL client, hand loading and cache, stat catalogue, check against `cash_cache` |
 | `internal/tray/`, `internal/winutil/` | tray icon (the logo, `logo-32.png`, with a state dot) and menu; single instance, start with Windows, open URL / folder, run the installer |
 | `internal/update/` | finds the newest `aderugy-desktop-v*` release, downloads and checks its installer |
@@ -262,3 +275,46 @@ sends the browser to the Site URL instead and the window never gets signed in.
 - PT4: unit tests on the stats, and every stat of the site's layout (`src/lib/hud/layout.json`) must be in the
   catalogue. The integration test runs when `PT4_TEST_DSN` points to a PostgreSQL holding an empty PT4 schema
   (`pg_dump -s` of a real database) plus `testdata/pt4_fixture.sql`.
+
+## Claude (MCP)
+
+`aderugy-desktop.exe --mcp` is an MCP server for Claude Desktop or Claude Code, on stdin/stdout. For now it only
+**tests the interface** Claude → MCP → bridge → PioSOLVER: it reads, never builds or solves. Investigation and next
+steps: project doc `poker/pio-mcp.md`.
+
+- It never starts PioSOLVER itself: each tool call becomes a GET on the aderugy-desktop already running (port from the
+  config), which keeps the one solver process and its queue. If the app isn't running, the tools say so.
+- Answers are summaries (≈ 1–3 k characters): Claude never receives a 1326-value vector.
+- Game mode applies: the tools answer that the solver is off and Claude is told not to retry.
+- No dependency: the JSON-RPC loop is in `internal/mcp/server.go` (protocol versions 2024-11-05 to 2025-11-25).
+- Log: stderr (Claude's MCP logs) and `%APPDATA%\aderugy-desktop\mcp.log`.
+
+| Tool | What Claude gets |
+|---|---|
+| `pio_status` | app version, solver state, game mode, loaded save, PioSOLVER version, solves folder |
+| `pio_list_files` | folders and `.cfr` saves of a folder (size, date) |
+| `pio_tree_info` | board, starting pot, effective stack, tree info lines (sizings, rake…), combos per range, first decision and its actions |
+| `pio_node` | a node (who acts, board, pot) and its actions in words (`bet 45 (75% pot)`, `call 45`, `raise to 135 …`) or dealt cards |
+| `pio_decision_summary` | per action: frequency, combos, EV over the range; range equity and EV; how often the node is reached; with `hands: ["88","AKs"]`, those hands' action mix, EV per action and equity |
+
+Amounts are in chips, as the solver gives them; EVs are averaged with `calc_ev`'s weights, as the site does.
+
+**Set up in Claude Desktop** (Windows): *Settings → Developer → Edit config*, then in `claude_desktop_config.json`:
+
+```json
+{
+  "mcpServers": {
+    "aderugy-desktop": {
+      "command": "C:\\Users\\<you>\\AppData\\Local\\Programs\\aderugy-desktop\\aderugy-desktop.exe",
+      "args": ["--mcp"]
+    }
+  }
+}
+```
+
+Restart Claude Desktop; the five `pio_*` tools appear. Claude Code: `claude mcp add aderugy-desktop -- "<path to the exe>" --mcp`.
+
+**Updates.** While Claude Desktop runs `--mcp`, the exe is in use. The installer moves it aside
+(`aderugy-desktop.exe.old-<date>`) instead of failing to overwrite it, and the app deletes those files when it starts.
+Restart Claude Desktop after an update to use the new version.
+

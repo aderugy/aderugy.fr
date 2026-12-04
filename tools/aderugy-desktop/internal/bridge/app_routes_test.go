@@ -2,6 +2,7 @@ package bridge
 
 import (
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
@@ -132,5 +133,31 @@ func TestShowWindow(t *testing.T) {
 	}
 	if code := post(""); code != 200 || shown != 1 {
 		t.Fatalf("local show: %d, shown %d", code, shown)
+	}
+}
+
+func TestAppGameMode(t *testing.T) {
+	a := newWindowApp(t)
+	if code, body := appDo(t, a, "POST", "/app/game-mode", `{"on":true}`); code != 200 || body["on"] != true {
+		t.Fatalf("on: %d %v", code, body)
+	}
+	if code, body := appDo(t, a, "GET", "/api/status", ""); code != 200 || body["gameMode"] != true {
+		t.Fatalf("status: %d %v", code, body)
+	}
+	if code, body := appDo(t, a, "GET", "/api/hand-order", ""); code != http.StatusLocked || body["error"] != "game_mode" {
+		t.Fatalf("solver request in game mode: %d %v", code, body)
+	}
+	// The settings page posts the whole config, game mode included: ignored.
+	c := a.Config()
+	c.GameMode = false
+	b, _ := json.Marshal(c)
+	if code, _ := appDo(t, a, "POST", "/app/config", string(b)); code != 200 || !a.Config().GameMode {
+		t.Fatalf("settings save switched game mode off: %d", code)
+	}
+	if code, body := appDo(t, a, "POST", "/app/game-mode", `{"on":false}`); code != 200 || body["on"] != false {
+		t.Fatalf("off: %d %v", code, body)
+	}
+	if code, _ := appDo(t, a, "POST", "/app/game-mode", `{}`); code != 400 {
+		t.Fatalf("missing on: %d", code)
 	}
 }

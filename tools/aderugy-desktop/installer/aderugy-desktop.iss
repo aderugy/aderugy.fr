@@ -74,6 +74,10 @@ Filename: "{app}\aderugy-desktop.exe"; Description: "Start aderugy-desktop now";
 ; the tray unless the window was open (the bridge passes /PioArgs=…).
 Filename: "{app}\aderugy-desktop.exe"; Parameters: "{param:PioArgs|--background}"; Flags: nowait; Check: WizardSilent
 
+[UninstallDelete]
+; Exes moved aside by an update (MoveOldExeAside below).
+Type: files; Name: "{app}\aderugy-desktop.exe.old-*"
+
 [UninstallRun]
 Filename: "{sys}\taskkill.exe"; Parameters: "/IM aderugy-desktop.exe /F"; Flags: runhidden; RunOnceId: "StopBridge"
 
@@ -112,9 +116,25 @@ begin
   end;
 end;
 
+{ Claude Desktop may be running "aderugy-desktop.exe --mcp" (the MCP server,
+  which holds no mutex), so the exe can still be in use after the bridge has
+  quit. Windows lets a running exe be renamed but not overwritten: move it
+  aside, so the new one can be copied in. The app deletes the leftovers
+  (aderugy-desktop.exe.old-*) when it starts. }
+procedure MoveOldExeAside();
+var
+  Exe: String;
+begin
+  Exe := ExpandConstant('{app}\aderugy-desktop.exe');
+  if FileExists(Exe) then
+    if not RenameFile(Exe, Exe + '.old-' + GetDateTimeString('yyyymmddhhnnss', #0, #0)) then
+      Log('Could not move the old exe aside: ' + Exe);
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   RemoveLegacyPioBridge();
+  MoveOldExeAside();
   Result := '';
 end;
 
