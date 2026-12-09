@@ -90,6 +90,7 @@ export function HudView({ dense = false, desktop = false }: {
   const [autos, setAutos] = useState<Record<number, Pt4AutoNote[]>>({});
   const [loading, setLoading] = useState(false);
   const maxHand = useRef(0);
+  const notesVersion = useRef<string | null>(null);
 
   useEffect(() => save(STORE.pins, pins), [pins]);
   useEffect(() => save(STORE.selected, selected), [selected]);
@@ -213,6 +214,11 @@ export function HudView({ dense = false, desktop = false }: {
           maxHand.current = s.maxHand;
           void fetchHuds(idsRef.current, filtersRef.current, true);
           void fetchAutos(idsRef.current);
+        }
+        // A note was written in PT4 (or another window): follow it.
+        if (s.connected && s.notesVersion !== undefined) {
+          if (notesVersion.current !== null && s.notesVersion !== notesVersion.current) void fetchNotes(idsRef.current);
+          notesVersion.current = s.notesVersion;
         }
       } catch (e) {
         if (!stop) {
