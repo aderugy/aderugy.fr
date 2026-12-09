@@ -4,6 +4,7 @@
  * them to the Go side in-process.
  */
 
+import type { FoundHand, HandTag } from "./handNotes";
 import type { RangeRow } from "./ranges";
 
 export type Config = {
@@ -73,6 +74,17 @@ export const api = {
   /** Opens the browser on the sign-in page; Settings polls account() after. */
   login: () => req<{ url: string; opened: boolean }>("POST", "/app/login"),
   logout: () => req<{ signedIn: boolean }>("POST", "/app/logout"),
+  /** PT4's hand tags. */
+  handTags: () => req<{ tags: HandTag[] }>("GET", "/pt4/hand-tags"),
+  /** PT4 cash hands with exactly these cards (PT4 numbers) within ±hours of at (wall time), nearest first. */
+  findHands: (cards: [number, number], at: string, hours: number) =>
+    req<{ hands: FoundHand[] }>(
+      "GET",
+      `/pt4/hands/find?cards=${cards.join(",")}&at=${encodeURIComponent(at)}&hours=${hours}`,
+    ),
+  /** Adds or removes a PT4 tag on a hand; the hand's tags afterwards. */
+  setHandTag: (hand: number, tag: number, on: boolean) =>
+    req<{ tags: number[] }>("POST", "/pt4/hand-tags", { hand, tag, on }),
   /** The user's ranges (poker_ranges rows). Throws SignedOutError when not signed in. */
   ranges: async (): Promise<RangeRow[]> => {
     const res = await fetch("/app/ranges", { cache: "no-store" });

@@ -3,8 +3,8 @@
 The poker desktop app for Windows, and the local bridge between aderugy.fr and PioSOLVER / PokerTracker 4.
 
 - **Window** (Wails, WebView2, frameless): one 40 px bar of its own (logo, **Play / Study**, the branch's pages,
-  solver and PT4 state, settings, window buttons; its empty space moves the window). Play holds HUD, Ranges and Odds,
-  Study holds Pio and Converter; Settings is the gear, from both. Ctrl+1…5 opens a page, Ctrl+6 Settings. The close button hides the
+  solver and PT4 state, settings, window buttons; its empty space moves the window). Play holds HUD, Ranges, Odds and Hands,
+  Study holds Pio and Converter; Settings is the gear, from both. Ctrl+1…6 opens a page, Ctrl+7 Settings. The close button hides the
   window in the tray, like before.
   - **HUD**: the site's /poker/hud (PT4 players, pinned table, notes), same components, in their desktop layout
     (`HudView desktop`: player rail with hands and VPIP/PFR, a bar with the player and the filters, notes in a card).
@@ -16,6 +16,14 @@ The poker desktop app for Windows, and the local bridge between aderugy.fr and P
     2 3-bets, 1 4-bets, 2 5-bets, 1 jams) minus what continues; hands outside it stay blank (`ranges.ts`, `withFold`). The ranges are
     the user's own, on aderugy.fr (table `poker_ranges`, private to each account): the window signs in to
     aderugy.fr to read them (Settings → *Sign in with Google*). See *aderugy.fr account* below.
+  - **Hands**: while playing, note a hand by its exact cards (type `AhKd` + Enter, or click two cards; a word if
+    you like). It is kept in the window only (`aderugy-desktop.hands`). After the session, each noted hand lists the
+    PT4 cash hands with those exact cards within ±1, 6 or 24 h of the note, nearest first (stake, position, table,
+    player, result in bb). Pick the right one and tick PT4's own hand tags (`lookup_tags`), written to PT4's
+    `tags` table with the hand's `flg_tag`, as PT4 does. Cards in PT4 are 1…52 (rank + 13 × suit, clubs, diamonds,
+    hearts, spades: `handNotes.ts`, `pt4/tags.go`). Writing tags needs two more grants:
+    `GRANT INSERT, DELETE ON public.tags TO aderugy_ro;` and
+    `GRANT UPDATE (flg_tag) ON public.cash_hand_summary TO aderugy_ro;`.
   - **Pio**: the solves folder (with a name filter), then a save's tree, studied like a spot on the site: the acting
     player's strategy, both players' equity, EV and EqR by hand, the EV / equity graph, hand categories (the site's
     `CategoryPanel`), the options with frequency, EV and what follows (click or 1–9, Backspace goes back), pot / stack

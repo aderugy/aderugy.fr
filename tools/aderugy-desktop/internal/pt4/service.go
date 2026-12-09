@@ -209,7 +209,7 @@ func (s *Service) withConn(fn func(c *Conn) error) error {
 
 // isUserErr: an error decided before or without talking to the server.
 func isUserErr(err error) bool {
-	return strings.HasPrefix(err.Error(), "no player ")
+	return strings.HasPrefix(err.Error(), "no player ") || errors.Is(err, ErrNoHand) || errors.Is(err, ErrNoTag)
 }
 
 func (s *Service) ensurePositions() (Positions, error) {

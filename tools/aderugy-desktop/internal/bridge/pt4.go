@@ -14,7 +14,8 @@ import (
 
 // PokerTracker 4 endpoints. Read-only sessions with the role the user
 // configured (aderugy_ro), except POST /pt4/notes which writes one player
-// note in a READ WRITE transaction (it needs INSERT, UPDATE on notes).
+// note in a READ WRITE transaction (it needs INSERT, UPDATE on notes), and
+// POST /pt4/hand-tags which adds or removes one hand tag the same way.
 
 func (a *App) pt4Status(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, a.pt4.Status())
@@ -204,4 +205,85 @@ func intList(s string, maxN int) ([]int64, error) {
 		return nil, strconv.ErrRange
 	}
 	return out, nil
+}
+
+/* -------------------------------------------------------------- hand tags */
+
+// /pt4/hand-tags → {tags: [{id, name, icon}]}: PT4's hand tags.
+func (a *App) pt4HandTags(w http.ResponseWriter, r *http.Request) {
+	tags, err := a.pt4.HandTags()
+	if err != nil {
+		writePT4Error(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"tags": tags})
+}
+
+// /pt4/hands/find?cards=39,22&at=2026-12-09T22:20:00&hours=6 → {hands}: the
+// cash hands where a player held exactly these two cards (1…52, see
+// pt4/tags.go) within ±hours of at (wall time, like PT4's date_played),
+// nearest first.
+func (a *App) pt4FindHands(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	cards, err := intList(q.Get("cards"), 2)
+	if err != nil || len(cards) != 2 || !pt4.ValidCard(int(cards[0])) || !pt4.ValidCard(int(cards[1])) || cards[0] == cards[1] {
+		writeErr(w, http.StatusBadRequest, "bad_cards", "cards: two different cards, 1…52, comma separated")
+		return
+	}
+	hours := 6.0
+	if h, err := strconv.ParseFloat(q.Get("hours"), 64); err == nil {
+		hours = h
+	}
+	if hours <= 0 || hours > 24*7 {
+		writeErr(w, http.StatusBadRequest, "bad_hours", "hours: 0 to 168")
+		return
+	}
+	hands, err := a.pt4.FindHands(int(cards[0]), int(cards[1]), q.Get("at"), time.Duration(hours*float64(time.Hour)), 20)
+	if err != nil {
+		if strings.HasPrefix(err.Error(), "bad ") {
+			writeErr(w, http.StatusBadRequest, "bad_query", err.Error())
+			return
+		}
+		writePT4Error(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"hands": hands})
+}
+
+// POST /pt4/hand-tags {hand, tag, on} → {tags}: adds or removes one PT4 tag
+// on a cash hand (it needs INSERT, DELETE on tags and UPDATE (flg_tag) on
+// cash_hand_summary).
+func (a *App) pt4SetHandTag(w http.ResponseWriter, r *http.Request) {
+	if ct := r.Header.Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
+		writeErr(w, http.StatusUnsupportedMediaType, "bad_content_type", "JSON expected")
+		return
+	}
+	var body struct {
+		Hand int64 `json:"hand"`
+		Tag  int64 `json:"tag"`
+		On   bool  `json:"on"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4<<10)).Decode(&body); err != nil || body.Hand <= 0 || body.Tag <= 0 {
+		writeErr(w, http.StatusBadRequest, "bad_tag", "hand, tag, on")
+		return
+	}
+	tags, err := a.pt4.SetHandTag(body.Hand, body.Tag, body.On)
+	switch {
+	case errors.Is(err, pt4.ErrNoHand), errors.Is(err, pt4.ErrNoTag):
+		writeErr(w, http.StatusNotFound, "not_found", err.Error())
+	case err != nil:
+		if strings.Contains(err.Error(), "permission denied") {
+			writeErr(w, http.StatusForbidden, "pt4_no_write",
+				"The PT4 role can't write tags yet: GRANT INSERT, DELETE ON public.tags TO aderugy_ro; GRANT UPDATE (flg_tag) ON public.cash_hand_summary TO aderugy_ro;")
+			return
+		}
+		writePT4Error(w, err)
+	default:
+		verb := "removed from"
+		if body.On {
+			verb = "added to"
+		}
+		a.Logf("pt4: tag %d %s hand %d", body.Tag, verb, body.Hand)
+		writeJSON(w, 200, map[string]any{"tags": tags})
+	}
 }

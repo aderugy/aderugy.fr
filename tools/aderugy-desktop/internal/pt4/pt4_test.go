@@ -498,3 +498,67 @@ func TestFacingCheckRaise(t *testing.T) {
 		t.Error("heads-up postflop order")
 	}
 }
+
+func TestHandTagsIntegration(t *testing.T) {
+	dsn := os.Getenv("PT4_TEST_DSN")
+	if dsn == "" {
+		t.Skip("PT4_TEST_DSN not set")
+	}
+	s := NewService(dsn)
+	tags, err := s.HandTags()
+	if err != nil || len(tags) != 2 || tags[0].Name != "GoodHand" || tags[1].Icon != "tag_blue.png" {
+		t.Fatalf("tags %+v %v", tags, err)
+	}
+	// Either card order, nearest first, only inside the window.
+	hs, err := s.FindHands(22, 39, "2026-11-01T20:30", time.Hour, 20)
+	if err != nil || len(hs) != 1 || hs[0].ID != 101 || hs[0].Player != "Villain" || hs[0].Limit != "NL200" ||
+		hs[0].Position != "BTN" || hs[0].Won != -2.5 || hs[0].BB != 2 || len(hs[0].Tags) != 0 {
+		t.Fatalf("find %+v %v", hs, err)
+	}
+	if hs, err := s.FindHands(39, 22, "2026-11-01T22:30", time.Hour, 20); err != nil || len(hs) != 0 {
+		t.Fatalf("outside the window %+v %v", hs, err)
+	}
+	if _, err := s.FindHands(39, 22, "2026-11-01' OR 1=1 --", time.Hour, 20); err == nil {
+		t.Fatal("bad time accepted")
+	}
+	if _, err := s.FindHands(39, 39, "2026-11-01T20:30", time.Hour, 20); err == nil {
+		t.Fatal("same card twice accepted")
+	}
+	flag := func(hand string) string {
+		r, err := s.query("SELECT flg_tag FROM cash_hand_summary WHERE id_hand = " + hand)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(r.Values[0][0])
+	}
+	// Add twice (idempotent), then a second tag, then remove both.
+	for i := 0; i < 2; i++ {
+		got, err := s.SetHandTag(101, 2, true)
+		if err != nil || len(got) != 1 || got[0] != 2 || flag("101") != "t" {
+			t.Fatalf("add %v %v", got, err)
+		}
+	}
+	if got, err := s.SetHandTag(101, 1, true); err != nil || len(got) != 2 {
+		t.Fatalf("second tag %v %v", got, err)
+	}
+	if got, err := s.SetHandTag(101, 2, false); err != nil || len(got) != 1 || got[0] != 1 || flag("101") != "t" {
+		t.Fatalf("remove one %v %v", got, err)
+	}
+	if got, err := s.SetHandTag(101, 1, false); err != nil || len(got) != 0 || flag("101") != "f" {
+		t.Fatalf("remove last %v %v", got, err)
+	}
+	// H102's own tag is untouched.
+	if hs, _ := s.FindHands(39, 22, "2026-11-01T20:00", time.Hour, 20); len(hs) != 1 || flag("102") != "t" {
+		t.Fatalf("other hand changed")
+	}
+	if _, err := s.SetHandTag(101, 6, true); !errors.Is(err, ErrNoTag) {
+		t.Fatalf("player tag on a hand: %v", err)
+	}
+	if _, err := s.SetHandTag(999, 1, true); !errors.Is(err, ErrNoHand) {
+		t.Fatalf("unknown hand: %v", err)
+	}
+	// The other sessions stay read-only.
+	if _, err := s.query("DELETE FROM tags"); err == nil || !strings.Contains(err.Error(), "read-only") {
+		t.Fatalf("plain query should be read-only: %v", err)
+	}
+}

@@ -37,6 +37,9 @@ import (
 //	POST /pt4/notes                          save one (the only write; see pt4.go)
 //	POST /pt4/reload                         forget the cached hands, read PT4 again
 //	GET  /pt4/autonotes?ids=                 PT4's auto-generated notes (read-only)
+//	GET  /pt4/hand-tags                      PT4's hand tags
+//	GET  /pt4/hands/find?cards=&at=&hours=   hands by exact hole cards around a time
+//	POST /pt4/hand-tags                      add or remove a tag on a hand (writes; see pt4.go)
 //	GET  /                                   status page (same origin only)
 //	GET  /api/status                         data for the status page (same origin only)
 //	POST /settings, /restart, /update        status page forms (same origin + token)
@@ -84,6 +87,9 @@ func (a *App) apiRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /pt4/notes", a.pt4SaveNote)
 	mux.HandleFunc("POST /pt4/reload", a.pt4Reload)
 	mux.HandleFunc("GET /pt4/autonotes", a.pt4AutoNotes)
+	mux.HandleFunc("GET /pt4/hand-tags", a.pt4HandTags)
+	mux.HandleFunc("GET /pt4/hands/find", a.pt4FindHands)
+	mux.HandleFunc("POST /pt4/hand-tags", a.pt4SetHandTag)
 }
 
 /* ---------------------------------------------------------------- guards */
