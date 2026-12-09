@@ -19,8 +19,9 @@ const FIELD =
  * The PokerTracker 4 note of one player, editable, with PT4's auto-notes
  * under it (the notes column of the HUD page). Saving writes it to PT4
  * (Ctrl/⌘+Enter). If PT4 changed the note since it was loaded, the save is
- * refused and both versions are offered. While nothing is being edited, the
- * box follows the note as the page polls it.
+ * refused and both versions are offered, as they are as soon as the page sees
+ * PT4 change the note during an edit. While nothing is being edited, the box
+ * follows the note as the page polls it.
  */
 export function NotesBox({
   player,
@@ -48,6 +49,11 @@ export function NotesBox({
   const color = draft?.color ?? note?.color ?? 0;
   const dirty = draft !== null && (draft.text !== (note?.text ?? "") || draft.color !== (note?.color ?? 0));
 
+  // PT4's note moved on while editing (the page follows it as it polls):
+  // offer both versions before a save is even tried.
+  const moved = draft !== null && (note?.date ?? "") !== draft.base ? (note ?? null) : undefined;
+  const clash = conflict !== undefined ? conflict : moved;
+
   const edit = (patch: Partial<Draft>) =>
     setDraft((d) => ({ text, color, base: d?.base ?? note?.date ?? "", ...d, ...patch }));
 
@@ -73,7 +79,7 @@ export function NotesBox({
       className={[
         "flex flex-col rounded-lg border border-line font-mono text-foreground lg:h-full",
         surface ? "bg-surface p-3" : "bg-inset p-2.5",
-        conflict !== undefined ? "ring-1 ring-amber-500" : "",
+        clash !== undefined ? "ring-1 ring-amber-500" : "",
       ].join(" ")}
     >
       <div className="mb-1.5 flex flex-wrap items-center gap-1 text-[11px] text-muted">
@@ -152,24 +158,24 @@ export function NotesBox({
           {error && <span className="text-red-600 dark:text-red-400">{error}</span>}
         </div>
       )}
-      {conflict !== undefined && (
+      {clash !== undefined && (
         <div className="mt-1.5 rounded-md border border-amber-500/40 bg-amber-500/10 p-2 font-sans text-xs">
           <p className="font-medium text-amber-700 dark:text-amber-300">Changed in PokerTracker since you started editing.</p>
-          {conflict ? (
+          {clash ? (
             <pre className="mt-1 max-h-24 overflow-y-auto whitespace-pre-wrap font-mono text-foreground">
-              {conflict.text || "(empty)"}
+              {clash.text || "(empty)"}
             </pre>
           ) : (
             <p className="mt-1 text-muted">PT4 has no note on this player any more.</p>
           )}
           <div className="mt-1.5 flex gap-3">
-            <button type="button" onClick={() => void save(conflict?.date ?? "")} className="font-medium text-amber-700 dark:text-amber-300">
+            <button type="button" onClick={() => void save(clash?.date ?? "")} className="font-medium text-amber-700 dark:text-amber-300">
               Keep mine
             </button>
             <button
               type="button"
               onClick={() => {
-                if (conflict) onSaved(conflict);
+                if (clash) onSaved(clash);
                 setDraft(null);
                 setConflict(undefined);
               }}

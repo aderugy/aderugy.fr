@@ -28,6 +28,7 @@ type Service struct {
 	catalogue []*Stat
 
 	maxHand   int64
+	notesVer  string
 	maxAt     time.Time
 	maxMu     sync.Mutex
 	limitsAt  time.Time
@@ -237,7 +238,10 @@ type Status struct {
 	Database   string `json:"database,omitempty"`
 	Error      string `json:"error,omitempty"`
 	MaxHand    int64  `json:"maxHand"`
-	Cached     int    `json:"cachedPlayers"`
+	// NotesVersion changes whenever a player note is added, edited or
+	// deleted (in PT4 or here): the HUD refetches its notes when it moves.
+	NotesVersion string `json:"notesVersion"`
+	Cached       int    `json:"cachedPlayers"`
 }
 
 // Status pings the database (cheap: max hand id, cached 2 s).
@@ -253,6 +257,9 @@ func (s *Service) Status() Status {
 	if st.Configured {
 		m, err := s.MaxHand()
 		st.MaxHand = m
+		s.maxMu.Lock()
+		st.NotesVersion = s.notesVer
+		s.maxMu.Unlock()
 		st.Connected = err == nil
 		if err != nil {
 			st.Error = err.Error()
@@ -264,6 +271,10 @@ func (s *Service) Status() Status {
 	return st
 }
 
+const statusSQL = `SELECT coalesce(max(id_hand), 0),
+  (SELECT count(*) || ':' || coalesce(sum(xmin::text::bigint), 0) FROM notes WHERE enum_type = 'P')
+FROM cash_hand_summary`
+
 // MaxHand is the highest id_hand in the database (cached maxEvery).
 func (s *Service) MaxHand() (int64, error) {
 	s.maxMu.Lock()
@@ -271,11 +282,14 @@ func (s *Service) MaxHand() (int64, error) {
 	if time.Since(s.maxAt) < maxEvery {
 		return s.maxHand, nil
 	}
-	r, err := s.query("SELECT coalesce(max(id_hand), 0) FROM cash_hand_summary")
+	// The notes' version rides along: their count and the sum of their row
+	// versions (xmin), so any insert, update or delete moves it.
+	r, err := s.query(statusSQL)
 	if err != nil {
 		return s.maxHand, err
 	}
 	s.maxHand = atoi(r.Values[0][0])
+	s.notesVer = string(r.Values[0][1])
 	s.maxAt = time.Now()
 	return s.maxHand, nil
 }
