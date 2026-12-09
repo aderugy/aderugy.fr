@@ -4,6 +4,7 @@ import { PokerCalculator } from "@/components/poker/PokerCalculator";
 import type { RakeProfile } from "@/lib/poker";
 import { load, store } from "./api";
 import { ConverterPage } from "./pages/Converter";
+import { HandsPage } from "./pages/Hands";
 import { PioPage } from "./pages/Pio";
 import { RangesPage } from "./pages/Ranges";
 import { SettingsPage } from "./pages/Settings";
@@ -18,10 +19,10 @@ const ALL: Page[] = [...BRANCHES.flatMap((b) => b.pages.map((p) => p.id)), "sett
 const DEFAULT_LAST: Record<Branch, Page> = { play: "hud", study: "pio" };
 
 /**
- * The aderugy-desktop window: two branches, Play (HUD, Ranges, Odds) and
- * Study (Pio, Converter), and Settings from the gear, reachable from both.
+ * The aderugy-desktop window: two branches, Play (HUD, Ranges, Odds, Hands)
+ * and Study (Pio, Converter), and Settings from the gear, reachable from both.
  * Every page stays mounted (hidden when not shown), so the HUD keeps its table
- * and the calculator its numbers between pages. Ctrl+1…5 opens a page, Ctrl+6
+ * and the calculator its numbers between pages. Ctrl+1…6 opens a page, Ctrl+7
  * Settings; switching branch goes back to the page last open there.
  */
 export function App() {
@@ -50,7 +51,7 @@ export function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!e.ctrlKey || e.altKey || e.metaKey) return;
-      const p = e.key === "6" ? "settings" : BRANCHES.flatMap((b) => b.pages).find((x) => x.key === e.key)?.id;
+      const p = e.key === "7" ? "settings" : BRANCHES.flatMap((b) => b.pages).find((x) => x.key === e.key)?.id;
       if (!p) return;
       e.preventDefault();
       go(p);
@@ -75,6 +76,10 @@ export function App() {
         <main className="mx-auto w-full max-w-6xl px-5 py-3">
           <PokerCalculator profiles={rakeProfiles as RakeProfile[]} layout="split" />
         </main>
+      </div>
+
+      <div className={page === "hands" ? "min-h-0 flex-1 overflow-hidden" : "hidden"}>
+        <HandsPage active={page === "hands"} />
       </div>
 
       <div className={page === "pio" ? "min-h-0 flex-1 overflow-hidden" : "hidden"}>

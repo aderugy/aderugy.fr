@@ -5,7 +5,7 @@ import { ThemeSwitch } from "./ThemeSwitch";
 import { hideWindow, inDesktopWindow, isMaximised, minimise, toggleMaximise } from "./windowControls";
 
 export type Branch = "play" | "study";
-export type Page = "hud" | "ranges" | "odds" | "pio" | "convert" | "settings";
+export type Page = "hud" | "ranges" | "odds" | "hands" | "pio" | "convert" | "settings";
 
 export const BRANCHES: { id: Branch; label: string; pages: { id: Page; label: string; key: string }[] }[] = [
   {
@@ -15,14 +15,15 @@ export const BRANCHES: { id: Branch; label: string; pages: { id: Page; label: st
       { id: "hud", label: "HUD", key: "1" },
       { id: "ranges", label: "Ranges", key: "2" },
       { id: "odds", label: "Odds", key: "3" },
+      { id: "hands", label: "Hands", key: "4" },
     ],
   },
   {
     id: "study",
     label: "Study",
     pages: [
-      { id: "pio", label: "Pio", key: "4" },
-      { id: "convert", label: "Converter", key: "5" },
+      { id: "pio", label: "Pio", key: "5" },
+      { id: "convert", label: "Converter", key: "6" },
     ],
   },
 ];
@@ -103,7 +104,7 @@ export function TitleBar({
         <button
           type="button"
           onClick={() => onPage("settings")}
-          title="Settings (Ctrl+6)"
+          title="Settings (Ctrl+7)"
           aria-label="Settings"
           aria-current={page === "settings" ? "page" : undefined}
           className={[

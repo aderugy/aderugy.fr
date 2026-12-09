@@ -98,3 +98,10 @@ INSERT INTO notes_auto (id_autonote, id_player, uuid_name, id_category, flg_tour
 (2, 1, '4c4ee887-9d98-8449-c471-2852247869e9', 2, false, 0, 'Raised Flop Cbet w/Overpair or less & no draw', 2, '102;', '2026-11-01', '2026-11-19'),
 (3, 1, 'fbfd6831-397b-1975-a655-4889effb63e4', 1, false, 0, 'Called 2Bet from blinds range {cardrange:55,A5s,K2s,A9o-ATo,KJo}', 11, '104;', '2026-11-01', '2026-11-18'),
 (4, 2, 'fbfd6831-397b-1975-a655-4889effb63e4', 1, false, 0, 'Called 2Bet from blinds range {cardrange:97s,A8o,QJo}', 3, '103;', '2026-11-01', '2026-11-19');
+
+-- Hand tags. Villain held Ah Td (39, 22) in H101; H102 is tagged Review.
+UPDATE cash_hand_player_statistics SET holecard_1 = 39, holecard_2 = 22 WHERE id_hand = 101 AND id_player = 1;
+INSERT INTO lookup_tags (id_tag, enum_type, tag, icon) VALUES
+  (1, 'H', 'Review', 'tag_blue.png'), (2, 'H', 'GoodHand', 'tag_green.png'), (6, 'P', 'Fish', 'tag_fish.png');
+INSERT INTO tags (id_x, enum_type, flg_tournament, id_tag, flg_auto) VALUES (102, 'H', false, 1, false);
+UPDATE cash_hand_summary SET flg_tag = true WHERE id_hand = 102;
