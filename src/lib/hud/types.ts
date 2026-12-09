@@ -65,6 +65,8 @@ export type Pt4Status = {
   database?: string;
   error?: string;
   maxHand: number;
+  /** Moves whenever a player note changes in PT4 (or is saved here). */
+  notesVersion?: string;
   cachedPlayers: number;
 };
 
