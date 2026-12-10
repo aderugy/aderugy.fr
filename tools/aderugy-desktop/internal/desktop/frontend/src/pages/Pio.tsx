@@ -797,12 +797,22 @@ function CardDeal({ ctx, data }: { ctx: Ctx; data: NodeData }) {
 /* ============================================================ decision */
 
 type Tab = "strategy" | "ranges" | "breakdown" | "reports";
-type GridMode = "strategy" | "strategyEv" | "ev";
+type GridMode = "strategy" | "strategyEv" | "strategyEq" | "ev" | "eq" | "eqr";
 const GRID_MODES: { id: GridMode; label: string }[] = [
   { id: "strategy", label: "Strategy" },
   { id: "strategyEv", label: "Strategy + EV" },
+  { id: "strategyEq", label: "Strategy + EQ" },
   { id: "ev", label: "EV" },
+  { id: "eq", label: "EQ" },
+  { id: "eqr", label: "EQR" },
 ];
+type Metric = "ev" | "eq" | "eqr";
+const MODE_METRIC: Partial<Record<GridMode | "range", Metric>> = { strategyEv: "ev", strategyEq: "eq", ev: "ev", eq: "eq", eqr: "eqr" };
+
+/** EQR = EV / (equity × pot), in %. */
+function eqrOf(ev: number | null, eq: number | null, potBb: number): number | null {
+  return ev != null && eq != null && eq > 0 && potBb > 0 ? (ev / ((eq / 100) * potBb)) * 100 : null;
+}
 type SideTab = "hands" | "summary" | "filters" | "notes";
 
 type View = {
@@ -1115,18 +1125,26 @@ function HandGrid({
   mode?: GridMode | "range";
   compact?: boolean;
 }) {
-  const showEv = mode === "strategyEv" || mode === "ev";
-  // EV view: heat scale from the lowest to the highest EV among the hands shown.
+  const metric = MODE_METRIC[mode] ?? null;
+  const heatMode = mode === "ev" || mode === "eq" || mode === "eqr";
+  const value = (a: HandAgg): number | null =>
+    metric === "ev" ? a.ev : metric === "eq" ? a.eq : metric === "eqr" ? eqrOf(a.ev, a.eq, view.potBb) : null;
+  const fmt = (v: number) => (metric === "ev" ? fmtBb(v) : `${Math.round(v)}${metric === "eq" ? "%" : ""}`);
+  // Heat views: red (low) → green (high). EQ on a fixed 0–100 scale, EV and EQR
+  // from the lowest to the highest value among the hands shown (EQR clamped to 0–200).
   let lo = Infinity;
   let hi = -Infinity;
-  if (mode === "ev") {
+  if (heatMode) {
     for (const a of agg.values()) {
-      if (a.reach <= 0.005 || a.ev == null) continue;
-      lo = Math.min(lo, a.ev);
-      hi = Math.max(hi, a.ev);
+      const v = a.reach > 0.005 ? value(a) : null;
+      if (v == null) continue;
+      lo = Math.min(lo, v);
+      hi = Math.max(hi, v);
     }
+    if (mode === "eq") [lo, hi] = [0, 100];
+    if (mode === "eqr") [lo, hi] = [Math.max(0, lo), Math.min(200, hi)];
   }
-  const heat = (ev: number) => evHeat(hi > lo ? (ev - lo) / (hi - lo) : 1);
+  const heat = (v: number) => evHeat(hi > lo ? (v - lo) / (hi - lo) : 1);
   return (
     <div
       className="grid grid-cols-13 gap-px overflow-hidden rounded-md bg-line"
@@ -1153,8 +1171,8 @@ function HandGrid({
               <span className="absolute inset-x-0 bottom-0 flex" style={{ height: `${Math.max(8, reach * 100)}%` }}>
                 {mode === "range" ? (
                   <span className="h-full w-full bg-accent/70" />
-                ) : mode === "ev" ? (
-                  <span className="h-full w-full" style={{ backgroundColor: a!.ev != null ? heat(a!.ev) : "rgb(113 113 122 / 0.5)" }} />
+                ) : heatMode ? (
+                  <span className="h-full w-full" style={{ backgroundColor: value(a!) != null ? heat(value(a!)!) : "rgb(113 113 122 / 0.5)" }} />
                 ) : (
                   a!.strategy.map((f, i) => (
                     <span
@@ -1179,9 +1197,9 @@ function HandGrid({
             >
               {hand}
             </span>
-            {showEv && on && a!.ev != null && !compact && (
+            {metric && on && value(a!) != null && !compact && (
               <span className={cx("absolute bottom-0.5 right-1 text-[11px] font-medium leading-none tabular-nums", reach > 0.25 ? "text-white [text-shadow:0_1px_2px_rgb(0_0_0/0.6)]" : "text-foreground")}>
-                {fmtBb(a!.ev)}
+                {fmt(value(a!)!)}
               </span>
             )}
             {mode === "range" && on && a!.eq != null && !compact && (
@@ -1377,7 +1395,7 @@ function SummaryTab({ view, pass }: { view: View; pass: ((c: RangeCombo) => bool
       .map((c) => {
         const ev = view.stats?.ev?.node[c.combo] ?? null;
         const eq = actor?.equity[c.combo] ?? null;
-        const eqr = ev != null && eq != null && eq > 0 && view.potBb > 0 ? (ev / ((eq / 100) * view.potBb)) * 100 : null;
+        const eqr = eqrOf(ev, eq, view.potBb);
         return { c, ev, eq, eqr };
       });
     const val = (r: (typeof list)[number]): number =>
