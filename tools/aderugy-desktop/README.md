@@ -25,8 +25,10 @@ The poker desktop app for Windows, and the local bridge between aderugy.fr and P
     `GRANT INSERT, DELETE ON public.tags TO aderugy_ro;` and
     `GRANT UPDATE (flg_tag) ON public.cash_hand_summary TO aderugy_ro;`.
   - **Pio**: a save's tree studied in GTO Wizard's layout. One bar holds the line (flop, then a chip per decision or
-    card); hovering it unfolds every option of every decision, and every card, a click away. The grid (action bars,
-    EV per hand) sits in four tabs: Strategy + EV, Ranges (both players side by side with combos, equity, EV and equity
+    card, actions in their colours); click a step's player to go back to it, its action to switch to another, a card
+    to deal another, and the current decision's actions to step forward. Stepping into a turn or river deals a card at
+    once (the last one seen on that street). The grid sits in four tabs: Strategy (views: Strategy, Strategy + EV,
+    Strategy + EQ, EV, EQ, EQR), Ranges (both players side by side with combos, equity, EV and equity
     buckets, the equity / EV graph below, all without scrolling), Breakdown (made hands and draws) and Turns / Rivers (the report on every card,
     loaded on its own; rivers a save lacks solved on the fly on request). On the right: the players, pot and pot odds,
     the options as large blocks (frequency, combos, EV; hover isolates, click or 1–9 follows, Backspace goes back),

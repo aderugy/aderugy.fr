@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { SUIT_COLORS, SUIT_SYMBOLS, cardRank, cardSuit, type Suit } from "@/lib/solver/cards";
+import { SUIT_SYMBOLS, cardRank, cardSuit, type Suit } from "@/lib/solver/cards";
 import { CATEGORY_COLORS } from "@/lib/solver/categories";
 import { fmtBb } from "@/lib/solver/gameState";
 import {
@@ -69,7 +69,7 @@ function fmtShort(v: number | null, m: Metric): string {
 function CardLabel({ card }: { card: string }) {
   const s = cardSuit(card) as Suit;
   return (
-    <span className="font-semibold" style={{ color: SUIT_COLORS[s] }}>
+    <span className="font-semibold" style={{ color: `var(--suit-${s})` }}>
       {cardRank(card)}
       {SUIT_SYMBOLS[s]}
     </span>
@@ -443,7 +443,7 @@ function MixBars({ actions, strategy }: { actions: RunoutReport["actions"]; stra
 function Row({ suit, children }: { suit: Suit; children: React.ReactNode }) {
   return (
     <>
-      <div className="flex items-center justify-center bg-background text-lg sm:text-2xl" style={{ color: SUIT_COLORS[suit] }}>
+      <div className="flex items-center justify-center bg-background text-lg sm:text-2xl" style={{ color: `var(--suit-${suit})` }}>
         {SUIT_SYMBOLS[suit]}
       </div>
       {children}
