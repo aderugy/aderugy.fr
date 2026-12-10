@@ -24,13 +24,15 @@ The poker desktop app for Windows, and the local bridge between aderugy.fr and P
     hearts, spades: `handNotes.ts`, `pt4/tags.go`). Writing tags needs two more grants:
     `GRANT INSERT, DELETE ON public.tags TO aderugy_ro;` and
     `GRANT UPDATE (flg_tag) ON public.cash_hand_summary TO aderugy_ro;`.
-  - **Pio**: the solves folder (with a name filter), then a save's tree, studied like a spot on the site: the acting
-    player's strategy, both players' equity, EV and EqR by hand, the EV / equity graph, hand categories (the site's
-    `CategoryPanel`), the options with frequency, EV and what follows (click or 1–9, Backspace goes back), pot / stack
-    behind / to call. Where a card is dealt: the report on every turn / river (equity, EV, strategy, groups of cards;
-    rivers a save lacks solved on the fly on request); below a card, the same line on every card, and a click goes to
-    that line on the other card. Categories, runout groups and reports, and notes on any node stay on this computer
-    (localStorage, per save and node).
+  - **Pio**: a save's tree studied in GTO Wizard's layout. One bar holds the line (flop, then a chip per decision or
+    card); hovering it unfolds every option of every decision, and every card, a click away. The grid (action bars,
+    EV per hand) sits in four tabs: Strategy + EV, Ranges (both players side by side with combos, equity, EV and equity
+    buckets), Breakdown (made hands and draws, the equity / EV graph) and Turns / Rivers (the report on every card,
+    loaded on its own; rivers a save lacks solved on the fly on request). On the right: the players, pot and pot odds,
+    the options as large blocks (frequency, combos, EV; hover isolates, click or 1–9 follows, Backspace goes back),
+    then Hands (the combos of the hand hovered or pinned), Summary (every combo, sortable), Filters (suits, hand
+    classes, equity and EV bands, applied to the grid) and Notes. The saves folder (with a search) is a drawer opened
+    from the bar. Runout groups and reports, and notes on any node, stay on this computer (localStorage, per save and node).
   - **Converter**: range text between PioSOLVER (`AA,AKs:0.8`) and Flopzilla (`AA,[80.0000]AKs,AcQc[/80.0000]`, as it exports): two boxes, type
     or paste in either and the other follows; the range on the grid underneath (`rangeFormat.ts`). Hands, ranges and
     combos are written the same in both; Pio gets plain hands (99-66 → 99,88,77,66).

@@ -1,14 +1,30 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { StrategyDetail } from "@/components/poker/StrategyReview";
-import { StatsDetail, rangeTotal, type StatsMode } from "@/components/poker/StatsGrid";
-import { StatsGraph } from "@/components/poker/StatsGraph";
-import { CategoryList, CategoryPanel } from "@/components/poker/CategoryPanel";
 import { RunoutReportView } from "@/components/poker/RunoutReport";
-import { Segmented } from "@/components/poker/ui";
+import { StatsGraph } from "@/components/poker/StatsGraph";
 import { formatFrequency } from "@/components/poker/format";
-import { BoardCards, PlayingCard } from "@/components/poker/trainer/Cards";
-import { DECK, RANKS, SUITS } from "@/lib/solver/cards";
-import { asCategories, type HandCategory } from "@/lib/solver/categories";
+import {
+  GRID_HANDS,
+  RANKS,
+  SUITS,
+  SUIT_COLORS,
+  SUIT_SYMBOLS,
+  cardRank,
+  cardSuit,
+  comboCards,
+  liveCombos,
+  type Suit,
+} from "@/lib/solver/cards";
+import {
+  bothFilters,
+  groupFilter,
+  quickSections,
+  rangeCombos,
+  suitFilter,
+  summarize,
+  NO_SUITS,
+  type RangeCombo,
+  type SuitFilter,
+} from "@/lib/solver/categories";
 import { fmtBb } from "@/lib/solver/gameState";
 import {
   isCardToken,
@@ -18,6 +34,7 @@ import {
   seatsFromPath,
   streetStartId,
   toStrategyActions,
+  type PioAction,
   type PioDecision,
   type PioNode,
   type PioPlayer,
@@ -28,41 +45,89 @@ import { desktopApp, DesktopAppError, type PioFileEntry } from "@/lib/solver/des
 import { POSTFLOP_ORDER, type Seat } from "@/lib/solver/seats";
 import { globalFrequencies } from "@/lib/solver/strategy";
 import { CHIPS_PER_BB } from "@/lib/solver/csvImport";
+import type { StrategyStats } from "@/lib/solver/types";
 import { load, store } from "../api";
 
 const STORE = {
   dir: "aderugy-desktop.pio.dir",
   file: "aderugy-desktop.pio.file",
-  /** Per save and node: what the user keeps about it (the site keeps the same on a spot's nodes). */
-  categories: (file: string, id: string) => `aderugy-desktop.pio.categories:${file}:${id}`,
   groups: (file: string, splitId: string) => `aderugy-desktop.pio.groups:${file}:${splitId}`,
   runouts: (file: string, splitId: string, after: string) => `aderugy-desktop.pio.runouts:${file}:${splitId}:${after}`,
   notes: (file: string, id: string) => `aderugy-desktop.pio.notes:${file}:${id}`,
+  tab: "aderugy-desktop.pio.tab",
 };
 
-type Step = { id: string; label: string };
+type Step = { id: string };
 type Seats = { OOP: Seat; IP: Seat } | null;
+type NodeData = { node: PioNode; children: PioNode[] };
 
 const errText = (e: unknown) => (e instanceof DesktopAppError || e instanceof Error ? e.message : String(e));
+const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
+const bb = (chips: number) => fmtBb(chips / CHIPS_PER_BB);
 
-/** Typing in a field: the page's shortcuts stay off. */
 function typing(e: KeyboardEvent): boolean {
   const t = e.target as HTMLElement | null;
   return !!t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable);
 }
 
+function useLocal<T>(key: string, fallback: T, parse: (raw: unknown) => T): [T, (next: T) => void] {
+  const [state, setState] = useState<{ key: string; value: T }>(() => ({ key, value: parse(load(key, fallback)) }));
+  const value = state.key === key ? state.value : parse(load(key, fallback));
+  const set = useCallback(
+    (next: T) => {
+      setState({ key, value: next });
+      store(key, next);
+    },
+    [key],
+  );
+  return [value, set];
+}
+
+/** A small inline card: rank + suit symbol in the 4-colour deck. */
+function Card({ card, big = false }: { card: string; big?: boolean }) {
+  const s = cardSuit(card) as Suit;
+  return (
+    <span
+      className={cx(
+        "inline-flex items-center justify-center rounded-[4px] font-bold leading-none text-white shadow-sm",
+        big ? "h-8 w-6 text-sm" : "h-5 w-4 text-[11px]",
+      )}
+      style={{ backgroundColor: SUIT_COLORS[s] === "#1a1a19" ? "#3f3f46" : SUIT_COLORS[s] }}
+    >
+      {cardRank(card)}
+    </span>
+  );
+}
+
+function Combo({ combo }: { combo: string }) {
+  const [a, b] = comboCards(combo);
+  return (
+    <span className="inline-flex gap-px font-semibold tabular-nums">
+      {[a, b].map((c) => (
+        <span key={c} style={{ color: `var(--suit-${cardSuit(c)})` }}>
+          {cardRank(c)}
+          {SUIT_SYMBOLS[cardSuit(c) as Suit]}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+/* ================================================================ page */
+
 /**
- * Browse PioSOLVER saves straight from the solves folder: pick a .cfr, then
- * walk its tree like a spot on the site — the acting player's strategy,
- * both players' equity, EV and EqR by hand, the graph, hand categories, the
- * report on every turn / river (with groups of cards), the same line on
- * another card, and notes on any node. Categories, groups and notes are kept
- * on this computer, per save.
+ * Browse PioSOLVER saves from the solves folder and study a save's tree, in
+ * GTO Wizard's layout: one bar holds the line (it unfolds on hover to every
+ * option of every decision and every card), the grid sits in four tabs
+ * (Strategy + EV, Ranges, Breakdown, the report on every turn / river, loaded
+ * on its own), and the right column has the options, then Hands, Summary,
+ * Filters and notes. The saves list is a drawer, opened from the bar.
+ * Runout groups and notes stay on this computer (localStorage, per save and node).
  */
 export function PioPage({ active }: { active: boolean }) {
   const [dir, setDir] = useState(() => load(STORE.dir, ""));
   const [file, setFile] = useState<string | null>(() => load(STORE.file, null));
-
+  const [side, setSide] = useState(false);
   const openDir = useCallback((d: string) => {
     setDir(d);
     store(STORE.dir, d);
@@ -70,25 +135,35 @@ export function PioPage({ active }: { active: boolean }) {
   const openFile = useCallback((f: string) => {
     setFile(f);
     store(STORE.file, f);
+    setSide(false);
   }, []);
+  const toggleSide = () => setSide(!side);
 
   return (
-    <div className="flex h-full min-h-0">
-      <aside className="flex w-60 shrink-0 flex-col border-r border-line">
-        <FileBrowser active={active} dir={dir} file={file} onDir={openDir} onFile={openFile} />
-      </aside>
-      <main className="min-h-0 min-w-0 flex-1 overflow-y-auto px-5 py-4">
+    <div className="relative flex h-full min-h-0">
+      {(side || !file) && (
+        <>
+          {file && <div className="absolute inset-0 z-30 bg-black/20" onClick={() => setSide(false)} />}
+          <aside
+            className={cx(
+              "flex w-60 shrink-0 flex-col border-r border-line bg-background",
+              file && "absolute inset-y-0 left-0 z-40 shadow-xl",
+            )}
+          >
+            <FileBrowser active={active} dir={dir} file={file} onDir={openDir} onFile={openFile} />
+          </aside>
+        </>
+      )}
+      <main className="flex min-h-0 min-w-0 flex-1 flex-col">
         {file ? (
-          <SaveView key={file} file={file} active={active} />
+          <SaveView key={file} file={file} active={active} side={side} onSide={toggleSide} />
         ) : (
-          <p className="text-sm text-muted">Pick a save on the left.</p>
+          <p className="p-5 text-sm text-muted">Pick a save on the left.</p>
         )}
       </main>
     </div>
   );
 }
-
-/* ------------------------------------------------------------- files */
 
 function FileBrowser({
   active,
@@ -106,7 +181,6 @@ function FileBrowser({
   const [entries, setEntries] = useState<PioFileEntry[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
-
   useEffect(() => {
     if (!active) return;
     let stop = false;
@@ -118,13 +192,12 @@ function FileBrowser({
         if (stop) return;
         setError(errText(e));
         setEntries([]);
-        if (dir) onDir(""); // the folder is gone: back to the root
+        if (dir) onDir("");
       });
     return () => {
       stop = true;
     };
   }, [active, dir, onDir]);
-
   const parts = dir ? dir.split("/") : [];
   const q = filter.trim().toLowerCase();
   const shown = q ? entries?.filter((e) => e.name.toLowerCase().includes(q)) : entries;
@@ -144,29 +217,29 @@ function FileBrowser({
         ))}
       </div>
       <div className="border-b border-line px-2 py-1.5">
-        <input
-          value={filter}
-          onChange={(e) => setFilter(e.target.value)}
-          placeholder="Filter (e.g. Kh7, BTN)"
-          className="w-full rounded-md border border-line bg-transparent px-2 py-1 text-xs outline-none focus:border-accent"
-        />
+        <label className="flex items-center gap-1.5 rounded-md border border-line px-2 py-1 text-muted focus-within:border-accent">
+          <SearchIcon />
+          <input
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+            placeholder="Search"
+            title="Board, position… (Kh7, BTN)"
+            className="w-full bg-transparent text-xs text-foreground outline-none"
+          />
+        </label>
       </div>
       <ul className="min-h-0 flex-1 overflow-y-auto p-1.5">
         {error && <li className="px-2 py-1 text-xs text-red-500">{error}</li>}
         {entries === null && <li className="px-2 py-1 text-xs text-muted">Loading…</li>}
-        {shown?.length === 0 && !error && (
-          <li className="px-2 py-1 text-xs text-muted">{q ? "Nothing matches." : "Empty folder."}</li>
-        )}
         {shown?.map((e) => (
           <li key={e.path}>
             <button
               type="button"
               onClick={() => (e.kind === "dir" ? onDir(e.path) : onFile(e.path))}
-              title={e.path}
-              className={[
+              className={cx(
                 "flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-sm",
                 e.path === file ? "bg-accent/15 font-medium" : "hover:bg-inset",
-              ].join(" ")}
+              )}
             >
               <span className="w-4 shrink-0 text-center text-xs text-muted">{e.kind === "dir" ? "▸" : "◆"}</span>
               <span className="truncate">{e.kind === "dir" ? e.name : e.name.replace(/\.cfr$/i, "")}</span>
@@ -178,43 +251,75 @@ function FileBrowser({
   );
 }
 
-/* -------------------------------------------------------------- save */
+function SearchIcon() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden>
+      <circle cx="7" cy="7" r="4.5" />
+      <path d="M10.5 10.5 14 14" />
+    </svg>
+  );
+}
 
-/** What every node view of a save needs. */
+/* ================================================================ save */
+
 type Ctx = {
   file: string;
   tree: PioTree;
   seats: Seats;
   active: boolean;
-  who: (p: PioPlayer | undefined) => string;
-  onGo: (s: Step) => void;
-  onBack: () => void;
-  /** The same line on another turn / river card (the last card dealt). */
+  name: (p: PioPlayer | undefined) => string;
+  go: (id: string) => void;
+  back: () => void;
+  /** The same line with another card at the last card dealt. */
   onCard: (card: string) => void;
 };
 
-/** Where the last card of a node's line sits in its id ("r:0:c:c:Kh:b30" → 4), -1 on the flop. */
 function lastCardAt(id: string): number {
   const parts = id.split(":");
   for (let i = parts.length - 1; i >= 1; i--) if (isCardToken(parts[i])) return i;
   return -1;
 }
 
-function SaveView({ file, active }: { file: string; active: boolean }) {
+/** Nodes of the line (and their street starts), fetched once each. */
+function useNodes(file: string, ids: string[]): Map<string, NodeData> {
+  const cache = useRef(new Map<string, NodeData>());
+  const [, bump] = useState(0);
+  const key = ids.join("|");
+  useEffect(() => {
+    let stop = false;
+    const want = new Set<string>();
+    for (const id of ids) {
+      want.add(id);
+      want.add(streetStartId(id));
+    }
+    for (const id of want) {
+      if (cache.current.has(id)) continue;
+      desktopApp.node(file, id).then((n) => {
+        cache.current.set(id, { node: n.node, children: n.children });
+        if (!stop) bump((x) => x + 1);
+      });
+    }
+    return () => {
+      stop = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [file, key]);
+  return cache.current;
+}
+
+function SaveView({ file, active, side, onSide }: { file: string; active: boolean; side: boolean; onSide: () => void }) {
   const [tree, setTree] = useState<PioTree | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [line, setLine] = useState<Step[]>([]);
 
   useEffect(() => {
     let stop = false;
-    setTree(null);
-    setError(null);
     desktopApp
       .tree(file)
       .then((t) => {
         if (stop) return;
         setTree(t);
-        setLine([{ id: t.first.id, label: "Start" }]);
+        setLine([{ id: t.first.id }]);
       })
       .catch((e) => !stop && setError(errText(e)));
     return () => {
@@ -222,219 +327,332 @@ function SaveView({ file, active }: { file: string; active: boolean }) {
     };
   }, [file]);
 
-  const onGo = useCallback((step: Step) => setLine((l) => [...l, step]), []);
-  const onBack = useCallback(() => setLine((l) => (l.length > 1 ? l.slice(0, -1) : l)), []);
-  const onCard = useCallback(
-    (card: string) =>
-      setLine((l) => {
-        const cur = l[l.length - 1];
-        const at = lastCardAt(cur.id);
-        if (at < 0) return l;
-        // The step where the card was dealt: from there on, same ids with the other card.
-        const k = l.findIndex((s) => s.id.split(":").length === at + 1 && lastCardAt(s.id) === at);
-        if (k < 0) return l;
-        return l.map((s, i) => {
-          if (i < k) return s;
+  const go = useCallback((id: string) => {
+    // Going to a node of the line (or a sibling of one): cut there.
+    setLine((l) => {
+      const parent = id.split(":").slice(0, -1).join(":");
+      const k = l.findIndex((s) => s.id === parent);
+      return k >= 0 ? [...l.slice(0, k + 1), { id }] : [...l, { id }];
+    });
+  }, []);
+  const cut = useCallback((i: number) => setLine((l) => l.slice(0, i + 1)), []);
+  const back = useCallback(() => setLine((l) => (l.length > 1 ? l.slice(0, -1) : l)), []);
+  const replaceCard = useCallback(
+    (at: number, card: string) =>
+      setLine((l) =>
+        l.map((s) => {
           const parts = s.id.split(":");
+          if (parts.length <= at || !isCardToken(parts[at])) return s;
           parts[at] = card;
-          return { id: parts.join(":"), label: i === k ? card : s.label };
-        });
-      }),
+          return { id: parts.join(":") };
+        }),
+      ),
     [],
   );
+  const onCard = useCallback(
+    (card: string) => {
+      const cur = line[line.length - 1];
+      if (!cur) return;
+      const at = lastCardAt(cur.id);
+      if (at >= 0) replaceCard(at, card);
+    },
+    [line, replaceCard],
+  );
 
-  // Back: Backspace or Alt+←.
   useEffect(() => {
     if (!active) return;
     const onKey = (e: KeyboardEvent) => {
       if (typing(e) || e.ctrlKey || e.metaKey) return;
       if (e.key === "Backspace" || (e.altKey && e.key === "ArrowLeft")) {
         e.preventDefault();
-        onBack();
+        back();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [active, onBack]);
+  }, [active, back]);
 
-  // OOP / IP as seats when the path names them ("BB vs BTN/…").
   const seats = useMemo<Seats>(() => {
     const s = seatsFromPath(file);
     if (!s) return null;
     const [a, b] = s;
     return POSTFLOP_ORDER.indexOf(a) < POSTFLOP_ORDER.indexOf(b) ? { OOP: a, IP: b } : { OOP: b, IP: a };
   }, [file]);
-  const who = useCallback((p: PioPlayer | undefined) => (p ? (seats ? `${seats[p]} (${p})` : p) : ""), [seats]);
+  const name = useCallback((p: PioPlayer | undefined) => (p ? (seats?.[p] ?? p) : ""), [seats]);
+  const nodes = useNodes(file, line.map((s) => s.id));
 
-  if (error) return <p className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm">{error}</p>;
-  if (!tree) return <p className="text-sm text-muted">Loading the save… (PioSOLVER starts if it isn&apos;t running)</p>;
+  if (error) return <p className="m-5 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm">{error}</p>;
+  if (!tree || !line.length) return <p className="p-5 text-sm text-muted">Loading…</p>;
 
   const current = line[line.length - 1];
-  const ctx: Ctx = { file, tree, seats, active, who, onGo, onBack, onCard };
+  const ctx: Ctx = { file, tree, seats, active, name, go, back, onCard };
+  const cur = nodes.get(current.id);
   return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <h1 className="truncate text-base font-semibold tracking-tight" title={file}>
-          {file.split("/").pop()?.replace(/\.cfr$/i, "")}
-        </h1>
-        <BoardCards cards={tree.board} />
-        <span className="text-xs text-muted">
-          {seats && `${seats.OOP} vs ${seats.IP} · `}Stack {fmtBb(tree.effectiveStack / CHIPS_PER_BB)}bb · pot{" "}
-          {fmtBb(tree.root.pot.start / CHIPS_PER_BB)}bb
-        </span>
-      </div>
-      <nav className="flex flex-wrap items-center gap-1 text-xs">
-        {line.length > 1 && (
-          <button
-            type="button"
-            onClick={onBack}
-            title="Back (Backspace)"
-            className="mr-1 rounded-md border border-line px-1.5 py-0.5 text-muted hover:border-accent hover:text-foreground"
-          >
-            ‹ Back
-          </button>
+    <>
+      <TreeBar
+        ctx={ctx}
+        line={line}
+        nodes={nodes}
+        side={side}
+        onSide={onSide}
+        onCut={cut}
+        onReplaceCard={replaceCard}
+      />
+      <div className="min-h-0 flex-1">
+        {!cur ? (
+          <p className="p-5 text-sm text-muted">Loading…</p>
+        ) : cur.node.type === "END_NODE" || cur.children.length === 0 ? (
+          <p className="p-5 text-sm text-muted">Hand over</p>
+        ) : cur.node.type === "SPLIT_NODE" ? (
+          <CardDeal key={current.id} ctx={ctx} data={cur} />
+        ) : (
+          <Decision key={current.id} ctx={ctx} node={cur.node} />
         )}
-        {line.map((s, i) => (
-          <span key={`${i}:${s.id}`} className="flex items-center gap-1">
-            {i > 0 && <span className="text-muted">›</span>}
-            <button
-              type="button"
-              disabled={i === line.length - 1}
-              onClick={() => setLine(line.slice(0, i + 1))}
-              className={i === line.length - 1 ? "font-medium" : "text-muted hover:text-foreground"}
-            >
-              {s.label}
-            </button>
-          </span>
-        ))}
-      </nav>
-      <NodeView key={current.id} ctx={ctx} id={current.id} />
-      <NodeNotesBox key={`notes:${current.id}`} file={file} id={current.id} />
-    </div>
+      </div>
+    </>
   );
 }
 
-function NodeView({ ctx, id }: { ctx: Ctx; id: string }) {
-  const [node, setNode] = useState<{ node: PioNode; children: PioNode[] } | null>(null);
-  const [error, setError] = useState<string | null>(null);
+/* ============================================================ tree bar */
 
-  useEffect(() => {
-    let stop = false;
-    desktopApp
-      .node(ctx.file, id)
-      .then((n) => !stop && setNode(n))
-      .catch((e) => !stop && setError(errText(e)));
-    return () => {
-      stop = true;
-    };
-  }, [ctx.file, id]);
-
-  if (error) return <p className="text-sm text-red-500">{error}</p>;
-  if (!node) return <p className="text-sm text-muted">Loading…</p>;
-
-  const n = node.node;
-  if (n.type === "END_NODE" || node.children.length === 0) {
-    return <p className="text-sm text-muted">End of the hand: nothing more to decide.</p>;
-  }
-  if (n.type === "SPLIT_NODE") {
-    return <CardDeal ctx={ctx} node={n} children={node.children} />;
-  }
-  return <Decision ctx={ctx} node={n} />;
-}
-
-/* -------------------------------------------------------------- deal */
+type Col =
+  | { kind: "decision"; i: number; data: NodeData; options: PioAction[]; chosen: string | null }
+  | { kind: "card"; i: number; street: string; card: string | null; at: number; board: string[]; data: NodeData }
+  | { kind: "end"; i: number; data: NodeData }
+  | { kind: "loading"; i: number };
 
 /**
- * A turn or river to deal: the report on every card of the save (equity, EV
- * and the strategy of the player to act, with groups of cards), or the cards
- * to pick one.
+ * The line, one chip per step (≈40 px). Hovering the bar unfolds it: every
+ * decision lists all its options (the one taken highlighted, any other a
+ * click away), every card dealt offers the other cards.
  */
-function CardDeal({ ctx, node, children }: { ctx: Ctx; node: PioNode; children: PioNode[] }) {
-  const byCard = useMemo(() => new Map(children.map((c) => [c.last ?? c.id.split(":").pop()!, c])), [children]);
-  const street = node.board.length === 3 ? "turn" : "river";
-  const [tab, setTab] = useState<"report" | "cards">(() => load("aderugy-desktop.pio.dealTab", "report"));
-  const open = (card: string) => {
-    const child = byCard.get(card);
-    if (child) ctx.onGo({ id: child.id, label: card });
-  };
-  const runouts = useRunouts(ctx, node.id, "");
-  const [groups, setGroups] = useLocal<RunoutGroup[]>(STORE.groups(ctx.file, node.id), [], asRunoutGroups);
+function TreeBar({
+  ctx,
+  line,
+  nodes,
+  side,
+  onSide,
+  onCut,
+  onReplaceCard,
+}: {
+  ctx: Ctx;
+  line: Step[];
+  nodes: Map<string, NodeData>;
+  side: boolean;
+  onSide: () => void;
+  onCut: (i: number) => void;
+  onReplaceCard: (at: number, card: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const timer = useRef<number | null>(null);
+  const { tree, name } = ctx;
 
-  return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-3">
-        <Segmented
-          size="sm"
-          value={tab}
-          onChange={(t) => {
-            setTab(t);
-            store("aderugy-desktop.pio.dealTab", t);
-          }}
-          options={[
-            { id: "report", label: `Every ${street}` },
-            { id: "cards", label: "Pick a card" },
-          ]}
-        />
-        <span className="text-xs text-muted">
-          Deal the {street} · {byCard.size} cards in the save
+  const cols: Col[] = line.map((s, i) => {
+    const data = nodes.get(s.id);
+    if (!data) return { kind: "loading", i };
+    const n = data.node;
+    const next = line[i + 1]?.id ?? null;
+    if (n.type === "SPLIT_NODE") {
+      const card = next ? next.split(":").pop()! : null;
+      return {
+        kind: "card",
+        i,
+        street: n.board.length === 3 ? "Turn" : "River",
+        card,
+        at: s.id.split(":").length,
+        board: n.board,
+        data,
+      };
+    }
+    if (n.type === "END_NODE" || data.children.length === 0) return { kind: "end", i, data };
+    const start = nodes.get(streetStartId(s.id))?.node ?? n;
+    return { kind: "decision", i, data, options: pioActions(n, data.children, start.pot, tree.effectiveStack), chosen: next };
+  });
+
+  const enter = () => {
+    if (timer.current) window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => setOpen(true), 120);
+  };
+  const leave = () => {
+    if (timer.current) window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => setOpen(false), 180);
+  };
+  const behind = (n: PioNode) => bb(tree.effectiveStack - Math.max(n.pot.oop, n.pot.ip));
+  const potOf = (n: PioNode) => bb(n.pot.oop + n.pot.ip + n.pot.start);
+  const last = line.length - 1;
+
+  const head = (
+    <div className="flex shrink-0 items-center gap-1.5 pr-1">
+      <button
+        type="button"
+        onClick={onSide}
+        title={side ? "Hide the saves" : "Change save"}
+        className="flex h-8 max-w-[180px] items-center gap-1.5 rounded-md border border-line bg-surface px-2 text-xs hover:border-accent"
+      >
+        <span className="text-muted">☰</span>
+        <span className="truncate font-medium">{ctx.file.split("/").pop()?.replace(/\.cfr$/i, "")}</span>
+      </button>
+    </div>
+  );
+
+  const flopChip = (expanded: boolean) => (
+    <div
+      className={cx(
+        "flex shrink-0 rounded-md border border-line bg-surface",
+        expanded ? "w-44 flex-col gap-1.5 p-2" : "h-8 items-center gap-2 px-2",
+      )}
+    >
+      <span className="text-[11px] font-semibold uppercase tracking-wide text-muted">Flop</span>
+      <span className="flex gap-0.5">
+        {tree.board.map((c) => (
+          <Card key={c} card={c} big={expanded} />
+        ))}
+      </span>
+      <span className="text-[11px] tabular-nums text-muted">{bb(tree.root.pot.start)}bb</span>
+      {expanded && (
+        <span className="text-[11px] text-muted">
+          {ctx.seats ? `${ctx.seats.OOP} vs ${ctx.seats.IP}` : "OOP vs IP"} · {bb(tree.effectiveStack)}bb
         </span>
-      </div>
-      {tab === "report" ? (
-        <RunoutsPanel
-          runouts={runouts}
-          groups={groups}
-          onGroups={setGroups}
-          seats={ctx.seats}
-          street={street}
-          inTree={new Set(byCard.keys())}
-          onOpen={open}
-        />
-      ) : (
-        <div>
-          <div className="grid w-fit grid-cols-[repeat(13,auto)] gap-1">
+      )}
+    </div>
+  );
+
+  const compact = (c: Col) => {
+    if (c.kind === "loading") return <div key={c.i} className="h-8 w-16 shrink-0 animate-pulse rounded-md bg-inset" />;
+    const isLast = c.i === last;
+    if (c.kind === "card") {
+      return (
+        <button
+          key={c.i}
+          type="button"
+          onClick={() => onCut(c.i)}
+          className={cx(
+            "flex h-8 shrink-0 items-center gap-1.5 rounded-md border px-2",
+            isLast ? "border-accent bg-accent/10" : "border-line bg-surface hover:border-accent",
+          )}
+        >
+          <span className="text-[11px] font-semibold uppercase tracking-wide text-muted">{c.street}</span>
+          {c.card ? <Card card={c.card} /> : <span className="text-xs text-muted">?</span>}
+          <span className="text-[11px] tabular-nums text-muted">{potOf(c.data.node)}bb</span>
+        </button>
+      );
+    }
+    if (c.kind === "end") {
+      return (
+        <div key={c.i} className="flex h-8 shrink-0 items-center rounded-md border border-accent bg-accent/10 px-2 text-xs">
+          Hand over
+        </div>
+      );
+    }
+    const n = c.data.node;
+    const opt = c.options.find((o) => o.childId === c.chosen);
+    return (
+      <button
+        key={c.i}
+        type="button"
+        onClick={() => onCut(c.i)}
+        className={cx(
+          "flex h-8 shrink-0 items-center overflow-hidden rounded-md border text-xs",
+          isLast ? "border-accent bg-accent/10" : "border-line bg-surface hover:border-accent",
+        )}
+      >
+        <span className="flex items-center gap-1 px-2 text-muted">
+          <span className="font-semibold text-foreground">{name(n.player)}</span>
+          <span className="tabular-nums">{behind(n)}</span>
+        </span>
+        {opt && <span className="flex h-full items-center bg-inset px-2 font-medium">{opt.label}</span>}
+      </button>
+    );
+  };
+
+  const expanded = (c: Col) => {
+    if (c.kind === "loading") return <div key={c.i} className="h-24 w-28 shrink-0 animate-pulse rounded-md bg-inset" />;
+    const isLast = c.i === last;
+    const box = cx("flex w-36 shrink-0 flex-col rounded-md border p-2", isLast ? "border-accent" : "border-line bg-surface");
+    if (c.kind === "card") {
+      return (
+        <div key={c.i} className={cx(box, "w-auto")}>
+          <div className="mb-1 flex items-center justify-between gap-3 text-[11px] text-muted">
+            <span className="font-semibold uppercase tracking-wide">{c.street}</span>
+            <span className="tabular-nums">{potOf(c.data.node)}bb</span>
+          </div>
+          <div className="grid grid-cols-[repeat(13,auto)] gap-px">
             {SUITS.map((s) =>
               RANKS.map((r) => {
-                const c = `${r}${s}`;
-                const child = byCard.get(c);
-                const group = groups.find((g) => g.cards.includes(c));
+                const card = `${r}${s}`;
+                const dead = c.board.includes(card);
+                const on = card === c.card;
                 return (
                   <button
-                    key={c}
+                    key={card}
                     type="button"
-                    disabled={!child}
-                    onClick={() => open(c)}
-                    title={group ? group.name : undefined}
-                    className={["rounded-md p-0.5", child ? "hover:ring-2 hover:ring-accent" : "opacity-15"].join(" ")}
-                    style={group ? { boxShadow: `inset 0 -3px 0 ${group.color}` } : undefined}
+                    disabled={dead}
+                    onClick={() => (c.card ? onReplaceCard(c.at, card) : ctx.go(`${c.data.node.id}:${card}`))}
+                    className={cx(
+                      "h-[18px] w-[15px] rounded-[3px] text-[10px] font-bold leading-[18px] text-white",
+                      dead ? "opacity-10" : on ? "ring-2 ring-accent" : "opacity-60 hover:opacity-100",
+                    )}
+                    style={{ backgroundColor: SUIT_COLORS[s as Suit] === "#1a1a19" ? "#3f3f46" : SUIT_COLORS[s as Suit] }}
                   >
-                    <PlayingCard card={c} size="sm" />
+                    {r}
                   </button>
                 );
               }),
             )}
           </div>
-          {byCard.size < DECK.length - node.board.length && byCard.size > 0 && (
-            <p className="mt-2 text-[11px] text-muted">Faded cards aren&apos;t in the save.</p>
-          )}
+        </div>
+      );
+    }
+    if (c.kind === "end") return <div key={c.i} className={box}>Hand over</div>;
+    const n = c.data.node;
+    return (
+      <div key={c.i} className={box}>
+        <div className="mb-1 flex items-center justify-between text-[11px]">
+          <span className="font-semibold">{name(n.player)}</span>
+          <span className="tabular-nums text-muted">{behind(n)}bb</span>
+        </div>
+        {c.options.map((o) => (
+          <button
+            key={o.childId}
+            type="button"
+            onClick={() => ctx.go(o.childId)}
+            className={cx(
+              "rounded px-1.5 py-0.5 text-left text-xs",
+              o.childId === c.chosen ? "bg-inset font-semibold" : "text-muted hover:bg-inset hover:text-foreground",
+            )}
+          >
+            {o.label}
+            {o.sizeBb != null && o.kind === "bet" && !o.allIn && <span className="text-muted"> · {fmtBb(o.sizeBb)}</span>}
+          </button>
+        ))}
+      </div>
+    );
+  };
+
+  return (
+    <div className="relative z-20 shrink-0" onMouseEnter={enter} onMouseLeave={leave}>
+      <div className="flex h-11 items-center gap-1.5 overflow-x-auto border-b border-line bg-background px-2">
+        {head}
+        {flopChip(false)}
+        {cols.map(compact)}
+      </div>
+      {open && (
+        <div className="absolute inset-x-0 top-0 flex items-start gap-1.5 overflow-x-auto border-b border-line bg-background px-2 py-1.5 shadow-lg">
+          {head}
+          {flopChip(true)}
+          {cols.map(expanded)}
         </div>
       )}
     </div>
   );
 }
 
-/* ---------------------------------------------------------- runouts */
+/* ============================================================ runouts */
 
-type Runouts = {
-  report: RunoutReport | null;
-  busy: boolean;
-  error: string | null;
-  /** Cards the save doesn't hold that PioSOLVER could solve on the fly. */
-  unsolved: number;
-  load: (resolve: boolean) => void;
-};
+type Runouts = { report: RunoutReport | null; busy: boolean; error: string | null; unsolved: number; load: (resolve: boolean) => void };
 
-/** The report on every card below `splitId` (with `after`: that line below every card), kept per save. */
-function useRunouts(ctx: Ctx, splitId: string, after: string): Runouts {
+/** The report on every card below `splitId`, loaded as soon as it is shown. */
+function useRunouts(ctx: Ctx, splitId: string, after: string, enabled: boolean): Runouts {
   const key = STORE.runouts(ctx.file, splitId, after);
   const [report, setReport] = useState<RunoutReport | null>(() => asRunoutReport(load(key, null)));
   const [busy, setBusy] = useState(false);
@@ -448,9 +666,6 @@ function useRunouts(ctx: Ctx, splitId: string, after: string): Runouts {
         .runouts(file, splitId, after || undefined, resolve)
         .then((r) => {
           const rep = runoutReport(r, tree.effectiveStack, new Date().toISOString(), after);
-          if (rep.rows.length === 0) {
-            setError("None of these cards is solved in this save (a save without rivers?). Solve them on the fly below.");
-          }
           setReport(rep);
           store(key, rep);
         })
@@ -459,6 +674,12 @@ function useRunouts(ctx: Ctx, splitId: string, after: string): Runouts {
     },
     [file, splitId, after, tree.effectiveStack, key],
   );
+  const tried = useRef(false);
+  useEffect(() => {
+    if (!enabled || !splitId || tried.current || report) return;
+    tried.current = true;
+    loadIt(false);
+  }, [enabled, splitId, report, loadIt]);
   return { report: report && report.rows.length ? report : null, busy, error, unsolved: report?.missing.length ?? 0, load: loadIt };
 }
 
@@ -482,9 +703,15 @@ function RunoutsPanel({
   lineLabel?: string;
 }) {
   const { report, busy, error, unsolved } = runouts;
+  if (!report) {
+    return (
+      <div className="flex h-48 items-center justify-center rounded-lg border border-dashed border-line text-sm text-muted">
+        {error ? <span className="text-red-500">{error}</span> : "Loading…"}
+      </div>
+    );
+  }
   return (
     <div className="space-y-2">
-      {error && <p className="text-xs text-red-500">{error}</p>}
       {unsolved > 0 && (
         <p className="flex flex-wrap items-center gap-2 text-xs text-muted">
           {unsolved} {street === "river" ? "rivers" : "cards"} aren&apos;t in the save.
@@ -514,23 +741,131 @@ function RunoutsPanel({
   );
 }
 
-/* ---------------------------------------------------------- decision */
+/** A turn or river to deal: the report on every card (loaded at once), the deck on the right. */
+function CardDeal({ ctx, data }: { ctx: Ctx; data: NodeData }) {
+  const { node, children } = data;
+  const byCard = useMemo(() => new Map(children.map((c) => [c.last ?? c.id.split(":").pop()!, c])), [children]);
+  const street = node.board.length === 3 ? "turn" : "river";
+  const runouts = useRunouts(ctx, node.id, "", true);
+  const [groups, setGroups] = useLocal<RunoutGroup[]>(STORE.groups(ctx.file, node.id), [], asRunoutGroups);
+  const open = (card: string) => {
+    const child = byCard.get(card);
+    if (child) ctx.go(child.id);
+  };
+  return (
+    <div className="flex h-full min-h-0">
+      <div className="min-w-0 flex-1 overflow-y-auto p-4">
+        <RunoutsPanel
+          runouts={runouts}
+          groups={groups}
+          onGroups={setGroups}
+          seats={ctx.seats}
+          street={street}
+          inTree={new Set(byCard.keys())}
+          onOpen={open}
+        />
+      </div>
+      <aside className="w-[430px] shrink-0 overflow-y-auto border-l border-line p-4">
+        <div className="grid w-fit grid-cols-[repeat(13,auto)] gap-1">
+          {SUITS.map((s) =>
+            RANKS.map((r) => {
+              const c = `${r}${s}`;
+              const child = byCard.get(c);
+              const group = groups.find((g) => g.cards.includes(c));
+              return (
+                <button
+                  key={c}
+                  type="button"
+                  disabled={!child}
+                  onClick={() => open(c)}
+                  title={group?.name}
+                  className={cx("rounded p-px", child ? "hover:ring-2 hover:ring-accent" : "opacity-15")}
+                  style={group ? { boxShadow: `inset 0 -3px 0 ${group.color}` } : undefined}
+                >
+                  <Card card={c} big />
+                </button>
+              );
+            }),
+          )}
+        </div>
+      </aside>
+    </div>
+  );
+}
 
-type GridMode = "strategy" | "eq-OOP" | "eq-IP" | "ev" | "eqr" | "graph" | "runouts" | "categories";
+/* ============================================================ decision */
+
+type Tab = "strategy" | "ranges" | "breakdown" | "reports";
+type SideTab = "hands" | "summary" | "filters" | "notes";
+
+type View = {
+  pa: PioAction[];
+  colors: string[];
+  freqs: number[];
+  stats: StrategyStats | null;
+  range: RangeCombo[];
+  board: string[];
+  dead: Set<string>;
+  potBb: number;
+  len: number;
+};
+
+type HandAgg = { reach: number; strategy: number[]; ev: number | null; eq: number | null; combos: RangeCombo[] };
+
+/** Per grid hand: share in range, strategy, EV and equity of the combos that pass the filter. */
+function aggregate(view: View, pass: ((c: RangeCombo) => boolean) | null): Map<string, HandAgg> {
+  const out = new Map<string, HandAgg>();
+  const actor = view.stats?.players[view.stats.actor];
+  const acc = new Map<string, { w: number; s: number[]; ev: number; evW: number; eq: number; eqW: number; combos: RangeCombo[] }>();
+  for (const c of view.range) {
+    if (pass && !pass(c)) continue;
+    let a = acc.get(c.hand);
+    if (!a) acc.set(c.hand, (a = { w: 0, s: new Array(view.len).fill(0), ev: 0, evW: 0, eq: 0, eqW: 0, combos: [] }));
+    a.w += c.reach;
+    a.combos.push(c);
+    for (let i = 0; i < view.len; i++) a.s[i] += (c.strategy[i] ?? 0) * c.reach;
+    const ev = view.stats?.ev?.node[c.combo];
+    if (ev != null) {
+      a.ev += ev * c.reach;
+      a.evW += c.reach;
+    }
+    const eq = actor?.equity[c.combo];
+    if (eq != null) {
+      a.eq += eq * c.reach;
+      a.eqW += c.reach;
+    }
+  }
+  for (const [hand, a] of acc) {
+    out.set(hand, {
+      reach: a.w / Math.max(1, liveCombos(hand, view.dead)),
+      strategy: a.s.map((x) => (a.w > 0 ? x / a.w : 0)),
+      ev: a.evW > 0 ? a.ev / a.evW : null,
+      eq: a.eqW > 0 ? a.eq / a.eqW : null,
+      combos: a.combos,
+    });
+  }
+  return out;
+}
 
 function Decision({ ctx, node }: { ctx: Ctx; node: PioNode }) {
-  const { file, tree, seats, who, onGo } = ctx;
+  const { file, tree, seats, name } = ctx;
   const [data, setData] = useState<{ d: PioDecision; start: PioNode; hands: string[] } | null>(null);
   const [error, setError] = useState<{ code: string; message: string } | null>(null);
   const [resolve, setResolve] = useState(false);
   const [isolate, setIsolate] = useState<number | null>(null);
-  const [mode, setMode] = useState<GridMode>("strategy");
-  const [looked, setLooked] = useState<{ id: string; combos: Set<string> } | null>(null);
-  const [categories, setCategories] = useLocal<HandCategory[]>(STORE.categories(file, node.id), [], asCategories);
+  const [tab, setTabState] = useState<Tab>(() => load(STORE.tab, "strategy"));
+  const setTab = (t: Tab) => {
+    setTabState(t);
+    store(STORE.tab, t);
+  };
+  const [sideTab, setSideTab] = useState<SideTab>("hands");
+  const [hover, setHover] = useState<string | null>(null);
+  const [pinned, setPinned] = useState<string | null>(null);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [suits, setSuits] = useState<SuitFilter>(NO_SUITS);
 
   useEffect(() => {
     let stop = false;
-    setError(null);
     const startId = streetStartId(node.id);
     Promise.all([
       desktopApp.decision(file, node.id, resolve),
@@ -548,7 +883,7 @@ function Decision({ ctx, node }: { ctx: Ctx; node: PioNode }) {
     };
   }, [file, node.id, resolve]);
 
-  const view = useMemo(() => {
+  const view = useMemo<View | null>(() => {
     if (!data) return null;
     const { d, start, hands } = data;
     const board = d.node.board;
@@ -557,17 +892,21 @@ function Decision({ ctx, node }: { ctx: Ctx; node: PioNode }) {
     const actions = toStrategyActions(pa);
     const weights = pioWeights(d, hands, board);
     const stats = pioStats(d, hands, { seats, importedAt: "" });
-    const freqs = globalFrequencies(weights, actions.length, dead);
-    return { pa, actions, weights, stats, freqs, dead, board };
-  }, [data, tree.effectiveStack, seats]);
+    const freqs = globalFrequencies(weights, actions.length, dead) ?? [];
+    const range = rangeCombos(weights, actions.length, dead);
+    const potBb = (node.pot.oop + node.pot.ip + node.pot.start) / CHIPS_PER_BB;
+    return { pa, colors: actions.map((a) => a.color), freqs, stats, range, board, dead, potBb, len: actions.length };
+  }, [data, tree.effectiveStack, seats, node.pot]);
 
-  // 1–9 follow an option.
+  const sections = useMemo(() => (view ? quickSections(view.range, view.board, view.stats, view.potBb) : []), [view]);
+  const pass = useMemo(() => bothFilters(groupFilter(sections, picked), suitFilter(suits)), [sections, picked, suits]);
+  const agg = useMemo(() => (view ? aggregate(view, pass) : new Map<string, HandAgg>()), [view, pass]);
+
   const pick = useCallback(
     (i: number) => {
-      if (!view || !data || !view.pa[i]) return;
-      onGo({ id: view.pa[i].childId, label: `${who(data.d.player).split(" ")[0]} ${view.pa[i].label}` });
+      if (view?.pa[i]) ctx.go(view.pa[i].childId);
     },
-    [view, data, onGo, who],
+    [view, ctx],
   );
   useEffect(() => {
     if (!ctx.active) return;
@@ -583,18 +922,19 @@ function Decision({ ctx, node }: { ctx: Ctx; node: PioNode }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [ctx.active, pick]);
 
-  // Below a turn / river: the same line on every card.
+  // Below a turn / river: the same line on every card, loaded when its tab opens.
   const cardAt = lastCardAt(node.id);
   const parts = node.id.split(":");
   const street: "turn" | "river" | null = cardAt < 0 ? null : node.board.length >= 5 ? "river" : "turn";
   const splitId = cardAt < 0 ? "" : parts.slice(0, cardAt).join(":");
   const after = cardAt < 0 ? "" : parts.slice(cardAt + 1).join(":");
-  const lineRunouts = useRunouts(ctx, splitId, after);
+  const shownTab: Tab = tab === "reports" && !street ? "strategy" : tab;
+  const lineRunouts = useRunouts(ctx, splitId, after, shownTab === "reports");
   const [groups, setGroups] = useLocal<RunoutGroup[]>(STORE.groups(file, splitId), [], asRunoutGroups);
 
   if (error) {
     return (
-      <div className="space-y-2 text-sm">
+      <div className="space-y-2 p-5 text-sm">
         <p className="text-red-500">{error.message}</p>
         {error.code === "not_in_save" && !resolve && (
           <button type="button" onClick={() => setResolve(true)} className="rounded-md border border-line px-3 py-1.5 hover:bg-inset">
@@ -604,92 +944,63 @@ function Decision({ ctx, node }: { ctx: Ctx; node: PioNode }) {
       </div>
     );
   }
-  if (!data || !view) return <p className="text-sm text-muted">Reading the strategy…</p>;
+  if (!data || !view) return <p className="p-5 text-sm text-muted">Reading the strategy…</p>;
 
-  const { stats } = view;
   const actor = data.d.player;
-  const name = (p: PioPlayer) => seats?.[p] ?? p;
-  const potChips = node.pot.oop + node.pot.ip + node.pot.start;
-  const potBb = potChips / CHIPS_PER_BB;
-  const mine = actor === "OOP" ? node.pot.oop : node.pot.ip;
-  const theirs = actor === "OOP" ? node.pot.ip : node.pot.oop;
-  const behindBb = (tree.effectiveStack - Math.max(node.pot.oop, node.pot.ip)) / CHIPS_PER_BB;
-  const callBb = Math.max(0, theirs - mine) / CHIPS_PER_BB;
-
-  const tabs: { id: GridMode; label: string }[] = [{ id: "strategy", label: "Strategy" }];
-  if (stats?.players.OOP) tabs.push({ id: "eq-OOP", label: `Equity ${name("OOP")}` });
-  if (stats?.players.IP) tabs.push({ id: "eq-IP", label: `Equity ${name("IP")}` });
-  if (stats?.ev) tabs.push({ id: "ev", label: `EV ${name(stats.actor)}` });
-  if (stats?.ev && stats.players[stats.actor] && potBb > 0) tabs.push({ id: "eqr", label: `EqR ${name(stats.actor)}` });
-  if (stats) tabs.push({ id: "graph", label: "Graph" });
-  if (street) tabs.push({ id: "runouts", label: `Every ${street}` });
-  tabs.push({ id: "categories", label: categories.length ? `Categories (${categories.length})` : "Categories" });
-  const shown: GridMode = tabs.some((t) => t.id === mode) ? mode : "strategy";
-  const statsMode: StatsMode | null =
-    shown === "eq-OOP"
-      ? { kind: "equity", player: "OOP" }
-      : shown === "eq-IP"
-        ? { kind: "equity", player: "IP" }
-        : shown === "ev"
-          ? { kind: "ev" }
-          : shown === "eqr"
-            ? { kind: "eqr" }
-            : null;
-  const eqrTotal = stats ? rangeTotal(stats, { kind: "eqr" }, potBb) : null;
-
-  const grid = (focus: Set<string> | null) => (
-    <StrategyDetail
-      side
-      onPick={pick}
-      actions={view.actions}
-      weights={view.weights}
-      dead={view.dead}
-      frequencies={view.freqs}
-      isolate={isolate}
-      onIsolate={setIsolate}
-      stats={stats}
-      focus={focus}
-    />
-  );
+  const villain: PioPlayer = actor === "OOP" ? "IP" : "OOP";
+  const filtered = picked.size > 0 || Object.keys(suits.high).length + Object.keys(suits.low).length > 0;
+  const tabs: { id: Tab; label: string }[] = [
+    { id: "strategy", label: "Strategy + EV" },
+    { id: "ranges", label: "Ranges" },
+    { id: "breakdown", label: "Breakdown" },
+  ];
+  if (street) tabs.push({ id: "reports", label: street === "turn" ? "Turns" : "Rivers" });
+  const focus = pinned ?? hover;
 
   return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-        <BoardCards cards={node.board} />
-        <span className="font-medium">{who(actor)} to act</span>
-        <span className="text-xs tabular-nums text-muted">
-          pot {fmtBb(potBb)}bb · behind {fmtBb(behindBb)}bb{callBb > 0 && ` · to call ${fmtBb(callBb)}bb`}
-          {callBb > 0 && ` (${Math.round((callBb / (potBb + callBb)) * 100)}% pot odds)`}
-        </span>
-      </div>
-
-      <div className="flex flex-col gap-4 xl:flex-row xl:items-start">
-        <div className="min-w-0 flex-1">
-          <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1.5">
-            <Segmented size="sm" value={shown} onChange={setMode} options={tabs} />
-            {stats && (
-              <span className="text-[11px] tabular-nums text-muted">
-                {(["OOP", "IP"] as const)
-                  .filter((p) => stats.players[p] && rangeTotal(stats, { kind: "equity", player: p }) != null)
-                  .map((p) => `${name(p)} ${rangeTotal(stats, { kind: "equity", player: p })}`)
-                  .join(" · ")}
-                {stats.ev?.total != null && ` · EV ${name(stats.actor)} ${rangeTotal(stats, { kind: "ev" })}`}
-                {eqrTotal != null && ` · EqR ${eqrTotal}`}
-              </span>
+    <div className="flex h-full min-h-0">
+      {/* ------------------------------------------------ left: the grid */}
+      <section className="flex min-w-0 flex-1 flex-col">
+        <div className="flex h-10 shrink-0 items-center gap-1 border-b border-line px-3">
+          {tabs.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setTab(t.id)}
+              className={cx(
+                "relative h-full px-2.5 text-xs",
+                shownTab === t.id ? "font-semibold text-foreground" : "text-muted hover:text-foreground",
+              )}
+            >
+              {t.label}
+              {shownTab === t.id && <span className="absolute inset-x-2 bottom-0 h-0.5 rounded-full bg-accent" />}
+            </button>
+          ))}
+          <div className="ml-auto flex items-center gap-2">
+            {filtered && (
+              <button
+                type="button"
+                onClick={() => {
+                  setPicked(new Set());
+                  setSuits(NO_SUITS);
+                }}
+                className="rounded-md bg-accent/15 px-2 py-0.5 text-[11px] font-medium text-accent hover:bg-accent/25"
+              >
+                Filter ✕
+              </button>
             )}
           </div>
-          {shown === "categories" ? (
-            <CategoryPanel
-              actions={view.actions}
-              weights={view.weights}
-              dead={view.dead}
-              board={view.board}
-              stats={stats}
-              potBb={potBb}
-              categories={categories}
-              onChange={setCategories}
-            />
-          ) : shown === "runouts" && street ? (
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto p-3">
+          {shownTab === "strategy" && (
+            <HandGrid view={view} agg={agg} isolate={isolate} focus={focus} onHover={setHover} onPin={(h) => {
+              setPinned(pinned === h ? null : h);
+              setSideTab("hands");
+            }} showEv />
+          )}
+          {shownTab === "ranges" && <RangesTab view={view} actor={actor} villain={villain} name={name} pass={pass} agg={agg} isolate={isolate} focus={focus} onHover={setHover} />}
+          {shownTab === "breakdown" && <Breakdown view={view} sections={sections} picked={picked} onPick={setPicked} name={name} />}
+          {shownTab === "reports" && street && (
             <RunoutsPanel
               runouts={lineRunouts}
               groups={groups}
@@ -700,196 +1011,699 @@ function Decision({ ctx, node }: { ctx: Ctx; node: PioNode }) {
               onOpen={ctx.onCard}
               lineLabel="this line"
             />
-          ) : shown === "graph" && stats ? (
-            <div className="max-w-[640px]">
-              <StatsGraph stats={stats} dead={view.dead} seats={{ OOP: name("OOP"), IP: name("IP") }} />
-            </div>
-          ) : stats && statsMode ? (
-            <div className="max-w-[560px]">
-              <StatsDetail stats={stats} mode={statsMode} dead={view.dead} potBb={potBb} />
-            </div>
-          ) : categories.length > 0 ? (
-            <div className="flex flex-col gap-3 2xl:flex-row 2xl:items-start 2xl:gap-4">
-              <div className="min-w-0 2xl:order-2 2xl:w-52 2xl:shrink-0">
-                <CategoryList
-                  actions={view.actions}
-                  weights={view.weights}
-                  dead={view.dead}
-                  stats={stats}
-                  categories={categories}
-                  selected={looked?.id ?? null}
-                  onSelect={setLooked}
-                />
-              </div>
-              <div className="min-w-0 max-w-[760px] 2xl:order-1 2xl:flex-1">{grid(looked?.combos ?? null)}</div>
-            </div>
-          ) : (
-            <div className="max-w-[760px]">{grid(null)}</div>
           )}
-          {data.d.stats?.notes?.length ? <p className="mt-2 text-[11px] text-muted">{data.d.stats.notes.join(" · ")}</p> : null}
         </div>
+      </section>
 
-        <Options
-          ctx={ctx}
-          actor={actor}
-          pa={view.pa}
-          colors={view.actions.map((a) => a.color)}
-          freqs={view.freqs}
-          evs={stats?.ev?.actionTotals ?? null}
-          children={data.d.children}
-          isolate={isolate}
-          onIsolate={setIsolate}
-          onPick={pick}
-        />
+      {/* ------------------------------------------------ right: actions + tabs */}
+      <aside className="flex w-[400px] shrink-0 flex-col border-l border-line xl:w-[440px]">
+        <SpotInfo ctx={ctx} node={node} actor={actor} view={view} />
+        <Actions view={view} actor={actor} name={name} isolate={isolate} onIsolate={setIsolate} onPick={pick} />
+        <div className="flex h-9 shrink-0 items-end gap-1 border-y border-line px-3">
+          {(["hands", "summary", "filters", "notes"] as SideTab[]).map((t) => (
+            <button
+              key={t}
+              type="button"
+              onClick={() => setSideTab(t)}
+              className={cx(
+                "relative px-2 pb-2 text-xs capitalize",
+                sideTab === t ? "font-semibold text-foreground" : "text-muted hover:text-foreground",
+              )}
+            >
+              {t === "filters" && filtered ? "Filters •" : t}
+              {sideTab === t && <span className="absolute inset-x-1 bottom-0 h-0.5 rounded-full bg-accent" />}
+            </button>
+          ))}
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto p-3">
+          {sideTab === "hands" && <HandsTab view={view} hand={focus} agg={agg} pinned={!!pinned} />}
+          {sideTab === "summary" && <SummaryTab view={view} pass={pass} />}
+          {sideTab === "filters" && (
+            <FiltersTab view={view} sections={sections} picked={picked} onPick={setPicked} suits={suits} onSuits={setSuits} />
+          )}
+          {sideTab === "notes" && <Notes key={node.id} file={file} id={node.id} />}
+        </div>
+      </aside>
+    </div>
+  );
+}
+
+/* ---------------------------------------------------------------- grid */
+
+function HandGrid({
+  view,
+  agg,
+  isolate,
+  focus,
+  onHover,
+  onPin,
+  showEv,
+  mode = "strategy",
+  compact = false,
+}: {
+  view: View;
+  agg: Map<string, HandAgg>;
+  isolate: number | null;
+  focus: string | null;
+  onHover: (h: string | null) => void;
+  onPin?: (h: string) => void;
+  showEv?: boolean;
+  mode?: "strategy" | "range";
+  compact?: boolean;
+}) {
+  return (
+    <div
+      className="grid grid-cols-13 gap-px overflow-hidden rounded-md bg-line"
+      style={{ gridTemplateColumns: "repeat(13, minmax(0, 1fr))", maxWidth: compact ? undefined : "calc((100vh - 200px) * 1.45)" }}
+      onMouseLeave={() => onHover(null)}
+    >
+      {GRID_HANDS.map((hand) => {
+        const a = agg.get(hand);
+        const reach = a ? Math.min(1, a.reach) : 0;
+        const on = reach > 0.005;
+        return (
+          <button
+            key={hand}
+            type="button"
+            onMouseEnter={() => onHover(hand)}
+            onClick={() => onPin?.(hand)}
+            className={cx(
+              "relative overflow-hidden bg-surface text-left",
+              compact ? "aspect-[1.25]" : "aspect-[1.45]",
+              focus === hand && "z-10 outline outline-2 outline-accent",
+            )}
+          >
+            {on && (
+              <span className="absolute inset-x-0 bottom-0 flex" style={{ height: `${Math.max(8, reach * 100)}%` }}>
+                {mode === "range" ? (
+                  <span className="h-full w-full bg-accent/70" />
+                ) : (
+                  a!.strategy.map((f, i) => (
+                    <span
+                      key={i}
+                      className="h-full"
+                      style={{
+                        width: `${f}%`,
+                        backgroundColor: view.colors[i],
+                        opacity: isolate == null || isolate === i ? 1 : 0.12,
+                      }}
+                    />
+                  ))
+                )}
+              </span>
+            )}
+            <span
+              className={cx(
+                "absolute left-1 top-0.5 font-semibold leading-none",
+                compact ? "text-[10px]" : "text-[12px]",
+                !on ? "text-muted/50" : reach > 0.8 ? "text-white [text-shadow:0_1px_2px_rgb(0_0_0/0.55)]" : "text-foreground",
+              )}
+            >
+              {hand}
+            </span>
+            {showEv && on && a!.ev != null && !compact && (
+              <span className={cx("absolute bottom-0.5 right-1 text-[11px] font-medium leading-none tabular-nums", reach > 0.25 ? "text-white [text-shadow:0_1px_2px_rgb(0_0_0/0.6)]" : "text-foreground")}>
+                {fmtBb(a!.ev)}
+              </span>
+            )}
+            {mode === "range" && on && a!.eq != null && !compact && (
+              <span className="absolute bottom-0.5 right-1 text-[10px] tabular-nums text-white [text-shadow:0_1px_2px_rgb(0_0_0/0.6)]">
+                {Math.round(a!.eq)}%
+              </span>
+            )}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/* ----------------------------------------------------------- spot info */
+
+function SpotInfo({ ctx, node, actor, view }: { ctx: Ctx; node: PioNode; actor: PioPlayer; view: View }) {
+  const { tree, name } = ctx;
+  const potBb = view.potBb;
+  const mine = actor === "OOP" ? node.pot.oop : node.pot.ip;
+  const theirs = actor === "OOP" ? node.pot.ip : node.pot.oop;
+  const behind = (p: PioPlayer) => bb(tree.effectiveStack - (p === "OOP" ? node.pot.oop : node.pot.ip));
+  const call = Math.max(0, theirs - mine) / CHIPS_PER_BB;
+  const st = view.stats;
+  const eq = (p: PioPlayer) => st?.players[p]?.equityTotal;
+  const ev = (p: PioPlayer) => st?.players[p]?.evTotal;
+  return (
+    <div className="flex shrink-0 items-center gap-2 border-b border-line px-3 py-2">
+      {(["OOP", "IP"] as PioPlayer[]).map((p) => (
+        <div
+          key={p}
+          className={cx(
+            "flex min-w-[64px] flex-col items-center rounded-md px-2 py-1 text-[11px] leading-tight",
+            p === actor ? "bg-accent/15 ring-1 ring-accent" : "bg-inset",
+          )}
+        >
+          <span className="font-semibold">{name(p)}</span>
+          <span className="tabular-nums text-muted">{behind(p)}bb</span>
+        </div>
+      ))}
+      <div className="flex flex-col text-[11px] leading-tight">
+        <span className="font-semibold tabular-nums">Pot {fmtBb(potBb)}bb</span>
+        <span className="tabular-nums text-muted">
+          {call > 0 ? `Call ${fmtBb(call)} · ${Math.round((call / (potBb + call)) * 100)}%` : ""}
+        </span>
+      </div>
+      <div className="ml-auto flex flex-col items-end text-[11px] leading-tight tabular-nums text-muted">
+        <span>
+          Eq {name("OOP")} {eq("OOP") != null ? `${fmtBb(eq("OOP")!)}%` : "–"} · {name("IP")} {eq("IP") != null ? `${fmtBb(eq("IP")!)}%` : "–"}
+        </span>
+        <span>
+          EV {name("OOP")} {ev("OOP") != null ? fmtBb(ev("OOP")!) : "–"} · {name("IP")} {ev("IP") != null ? fmtBb(ev("IP")!) : "–"}
+        </span>
       </div>
     </div>
   );
 }
 
-/** Where each option leads: how often it is taken, its EV, and what comes next. Click or 1–9 to follow. */
-function Options({
-  ctx,
+/* ------------------------------------------------------------- actions */
+
+function Actions({
+  view,
   actor,
-  pa,
-  colors,
-  freqs,
-  evs,
-  children,
+  name,
   isolate,
   onIsolate,
   onPick,
 }: {
-  ctx: Ctx;
+  view: View;
   actor: PioPlayer;
-  pa: ReturnType<typeof pioActions>;
-  colors: string[];
-  freqs: number[] | null;
-  evs: (number | null)[] | null;
-  children: PioNode[];
+  name: (p: PioPlayer) => string;
   isolate: number | null;
   onIsolate: (i: number | null) => void;
   onPick: (i: number) => void;
 }) {
-  const byId = new Map(children.map((c) => [c.id, c]));
-  const next = (c: PioNode | undefined): string => {
-    if (!c) return "";
-    if (c.type === "END_NODE") return pa.find((a) => a.childId === c.id)?.kind === "fold" ? "hand over" : "showdown";
-    if (c.type === "SPLIT_NODE") return c.board.length === 3 ? "turn dealt" : "river dealt";
-    if (c.player) return `${ctx.who(c.player).split(" ")[0]} acts`;
-    return "";
-  };
+  const total = view.range.reduce((a, c) => a + c.reach, 0);
+  const evs = view.stats?.ev?.actionTotals ?? null;
   return (
-    <aside className="w-full shrink-0 xl:w-64">
-      <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-muted">
-        {ctx.who(actor).split(" ")[0]}&apos;s options
-      </p>
-      <ul className="space-y-1">
-        {pa.map((a, i) => {
-          const f = freqs?.[i] ?? 0;
-          const ev = evs?.[i];
+    <div className="shrink-0 p-3">
+      <div className="grid gap-1.5" style={{ gridTemplateColumns: `repeat(${Math.min(view.pa.length, 4)}, minmax(0, 1fr))` }}>
+        {view.pa.map((a, i) => {
+          const f = view.freqs[i] ?? 0;
           return (
-            <li key={a.childId}>
-              <button
-                type="button"
-                onClick={() => onPick(i)}
-                onPointerEnter={() => onIsolate(i)}
-                onPointerLeave={() => onIsolate(null)}
-                className={[
-                  "w-full rounded-md border px-2 py-1.5 text-left transition-colors",
-                  isolate === i ? "border-accent bg-inset" : "border-line hover:border-accent",
-                ].join(" ")}
-              >
-                <div className="flex items-center gap-2 text-xs">
-                  <span className="w-3 text-[10px] text-muted">{i < 9 ? i + 1 : ""}</span>
-                  <span className="size-2.5 shrink-0 rounded-sm" style={{ backgroundColor: colors[i] }} />
-                  <span className="flex-1 truncate font-medium">
-                    {a.label}
-                    {a.sizeBb != null && a.kind !== "raise" && !a.allIn && (
-                      <span className="font-normal text-muted"> · {fmtBb(a.sizeBb)}bb</span>
-                    )}
-                    {a.allIn && a.sizeBb != null && <span className="font-normal text-muted"> · {fmtBb(a.sizeBb)}bb</span>}
-                  </span>
-                  <span className="tabular-nums">{formatFrequency(f)}</span>
-                </div>
-                <div className="mt-1 h-1 overflow-hidden rounded-full bg-foreground/10">
-                  <div className="h-full rounded-full" style={{ width: `${Math.min(100, f)}%`, backgroundColor: colors[i] }} />
-                </div>
-                <div className="mt-1 flex justify-between pl-5 text-[10px] tabular-nums text-muted">
-                  <span>{next(byId.get(a.childId))}</span>
-                  {ev != null && <span>EV {fmtBb(ev)}bb</span>}
-                </div>
-              </button>
-            </li>
+            <button
+              key={a.childId}
+              type="button"
+              onClick={() => onPick(i)}
+              onPointerEnter={() => onIsolate(i)}
+              onPointerLeave={() => onIsolate(null)}
+              className={cx(
+                "relative flex min-h-[92px] flex-col justify-between overflow-hidden rounded-md p-2 text-left text-white transition-transform",
+                isolate === i && "ring-2 ring-foreground",
+              )}
+              style={{ backgroundColor: view.colors[i] }}
+            >
+              <span className="text-[10px] opacity-70">{i < 9 ? i + 1 : ""}</span>
+              <span className="text-sm font-semibold leading-tight [text-shadow:0_1px_2px_rgb(0_0_0/0.35)]">
+                {a.label}
+                {a.sizeBb != null && a.kind === "bet" && <span className="block text-[11px] font-normal opacity-85">{fmtBb(a.sizeBb)}bb</span>}
+              </span>
+              <span className="flex items-end justify-between gap-1">
+                <span className="text-2xl font-semibold leading-none tabular-nums [text-shadow:0_1px_2px_rgb(0_0_0/0.35)]">
+                  {formatFrequency(f)}
+                </span>
+                <span className="whitespace-nowrap text-right text-[10px] leading-tight tabular-nums opacity-90">
+                  <span title="Combos">{((f / 100) * total).toFixed(1)}</span>
+                  {evs?.[i] != null && <span className="block">EV {fmtBb(evs[i]!)}</span>}
+                </span>
+              </span>
+            </button>
           );
         })}
-      </ul>
-      <p className="mt-2 text-[10px] text-muted">1–9 follow an option · Backspace goes back</p>
-    </aside>
-  );
-}
-
-/* ------------------------------------------------------------ notes */
-
-/** Free notes on a node of the save, kept on this computer. */
-function NodeNotesBox({ file, id }: { file: string; id: string }) {
-  const key = STORE.notes(file, id);
-  const [text, setText] = useState(() => load(key, ""));
-  const [open, setOpen] = useState(() => load(key, "") !== "");
-  const timer = useRef<number | null>(null);
-  const latest = useRef(text);
-  useEffect(
-    () => () => {
-      if (timer.current) {
-        window.clearTimeout(timer.current);
-        store(key, latest.current);
-      }
-    },
-    [key],
-  );
-  if (!open) {
-    return (
-      <button type="button" onClick={() => setOpen(true)} className="text-xs text-muted hover:text-foreground">
-        + Notes on this node
-      </button>
-    );
-  }
-  return (
-    <div className="max-w-[760px] border-t border-line pt-3">
-      <label className="block text-xs text-muted">
-        Notes <span className="text-[10px]">(kept on this computer)</span>
-        <textarea
-          value={text}
-          rows={Math.min(12, Math.max(3, text.split("\n").length + 1))}
-          onChange={(e) => {
-            const v = e.target.value;
-            setText(v);
-            latest.current = v;
-            if (timer.current) window.clearTimeout(timer.current);
-            timer.current = window.setTimeout(() => {
-              timer.current = null;
-              store(key, v);
-            }, 400);
-          }}
-          placeholder="What to remember about this spot…"
-          className="mt-1 block w-full rounded-md border border-line bg-transparent px-2 py-1.5 text-sm text-foreground outline-none focus:border-accent"
-        />
-      </label>
+      </div>
+      <div className="mt-1.5 flex h-2 overflow-hidden rounded-full">
+        {view.pa.map((a, i) => (
+          <span key={a.childId} style={{ width: `${view.freqs[i] ?? 0}%`, backgroundColor: view.colors[i] }} />
+        ))}
+      </div>
     </div>
   );
 }
 
-/* ------------------------------------------------------------ store */
+/* ---------------------------------------------------------------- hands */
 
-/** State kept in localStorage under `key` (read again when the key changes). */
-function useLocal<T>(key: string, fallback: T, parse: (raw: unknown) => T): [T, (next: T) => void] {
-  const [state, setState] = useState<{ key: string; value: T }>(() => ({ key, value: parse(load(key, fallback)) }));
-  const value = state.key === key ? state.value : parse(load(key, fallback));
-  const set = useCallback(
-    (next: T) => {
-      setState({ key, value: next });
-      store(key, next);
-    },
-    [key],
+function HandsTab({ view, hand, agg, pinned }: { view: View; hand: string | null; agg: Map<string, HandAgg>; pinned: boolean }) {
+  if (!hand) return <p className="text-xs text-muted">Hover a hand</p>;
+  const a = agg.get(hand);
+  if (!a) return <p className="text-xs text-muted">{hand} · –</p>;
+  const actorStats = view.stats?.players[view.stats.actor];
+  return (
+    <div>
+      <p className="mb-2 text-xs">
+        <span className="font-semibold">{hand}</span>{" "}
+        <span className="text-muted">
+          · {a.combos.length} combos{a.ev != null && ` · EV ${fmtBb(a.ev)}`}
+          {a.eq != null && ` · Eq ${Math.round(a.eq)}%`}
+          {pinned && " · pinned"}
+        </span>
+      </p>
+      <div className="grid grid-cols-2 gap-1.5">
+        {a.combos.map((c) => {
+          const evs = view.stats?.ev?.actions[c.combo];
+          return (
+            <div key={c.combo} className="overflow-hidden rounded-md border border-line bg-surface">
+              <div className="flex items-center justify-between px-2 pt-1.5 text-xs">
+                <Combo combo={c.combo} />
+                <span className="text-[10px] tabular-nums text-muted">
+                  {Math.round(c.reach * 100)}% · Eq {actorStats?.equity[c.combo] != null ? Math.round(actorStats.equity[c.combo]) : "–"}
+                </span>
+              </div>
+              <div className="mx-2 my-1 flex h-1.5 overflow-hidden rounded-full bg-inset">
+                {c.strategy.map((f, i) => (
+                  <span key={i} style={{ width: `${f}%`, backgroundColor: view.colors[i] }} />
+                ))}
+              </div>
+              <ul className="px-2 pb-1.5 text-[11px] tabular-nums">
+                {view.pa.map((p, i) => (
+                  <li key={p.childId} className={cx("flex justify-between", c.strategy[i] < 0.5 && "text-muted/60")}>
+                    <span className="flex items-center gap-1">
+                      <span className="size-1.5 rounded-sm" style={{ background: view.colors[i] }} />
+                      {p.label}
+                    </span>
+                    <span>
+                      {Math.round(c.strategy[i])}% {evs?.[i] != null && <span className="text-muted">· {fmtBb(evs[i]!)}</span>}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          );
+        })}
+      </div>
+    </div>
   );
-  return [value, set];
 }
+
+/* -------------------------------------------------------------- summary */
+
+type SortKey = "hand" | "range" | "ev" | "eq" | "eqr";
+
+function SummaryTab({ view, pass }: { view: View; pass: ((c: RangeCombo) => boolean) | null }) {
+  const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: "ev", desc: true });
+  const actor = view.stats?.players[view.stats.actor];
+  const rows = useMemo(() => {
+    const list = view.range
+      .filter((c) => !pass || pass(c))
+      .map((c) => {
+        const ev = view.stats?.ev?.node[c.combo] ?? null;
+        const eq = actor?.equity[c.combo] ?? null;
+        const eqr = ev != null && eq != null && eq > 0 && view.potBb > 0 ? (ev / ((eq / 100) * view.potBb)) * 100 : null;
+        return { c, ev, eq, eqr };
+      });
+    const val = (r: (typeof list)[number]): number =>
+      sort.key === "hand" ? GRID_HANDS.indexOf(r.c.hand) : sort.key === "range" ? r.c.reach : ((r[sort.key] as number | null) ?? -1e9);
+    list.sort((a, b) => (sort.desc ? val(b) - val(a) : val(a) - val(b)));
+    return list;
+  }, [view, pass, sort, actor]);
+  const th = (key: SortKey, label: string, right = true) => (
+    <th
+      className={cx("cursor-pointer px-1.5 py-1 font-medium hover:text-foreground", right && "text-right")}
+      onClick={() => setSort({ key, desc: sort.key === key ? !sort.desc : true })}
+    >
+      {label}
+      {sort.key === key ? (sort.desc ? " ↓" : " ↑") : ""}
+    </th>
+  );
+  return (
+    <table className="w-full text-[11px] tabular-nums">
+      <thead className="sticky top-0 bg-surface text-muted">
+        <tr>
+          {th("hand", "Hand", false)}
+          <th className="px-1.5 py-1 text-left font-medium">Strategy</th>
+          {th("range", "Range")}
+          {th("ev", "EV")}
+          {th("eq", "EQ %")}
+          {th("eqr", "EQR %")}
+        </tr>
+      </thead>
+      <tbody>
+        {rows.slice(0, 250).map(({ c, ev, eq, eqr }) => (
+          <tr key={c.combo} className="border-t border-line">
+            <td className="px-1.5 py-1">
+              <Combo combo={c.combo} />
+            </td>
+            <td className="w-24 px-1.5">
+              <div className="flex h-2.5 overflow-hidden rounded-sm bg-inset">
+                {c.strategy.map((f, i) => (
+                  <span key={i} style={{ width: `${f}%`, backgroundColor: view.colors[i] }} />
+                ))}
+              </div>
+            </td>
+            <td className="px-1.5 text-right">{c.reach.toFixed(2)}</td>
+            <td className="px-1.5 text-right">{ev != null ? fmtBb(ev) : "–"}</td>
+            <td className="px-1.5 text-right">{eq != null ? eq.toFixed(1) : "–"}</td>
+            <td className="px-1.5 text-right">{eqr != null ? eqr.toFixed(0) : "–"}</td>
+          </tr>
+        ))}
+      </tbody>
+      {rows.length > 250 && (
+        <tfoot>
+          <tr>
+            <td colSpan={6} className="px-1.5 py-2 text-muted">
+              250 / {rows.length}
+            </td>
+          </tr>
+        </tfoot>
+      )}
+    </table>
+  );
+}
+
+/* -------------------------------------------------------------- filters */
+
+function FiltersTab({
+  view,
+  sections,
+  picked,
+  onPick,
+  suits,
+  onSuits,
+}: {
+  view: View;
+  sections: ReturnType<typeof quickSections>;
+  picked: Set<string>;
+  onPick: (s: Set<string>) => void;
+  suits: SuitFilter;
+  onSuits: (s: SuitFilter) => void;
+}) {
+  const toggle = (id: string) => {
+    const next = new Set(picked);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    onPick(next);
+  };
+  const suitRow = (which: "high" | "low", label: string) => (
+    <div className="flex items-center gap-1.5">
+      <span className="w-9 text-[11px] text-muted">{label}</span>
+      {(["s", "h", "d", "c"] as Suit[]).map((s) => {
+        const m = suits[which][s];
+        const cycle = () => {
+          const marks = { ...suits[which] };
+          if (!m) marks[s] = "in";
+          else if (m === "in") marks[s] = "out";
+          else delete marks[s];
+          onSuits({ ...suits, [which]: marks });
+        };
+        return (
+          <button
+            key={s}
+            type="button"
+            onClick={cycle}
+            title={m === "in" ? "Only (click: exclude)" : m === "out" ? "Excluded (click: any)" : "Any (click: only)"}
+            className={cx(
+              "flex size-7 items-center justify-center rounded-md border text-base",
+              m === "in" ? "border-accent bg-accent/15" : m === "out" ? "border-red-500/50 line-through opacity-40" : "border-line",
+            )}
+            style={{ color: `var(--suit-${s})` }}
+          >
+            {SUIT_SYMBOLS[s]}
+          </button>
+        );
+      })}
+    </div>
+  );
+  return (
+    <div className="space-y-4">
+      <div className="space-y-1.5">
+        {suitRow("high", "High")}
+        {suitRow("low", "Low")}
+      </div>
+      <div className="grid grid-cols-2 gap-x-4 gap-y-3">
+        {sections.map((s) => (
+          <div key={s.id} className={s.id === "made" ? "row-span-2" : ""}>
+            <p className="mb-1 text-[11px] font-semibold text-muted">{s.label}</p>
+            {s.groups.map((g) => {
+              const sum = summarize(view.range, g.test, view.len, view.stats);
+              const on = picked.has(g.id);
+              return (
+                <button
+                  key={g.id}
+                  type="button"
+                  onClick={() => toggle(g.id)}
+                  className={cx(
+                    "mb-0.5 grid w-full grid-cols-[1fr_auto] items-center gap-x-2 rounded px-1.5 py-0.5 text-left text-[11px]",
+                    on ? "bg-accent/15 font-semibold" : "hover:bg-inset",
+                  )}
+                >
+                  <span className="truncate">{g.label}</span>
+                  <span className="tabular-nums text-muted">{sum.share.toFixed(1)}%</span>
+                  <span className="col-span-2 flex h-1 overflow-hidden rounded-full bg-inset">
+                    {(sum.strategy ?? []).map((f, i) => (
+                      <span key={i} style={{ width: `${(f * Math.min(100, sum.share * 3)) / 100}%`, backgroundColor: view.colors[i] }} />
+                    ))}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------ breakdown */
+
+function Breakdown({
+  view,
+  sections,
+  picked,
+  onPick,
+  name,
+}: {
+  view: View;
+  sections: ReturnType<typeof quickSections>;
+  picked: Set<string>;
+  onPick: (s: Set<string>) => void;
+  name: (p: PioPlayer) => string;
+}) {
+  return (
+    <div className="space-y-4">
+      <table className="w-full max-w-[900px] text-xs tabular-nums">
+        <thead className="text-muted">
+          <tr className="text-left">
+            <th className="py-1 font-medium">Category</th>
+            <th className="w-[38%] py-1 font-medium">Strategy</th>
+            <th className="py-1 text-right font-medium">Range %</th>
+            <th className="py-1 text-right font-medium">Combos</th>
+            <th className="py-1 text-right font-medium">Eq %</th>
+            <th className="py-1 text-right font-medium">EV</th>
+          </tr>
+        </thead>
+        {sections.map((s) => (
+          <tbody key={s.id}>
+            <tr>
+              <td colSpan={6} className="pt-3 pb-1 text-[11px] font-semibold uppercase tracking-wide text-muted">
+                {s.label}
+              </td>
+            </tr>
+            {s.groups.map((g) => {
+              const sum = summarize(view.range, g.test, view.len, view.stats);
+              const on = picked.has(g.id);
+              return (
+                <tr
+                  key={g.id}
+                  onClick={() => {
+                    const next = new Set(picked);
+                    if (on) next.delete(g.id);
+                    else next.add(g.id);
+                    onPick(next);
+                  }}
+                  className={cx("cursor-pointer border-t border-line", on ? "bg-accent/10" : "hover:bg-inset")}
+                >
+                  <td className="py-1.5 pr-2">{g.label}</td>
+                  <td className="py-1.5 pr-3">
+                    <div className="flex h-4 overflow-hidden rounded-sm bg-inset">
+                      {(sum.strategy ?? []).map((f, i) => (
+                        <span key={i} title={`${view.pa[i].label} ${f.toFixed(0)}%`} style={{ width: `${f}%`, backgroundColor: view.colors[i] }} />
+                      ))}
+                    </div>
+                  </td>
+                  <td className="py-1.5 text-right">{sum.share.toFixed(1)}</td>
+                  <td className="py-1.5 text-right">{sum.weight.toFixed(1)}</td>
+                  <td className="py-1.5 text-right">{sum.equity != null ? sum.equity.toFixed(1) : "–"}</td>
+                  <td className="py-1.5 text-right">{sum.ev != null ? fmtBb(sum.ev) : "–"}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        ))}
+      </table>
+      {view.stats && (
+        <div className="max-w-[560px]">
+          <StatsGraph stats={view.stats} dead={view.dead} seats={{ OOP: name("OOP"), IP: name("IP") }} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* --------------------------------------------------------------- ranges */
+
+function RangesTab({
+  view,
+  actor,
+  villain,
+  name,
+  pass,
+  agg,
+  isolate,
+  focus,
+  onHover,
+}: {
+  view: View;
+  actor: PioPlayer;
+  villain: PioPlayer;
+  name: (p: PioPlayer) => string;
+  pass: ((c: RangeCombo) => boolean) | null;
+  agg: Map<string, HandAgg>;
+  isolate: number | null;
+  focus: string | null;
+  onHover: (h: string | null) => void;
+}) {
+  // The villain's range as combos (reach and equity from the stats).
+  const vView = useMemo<{ agg: Map<string, HandAgg>; combos: number; eq: number | null; ev: number | null } | null>(() => {
+    const vs = view.stats?.players[villain];
+    if (!vs) return null;
+    const range: RangeCombo[] = Object.entries(vs.range).map(([combo, reach]) => ({
+      combo,
+      hand: comboToHandSafe(combo),
+      reach,
+      strategy: [100],
+    }));
+    const v: View = { ...view, range, len: 1, stats: { ...view.stats!, actor: villain, ev: null } };
+    const a = aggregate(v, pass);
+    for (const [hand, h] of a) {
+      let s = 0;
+      let w = 0;
+      for (const c of h.combos) {
+        const e = vs.equity[c.combo];
+        if (e != null) {
+          s += e * c.reach;
+          w += c.reach;
+        }
+      }
+      h.eq = w > 0 ? s / w : null;
+      a.set(hand, h);
+    }
+    return { agg: a, combos: range.reduce((x, c) => x + c.reach, 0), eq: vs.equityTotal, ev: vs.evTotal ?? null };
+  }, [view, villain, pass]);
+  const as = view.stats?.players[actor];
+  const aCombos = view.range.reduce((x, c) => x + c.reach, 0);
+  const pairs: { label: string; a: number | null; b: number | null; fmt: (x: number) => string }[] = [
+    { label: "Combos", a: aCombos, b: vView?.combos ?? null, fmt: (x) => x.toFixed(1) },
+    { label: "Equity", a: as?.equityTotal ?? null, b: vView?.eq ?? null, fmt: (x) => `${x.toFixed(1)}%` },
+    { label: "EV", a: as?.evTotal ?? null, b: vView?.ev ?? null, fmt: (x) => fmtBb(x) },
+  ];
+  const eqBuckets = (p: PioPlayer) => {
+    const ps = view.stats?.players[p];
+    const out = [0, 0, 0, 0];
+    let t = 0;
+    if (!ps) return out;
+    for (const [c, r] of Object.entries(ps.range)) {
+      const e = ps.equity[c];
+      if (e == null) continue;
+      out[e >= 75 ? 0 : e >= 50 ? 1 : e >= 25 ? 2 : 3] += r;
+      t += r;
+    }
+    return out.map((x) => (t > 0 ? (x / t) * 100 : 0));
+  };
+  const ba = eqBuckets(actor);
+  const bv = eqBuckets(villain);
+  return (
+    <div className="grid grid-cols-[minmax(0,1fr)_200px_minmax(0,1fr)] items-start gap-3">
+      <div>
+        <p className="mb-1 text-xs font-semibold">
+          {name(actor)}
+        </p>
+        <HandGrid view={view} agg={agg} isolate={isolate} focus={focus} onHover={onHover} compact />
+      </div>
+      <div className="space-y-3 pt-6 text-[11px] tabular-nums">
+        {pairs.map((p) => {
+          const sum = (p.a ?? 0) + (p.b ?? 0);
+          const share = sum > 0 && p.a != null && p.b != null && p.a >= 0 && p.b >= 0 ? (p.a / sum) * 100 : 50;
+          return (
+            <div key={p.label}>
+              <div className="flex justify-between">
+                <span className="font-semibold text-accent">{p.a != null ? p.fmt(p.a) : "–"}</span>
+                <span className="text-muted">{p.label}</span>
+                <span className="font-semibold">{p.b != null ? p.fmt(p.b) : "–"}</span>
+              </div>
+              <div className="mt-0.5 flex h-1.5 overflow-hidden rounded-full bg-inset">
+                <span className="bg-accent" style={{ width: `${share}%` }} />
+              </div>
+            </div>
+          );
+        })}
+        <p className="pt-1 text-center text-muted">Eq</p>
+        {["75+", "50–75", "25–50", "< 25"].map((l, i) => (
+          <div key={l}>
+            <div className="flex justify-between">
+              <span className="font-semibold text-accent">{ba[i].toFixed(1)}%</span>
+              <span className="text-muted">{l}</span>
+              <span className="font-semibold">{bv[i].toFixed(1)}%</span>
+            </div>
+            <div className="mt-0.5 grid grid-cols-2 gap-1">
+              <span className="flex h-1.5 justify-end overflow-hidden rounded-full bg-inset">
+                <span className="bg-accent" style={{ width: `${ba[i]}%` }} />
+              </span>
+              <span className="flex h-1.5 overflow-hidden rounded-full bg-inset">
+                <span className="bg-foreground/60" style={{ width: `${bv[i]}%` }} />
+              </span>
+            </div>
+          </div>
+        ))}
+      </div>
+      <div>
+        <p className="mb-1 text-xs font-semibold">
+          {name(villain)}
+        </p>
+        {vView ? (
+          <HandGrid view={view} agg={vView.agg} isolate={null} focus={focus} onHover={onHover} mode="range" compact />
+        ) : (
+          <p className="text-xs text-muted">–</p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function comboToHandSafe(combo: string): string {
+  const r1 = combo[0];
+  const r2 = combo[2];
+  if (r1 === r2) return r1 + r2;
+  const order = "AKQJT98765432";
+  const [hi, lo] = order.indexOf(r1) < order.indexOf(r2) ? [r1, r2] : [r2, r1];
+  return `${hi}${lo}${combo[1] === combo[3] ? "s" : "o"}`;
+}
+
+/* ---------------------------------------------------------------- notes */
+
+function Notes({ file, id }: { file: string; id: string }) {
+  const key = STORE.notes(file, id);
+  const [text, setText] = useState(() => load(key, ""));
+  const timer = useRef<number | null>(null);
+  return (
+    <label className="block text-xs text-muted">
+      <textarea
+        value={text}
+        rows={10}
+        onChange={(e) => {
+          const v = e.target.value;
+          setText(v);
+          if (timer.current) window.clearTimeout(timer.current);
+          timer.current = window.setTimeout(() => store(key, v), 400);
+        }}
+        placeholder="Notes"
+        className="mt-1 block w-full rounded-md border border-line bg-transparent px-2 py-1.5 text-sm text-foreground outline-none focus:border-accent"
+      />
+    </label>
+  );
+}
+
