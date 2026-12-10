@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { PioNode, PioRunouts } from "./pio";
-import { asRunoutGroups, assignCards, runoutReport, summarizeRunouts, typicalCard } from "./runouts";
+import { asRunoutGroups, assignCards, runoutEqr, runoutReport, summarizeRunouts, typicalCard } from "./runouts";
 
 const pot = { oop: 30, ip: 30, start: 0 };
 const node = (id: string, extra: Partial<PioNode> = {}): PioNode => ({
@@ -64,4 +64,10 @@ test("runout groups: one group per card, the card to study", () => {
   assert.deepEqual(g[1].cards, ["2c", "Kh"]);
   // 2c (50%, 3.2bb, 20% bet) is closer to the average of the three than Kh or 7s.
   assert.equal(typicalCard(r.rows, ["2c", "Kh", "7s"]), "2c");
+});
+
+test("runoutEqr: EV / (equity × pot), in %", () => {
+  assert.equal(runoutEqr({ equity: { OOP: 50 }, ev: { OOP: 6 }, pot: 10 }, "OOP"), 120);
+  assert.equal(runoutEqr({ equity: { OOP: 0 }, ev: { OOP: 0 }, pot: 10 }, "OOP"), null);
+  assert.equal(runoutEqr({ equity: { IP: 40 }, ev: { IP: 2 } }, "IP"), null);
 });

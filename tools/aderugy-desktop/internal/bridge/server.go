@@ -544,12 +544,9 @@ func (a *App) decision(w http.ResponseWriter, r *http.Request) {
 		}
 		st.ChildEV = make([]Floats, len(kids))
 		for i, k := range kids {
-			v, _, err := s.EV(n.Player, k.ID)
-			switch {
-			case err == nil:
-				st.ChildEV[i] = v
-			case isSolverErr(err) && k.Last == "f":
-				// Folding wins no part of the pot: EV 0 for every combo in range.
+			if k.Last == "f" {
+				// Folding wins no part of the pot: EV 0 for every combo in
+				// range, whatever the solver reads at the fold node.
 				z := make(Floats, len(st.EV))
 				for h, e := range st.EV {
 					if e != e { // NaN: combo not in range
@@ -557,7 +554,12 @@ func (a *App) decision(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 				st.ChildEV[i] = z
-				st.Notes = append(st.Notes, "fold EV set to 0 (solver: "+err.Error()+")")
+				continue
+			}
+			v, _, err := s.EV(n.Player, k.ID)
+			switch {
+			case err == nil:
+				st.ChildEV[i] = v
 			case isSolverErr(err):
 				st.Notes = append(st.Notes, k.ID+": "+err.Error())
 			default:

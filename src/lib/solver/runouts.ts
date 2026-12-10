@@ -17,9 +17,18 @@ export type RunoutRow = {
   equity: Partial<Record<PioPlayer, number>>;
   /** EV in bb, by player. */
   ev: Partial<Record<PioPlayer, number>>;
+  /** Pot at the node on this card, in bb (for EQR). */
+  pot?: number;
   /** % of each of the report's `actions` (null where the card has no decision). */
   strategy: number[] | null;
 };
+
+/** Equity realisation in %: EV / (equity × pot). */
+export function runoutEqr(row: Pick<RunoutRow, "equity" | "ev" | "pot">, p: PioPlayer): number | null {
+  const e = row.equity[p];
+  const v = row.ev[p];
+  return e != null && v != null && e > 0 && row.pot ? round((v / ((e / 100) * row.pot)) * 100, 1) : null;
+}
 
 export type RunoutReport = {
   file: string;
@@ -74,7 +83,7 @@ export function runoutReport(r: PioRunouts, stackChips: number, fetchedAt: strin
         return f == null ? 0 : round(f * 100, 1);
       });
     }
-    rows.push({ card: c.card, equity, ev, strategy });
+    rows.push({ card: c.card, equity, ev, pot: round((c.node.pot.oop + c.node.pot.ip + c.node.pot.start) / CHIPS_PER_BB, 3), strategy });
   }
   return { file: r.file, pioId: r.node.id, after, fetchedAt, actor, actions, rows, missing };
 }
@@ -82,6 +91,8 @@ export function runoutReport(r: PioRunouts, stackChips: number, fetchedAt: strin
 export function asRunoutReport(raw: unknown): RunoutReport | null {
   const r = raw as Partial<RunoutReport> | null;
   if (!r || !Array.isArray(r.rows) || !Array.isArray(r.actions) || typeof r.file !== "string") return null;
+  // Saved before rows had their pot (EQR): read again.
+  if (r.rows.length && (r.rows[0] as Partial<RunoutRow>).pot == null) return null;
   return { missing: [], actor: null, pioId: "", fetchedAt: "", ...r } as RunoutReport;
 }
 
@@ -90,6 +101,7 @@ export type RunoutSummary = {
   cards: number;
   equity: Partial<Record<PioPlayer, number>>;
   ev: Partial<Record<PioPlayer, number>>;
+  eqr: Partial<Record<PioPlayer, number>>;
   strategy: number[] | null;
 };
 
@@ -100,17 +112,20 @@ export function summarizeRunouts(rows: RunoutRow[], actionCount: number): Runout
   };
   const equity: RunoutSummary["equity"] = {};
   const ev: RunoutSummary["ev"] = {};
+  const eqr: RunoutSummary["eqr"] = {};
   for (const p of ["OOP", "IP"] as PioPlayer[]) {
     const e = avg(rows.map((r) => r.equity[p]));
     if (e != null) equity[p] = e;
     const v = avg(rows.map((r) => r.ev[p]));
     if (v != null) ev[p] = v;
+    const q = avg(rows.map((r) => runoutEqr(r, p) ?? undefined));
+    if (q != null) eqr[p] = q;
   }
   const withStrat = rows.filter((r) => r.strategy);
   const strategy = withStrat.length
     ? Array.from({ length: actionCount }, (_, i) => withStrat.reduce((a, r) => a + (r.strategy![i] ?? 0), 0) / withStrat.length)
     : null;
-  return { cards: rows.length, equity, ev, strategy };
+  return { cards: rows.length, equity, ev, eqr, strategy };
 }
 
 /* ---------------------------------------------------------------- groups */

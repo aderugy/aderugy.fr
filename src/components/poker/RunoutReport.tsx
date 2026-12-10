@@ -8,6 +8,7 @@ import {
   REPORT_RANKS,
   REPORT_SUITS,
   assignCards,
+  runoutEqr,
   summarizeRunouts,
   typicalCard,
   type RunoutGroup,
@@ -24,7 +25,7 @@ import { formatFrequency } from "@/components/poker/format";
  * the user's groups of cards ("bricks"…), each with one card to study.
  */
 
-type Metric = "eq-OOP" | "eq-IP" | "ev-OOP" | "ev-IP" | "strategy";
+type Metric = "eq-OOP" | "eq-IP" | "ev-OOP" | "ev-IP" | "eqr-OOP" | "eqr-IP" | "strategy";
 
 const RED = [246, 116, 84];
 const YELLOW = [255, 236, 90];
@@ -49,6 +50,11 @@ function metricValue(row: RunoutRow | RunoutSummary, m: Metric, action: number |
       return row.ev.OOP ?? null;
     case "ev-IP":
       return row.ev.IP ?? null;
+    case "eqr-OOP":
+    case "eqr-IP": {
+      const p = m === "eqr-OOP" ? "OOP" : "IP";
+      return "eqr" in row ? (row.eqr[p] ?? null) : runoutEqr(row, p);
+    }
     case "strategy":
       return action == null ? null : (row.strategy?.[action] ?? null);
   }
@@ -57,13 +63,14 @@ function metricValue(row: RunoutRow | RunoutSummary, m: Metric, action: number |
 function fmtMetric(v: number | null, m: Metric): string {
   if (v == null) return "";
   if (m.startsWith("ev")) return fmtBb(Math.round(v * 100) / 100);
+  if (m.startsWith("eqr")) return `${Math.round(v)}`;
   return v.toFixed(1);
 }
 
 /** Phones: whole numbers (EV to one decimal) so 13 columns fit. */
 function fmtShort(v: number | null, m: Metric): string {
   if (v == null) return "";
-  return m.startsWith("ev") ? (Math.round(v * 10) / 10).toString() : Math.round(v).toString();
+  return m.startsWith("ev") && !m.startsWith("eqr") ? (Math.round(v * 10) / 10).toString() : Math.round(v).toString();
 }
 
 function CardLabel({ card }: { card: string }) {
@@ -141,13 +148,19 @@ export function RunoutReportView({
 
   const actor = report.actor;
   const values = [...rows.values()].map((r) => metricValue(r, metric, action)).filter((v): v is number => v != null);
-  const lo = values.length ? Math.min(...values) : 0;
-  const hi = values.length ? Math.max(...values) : 1;
+  // Colours: yellow = the average card, green better, red worse, on a scale
+  // symmetric around it (the strategy: from 0 to the highest frequency).
+  const mid = metric === "strategy" ? null : metricValue(all, metric, action);
+  const spread = mid == null ? 0 : Math.max(0, ...values.map((v) => Math.abs(v - mid)));
+  const lo = mid != null ? mid - spread : values.length ? Math.min(0, ...values) : 0;
+  const hi = mid != null ? mid + spread : values.length ? Math.max(...values) : 1;
   const tabs: { id: Metric; label: string }[] = [
     { id: "eq-OOP", label: `Equity ${seats.OOP}` },
     { id: "eq-IP", label: `Equity ${seats.IP}` },
     { id: "ev-OOP", label: `EV ${seats.OOP}` },
     { id: "ev-IP", label: `EV ${seats.IP}` },
+    { id: "eqr-OOP", label: `EQR ${seats.OOP}` },
+    { id: "eqr-IP", label: `EQR ${seats.IP}` },
   ];
   if (actor && nActions) tabs.push({ id: "strategy", label: `Strategy ${seats[actor]}` });
   const brushGroup = groups.find((g) => g.id === brush) ?? null;
