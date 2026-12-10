@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { RunoutReportView } from "@/components/poker/RunoutReport";
-import { StatsGraph } from "@/components/poker/StatsGraph";
+import { curvePoints } from "@/components/poker/StatsGraph";
 import { formatFrequency } from "@/components/poker/format";
 import {
   GRID_HANDS,
@@ -1535,11 +1535,6 @@ function Breakdown({
           </tbody>
         ))}
       </table>
-      {view.stats && (
-        <div className="max-w-[560px]">
-          <StatsGraph stats={view.stats} dead={view.dead} seats={{ OOP: name("OOP"), IP: name("IP") }} />
-        </div>
-      )}
     </div>
   );
 }
@@ -1616,8 +1611,11 @@ function RangesTab({
   };
   const ba = eqBuckets(actor);
   const bv = eqBuckets(villain);
+  // Grids on top and the graph below share the height: no scrolling.
+  const gridW = "min(calc((100vh - 190px) * 0.55 * 1.25), calc((100% - 224px) / 2))";
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)_200px_minmax(0,1fr)] items-start gap-3">
+    <div className="flex h-full min-h-0 flex-col gap-3">
+      <div className="grid shrink-0 items-start gap-3" style={{ gridTemplateColumns: `${gridW} 200px ${gridW}` }}>
       <div>
         <p className="mb-1 text-xs font-semibold">
           {name(actor)}
@@ -1668,6 +1666,118 @@ function RangesTab({
           <HandGrid view={view} agg={vView.agg} isolate={null} focus={focus} onHover={onHover} mode="range" compact />
         ) : (
           <p className="text-xs text-muted">–</p>
+        )}
+      </div>
+      </div>
+      {view.stats && <RangeCurves stats={view.stats} dead={view.dead} name={name} />}
+    </div>
+  );
+}
+
+/**
+ * Both players' equity (or EV) curves, wide and short, filling the height the
+ * grids leave: combos sorted by value, the share of the range along the bottom.
+ */
+function RangeCurves({ stats, dead, name }: { stats: StrategyStats; dead: Set<string>; name: (p: PioPlayer) => string }) {
+  const [kind, setKind] = useState<"equity" | "ev">("equity");
+  const [size, setSize] = useState({ w: 0, h: 0 });
+  const [hoverX, setHoverX] = useState<number | null>(null);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setSize({ w: el.clientWidth, h: el.clientHeight }));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const colors: Record<PioPlayer, string> = { OOP: "#2563eb", IP: "#e8590c" };
+  const curves = useMemo(
+    () =>
+      (["OOP", "IP"] as PioPlayer[]).flatMap((p) => {
+        const ps = stats.players[p];
+        const values = kind === "equity" ? ps?.equity : (ps?.ev ?? (p === stats.actor ? stats.ev?.node : undefined));
+        if (!ps || !values || !Object.keys(values).length) return [];
+        const pts = curvePoints(values, ps.range, dead);
+        if (!pts.length) return [];
+        const w = pts.reduce((a, q) => a + (q.x1 - q.x0), 0);
+        const avg = w > 0 ? pts.reduce((a, q) => a + q.v * (q.x1 - q.x0), 0) / w : null;
+        return [{ p, pts, avg }];
+      }),
+    [stats, kind, dead],
+  );
+  const all = curves.flatMap((c) => c.pts.map((q) => q.v));
+  const lo = kind === "equity" ? 0 : Math.min(0, ...all);
+  const hi = kind === "equity" ? 100 : Math.max(1, ...all);
+  const pad = { l: 30, r: 8, t: 6, b: 18 };
+  const W = Math.max(0, size.w - pad.l - pad.r);
+  const H = Math.max(0, size.h - pad.t - pad.b);
+  const X = (x: number) => pad.l + (x / 100) * W;
+  const Y = (v: number) => pad.t + H - ((v - lo) / (hi - lo || 1)) * H;
+  const fmt = (v: number) => (kind === "equity" ? `${v.toFixed(1)}%` : fmtBb(v));
+  const ticks = kind === "equity" ? [0, 25, 50, 75, 100] : [lo, (lo + hi) / 2, hi];
+  const at = (pts: { x0: number; x1: number; v: number; combo: string }[], x: number) => pts.find((q) => q.x1 >= x) ?? pts[pts.length - 1];
+  return (
+    <div className="flex min-h-[140px] flex-1 flex-col">
+      <div className="mb-1 flex items-center gap-3 text-[11px]">
+        {(["equity", "ev"] as const).map((k) => (
+          <button
+            key={k}
+            type="button"
+            onClick={() => setKind(k)}
+            className={cx(kind === k ? "font-semibold text-foreground" : "text-muted hover:text-foreground")}
+          >
+            {k === "equity" ? "Equity" : "EV"}
+          </button>
+        ))}
+        {curves.map((c) => {
+          const h = hoverX != null ? at(c.pts, hoverX) : null;
+          return (
+            <span key={c.p} className="flex items-center gap-1 tabular-nums">
+              <span className="h-0.5 w-3 rounded" style={{ background: colors[c.p] }} />
+              <b className="font-medium">{name(c.p)}</b>
+              <span className="text-muted">{h ? `${fmt(h.v)} · ${h.combo}` : c.avg != null ? fmt(c.avg) : ""}</span>
+            </span>
+          );
+        })}
+      </div>
+      <div ref={box} className="relative min-h-0 flex-1 rounded-md border border-line">
+        {size.w > 0 && size.h > 0 && (
+          <svg
+            width={size.w}
+            height={size.h}
+            className="absolute inset-0"
+            onPointerMove={(e) => {
+              const r = e.currentTarget.getBoundingClientRect();
+              setHoverX(Math.min(100, Math.max(0, ((e.clientX - r.left - pad.l) / (W || 1)) * 100)));
+            }}
+            onPointerLeave={() => setHoverX(null)}
+          >
+            {ticks.map((t) => (
+              <g key={t}>
+                <line x1={pad.l} x2={pad.l + W} y1={Y(t)} y2={Y(t)} stroke="currentColor" className="text-foreground/10" />
+                <text x={pad.l - 4} y={Y(t) + 3} textAnchor="end" className="fill-muted text-[9px] tabular-nums">
+                  {kind === "equity" ? t : fmtBb(t)}
+                </text>
+              </g>
+            ))}
+            {[0, 25, 50, 75, 100].map((x) => (
+              <text key={x} x={X(x)} y={pad.t + H + 13} textAnchor="middle" className="fill-muted text-[9px] tabular-nums">
+                {x}
+              </text>
+            ))}
+            {curves.map((c) => (
+              <path
+                key={c.p}
+                d={c.pts.map((q, i) => `${i ? "L" : "M"}${X(q.x0).toFixed(1)},${Y(q.v).toFixed(1)}H${X(q.x1).toFixed(1)}`).join("")}
+                fill="none"
+                stroke={colors[c.p]}
+                strokeWidth={1.6}
+              />
+            ))}
+            {hoverX != null && (
+              <line x1={X(hoverX)} x2={X(hoverX)} y1={pad.t} y2={pad.t + H} stroke="currentColor" className="text-foreground/30" />
+            )}
+          </svg>
         )}
       </div>
     </div>
