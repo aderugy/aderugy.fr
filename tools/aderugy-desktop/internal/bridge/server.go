@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"html/template"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -201,10 +202,17 @@ type apiError struct {
 func (e *apiError) Error() string { return e.Message }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
+	// Encode before writing the status: a value JSON can't hold (NaN, Inf)
+	// must not leave a 200 with an empty body.
+	body, err := json.Marshal(v)
+	if err != nil {
+		status = http.StatusInternalServerError
+		body, _ = json.Marshal(map[string]string{"error": "encode", "message": "aderugy-desktop couldn't encode its answer: " + err.Error()})
+	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(v)
+	_, _ = w.Write(append(body, '\n'))
 }
 
 func writeErr(w http.ResponseWriter, status int, code, msg string) {
@@ -685,8 +693,11 @@ func (a *App) runouts(w http.ResponseWriter, r *http.Request) {
 			}
 			for _, p := range []string{"OOP", "IP"} {
 				if _, _, total, err := s.Equity(p, k.ID); err == nil {
-					t := total
-					c.Equity[p] = &t
+					// NaN when the player never reaches this line on this card.
+					if !math.IsNaN(total) && !math.IsInf(total, 0) {
+						t := total
+						c.Equity[p] = &t
+					}
 				} else if isSolverErr(err) {
 					c.Notes = append(c.Notes, p+" equity: "+err.Error())
 				} else {
