@@ -1157,6 +1157,52 @@ function Decision({ ctx, node }: { ctx: Ctx; node: PioNode }) {
   const after = cardAt < 0 ? "" : parts.slice(cardAt + 1).join(":");
   const shownTab: Tab = tab === "reports" && !street ? "strategy" : tab;
   const lineRunouts = useRunouts(ctx, splitId, after, shownTab === "reports");
+
+  // An action picked (isolated): the graph shows the range taking it against
+  // the other player's range as it stands — the solver's numbers at the child
+  // decision when there is one, else this node's reweighted by the action.
+  const [graphAction, setGraphAction] = useState<number | null>(null);
+  const gi = isolate ?? graphAction;
+  const picked1 = gi != null && view ? view.pa[gi] : null;
+  const childNode = picked1 && data ? data.d.children.find((c) => c.id === picked1.childId) : undefined;
+  const childIsDecision = !!childNode?.player && childNode.type !== "END_NODE";
+  const [childStats, setChildStats] = useState<{ id: string; stats: StrategyStats | null } | null>(null);
+  useEffect(() => {
+    if (shownTab !== "ranges" || !picked1 || !childIsDecision || !data || childStats?.id === picked1.childId) return;
+    let stop = false;
+    const id = picked1.childId;
+    desktopApp
+      .decision(file, id, true)
+      .then((d) => !stop && setChildStats({ id, stats: pioStats(d, data.hands, { seats, importedAt: "" }) }))
+      .catch(() => !stop && setChildStats({ id, stats: null }));
+    return () => {
+      stop = true;
+    };
+  }, [shownTab, picked1, childIsDecision, data, file, seats, childStats]);
+  const graph = useMemo<{ stats: StrategyStats | null; note: string | null }>(() => {
+    const stats = view?.stats ?? null;
+    if (!stats || !view || gi == null || !picked1) return { stats, note: null };
+    if (childStats?.id === picked1.childId && childStats.stats) return { stats: childStats.stats, note: `after ${picked1.label}` };
+    const me = stats.players[stats.actor];
+    if (!me) return { stats, note: null };
+    const freq = new Map(view.range.map((c) => [c.combo, (c.strategy[gi] ?? 0) / 100]));
+    const range: Record<string, number> = {};
+    const ev: Record<string, number> = {};
+    for (const [c, r] of Object.entries(me.range)) {
+      const w = r * (freq.get(c) ?? 0);
+      if (w <= 0) continue;
+      range[c] = w;
+      const e = stats.ev?.actions[c]?.[gi];
+      if (e != null) ev[c] = e;
+    }
+    return {
+      stats: { ...stats, players: { ...stats.players, [stats.actor]: { ...me, range, ev } }, ev: stats.ev && { ...stats.ev, node: ev } },
+      note:
+        childIsDecision && childStats?.id !== picked1.childId
+          ? `after ${picked1.label} (loading…)`
+          : `${picked1.label} range · the other range vs the whole range`,
+    };
+  }, [view, gi, picked1, childStats, childIsDecision]);
   const [groups, setGroups] = useLocal<RunoutGroup[]>(STORE.groups(file, splitId), [], asRunoutGroups);
 
   if (error) {
@@ -1267,7 +1313,22 @@ function Decision({ ctx, node }: { ctx: Ctx; node: PioNode }) {
               setSideTab("hands");
             }} mode={gridMode} />
           )}
-          {shownTab === "ranges" && <RangesTab view={view} actor={actor} villain={villain} name={name} pass={pass} agg={agg} isolate={isolate} focus={focus} onHover={setHover} />}
+          {shownTab === "ranges" && (
+            <RangesTab
+              view={view}
+              actor={actor}
+              villain={villain}
+              name={name}
+              pass={pass}
+              agg={agg}
+              isolate={isolate}
+              focus={focus}
+              onHover={setHover}
+              graph={graph}
+              graphAction={graphAction}
+              onGraphAction={setGraphAction}
+            />
+          )}
           {shownTab === "breakdown" && <Breakdown view={view} sections={sections} picked={picked} onPick={setPicked} name={name} />}
           {shownTab === "reports" && street && (
             <RunoutsPanel
@@ -1846,6 +1907,9 @@ function RangesTab({
   isolate,
   focus,
   onHover,
+  graph,
+  graphAction,
+  onGraphAction,
 }: {
   view: View;
   actor: PioPlayer;
@@ -1856,6 +1920,9 @@ function RangesTab({
   isolate: number | null;
   focus: string | null;
   onHover: (h: string | null) => void;
+  graph: { stats: StrategyStats | null; note: string | null };
+  graphAction: number | null;
+  onGraphAction: (i: number | null) => void;
 }) {
   // The villain's range as combos (reach and equity from the stats).
   const vView = useMemo<{ agg: Map<string, HandAgg>; combos: number; eq: number | null; ev: number | null } | null>(() => {
@@ -1964,7 +2031,37 @@ function RangesTab({
         )}
       </div>
       </div>
-      {view.stats && <RangeCurves stats={view.stats} dead={view.dead} name={name} />}
+      {graph.stats && (
+        <RangeCurves
+          stats={graph.stats}
+          dead={view.dead}
+          name={name}
+          note={graph.note}
+          pick={
+            <span className="flex items-center gap-1">
+              {[null, ...view.pa.map((_, i) => i)].map((i) => (
+                <button
+                  key={i ?? "all"}
+                  type="button"
+                  onClick={() => onGraphAction(i)}
+                  title={i == null ? `${name(actor)}'s whole range` : `${name(actor)}'s range that takes ${view.pa[i].label}`}
+                  className={cx(
+                    "h-5 rounded px-1.5 text-[11px] font-semibold",
+                    i == null
+                      ? graphAction == null
+                        ? "bg-inset text-foreground"
+                        : "text-muted hover:text-foreground"
+                      : cx("text-white [text-shadow:0_1px_2px_rgb(0_0_0/0.45)]", graphAction === i ? "ring-2 ring-foreground/60" : "opacity-60 hover:opacity-100"),
+                  )}
+                  style={i == null ? undefined : { backgroundColor: view.colors[i] }}
+                >
+                  {i == null ? "All" : view.pa[i].label}
+                </button>
+              ))}
+            </span>
+          }
+        />
+      )}
     </div>
   );
 }
@@ -1973,7 +2070,19 @@ function RangesTab({
  * Both players' equity (or EV) curves, wide and short, filling the height the
  * grids leave: combos sorted by value, the share of the range along the bottom.
  */
-function RangeCurves({ stats, dead, name }: { stats: StrategyStats; dead: Set<string>; name: (p: PioPlayer) => string }) {
+function RangeCurves({
+  stats,
+  dead,
+  name,
+  note,
+  pick,
+}: {
+  stats: StrategyStats;
+  dead: Set<string>;
+  name: (p: PioPlayer) => string;
+  note?: string | null;
+  pick?: React.ReactNode;
+}) {
   const [kind, setKind] = useState<"equity" | "ev">("equity");
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [hoverX, setHoverX] = useState<number | null>(null);
@@ -2034,6 +2143,8 @@ function RangeCurves({ stats, dead, name }: { stats: StrategyStats; dead: Set<st
             </span>
           );
         })}
+        {note && <span className="truncate text-muted">{note}</span>}
+        {pick && <span className="ml-auto">{pick}</span>}
       </div>
       <div ref={box} className="relative min-h-0 flex-1 rounded-md border border-line">
         {size.w > 0 && size.h > 0 && (
