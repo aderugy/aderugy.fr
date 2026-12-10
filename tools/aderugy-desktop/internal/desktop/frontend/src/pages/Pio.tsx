@@ -55,6 +55,7 @@ const STORE = {
   runouts: (file: string, splitId: string, after: string) => `aderugy-desktop.pio.runouts:${file}:${splitId}:${after}`,
   notes: (file: string, id: string) => `aderugy-desktop.pio.notes:${file}:${id}`,
   tab: "aderugy-desktop.pio.tab",
+  gridMode: "aderugy-desktop.pio.gridMode",
 };
 
 type Step = { id: string };
@@ -796,6 +797,12 @@ function CardDeal({ ctx, data }: { ctx: Ctx; data: NodeData }) {
 /* ============================================================ decision */
 
 type Tab = "strategy" | "ranges" | "breakdown" | "reports";
+type GridMode = "strategy" | "strategyEv" | "ev";
+const GRID_MODES: { id: GridMode; label: string }[] = [
+  { id: "strategy", label: "Strategy" },
+  { id: "strategyEv", label: "Strategy + EV" },
+  { id: "ev", label: "EV" },
+];
 type SideTab = "hands" | "summary" | "filters" | "notes";
 
 type View = {
@@ -854,6 +861,14 @@ function Decision({ ctx, node }: { ctx: Ctx; node: PioNode }) {
   const [resolve, setResolve] = useState(false);
   const [isolate, setIsolate] = useState<number | null>(null);
   const [tab, setTabState] = useState<Tab>(() => load(STORE.tab, "strategy"));
+  const [gridMode, setGridModeState] = useState<GridMode>(() => load(STORE.gridMode, "strategyEv"));
+  const [modeMenu, setModeMenu] = useState(false);
+  const setGridMode = (m: GridMode) => {
+    setGridModeState(m);
+    store(STORE.gridMode, m);
+    setModeMenu(false);
+    setTab("strategy");
+  };
   const setTab = (t: Tab) => {
     setTabState(t);
     store(STORE.tab, t);
@@ -950,7 +965,7 @@ function Decision({ ctx, node }: { ctx: Ctx; node: PioNode }) {
   const villain: PioPlayer = actor === "OOP" ? "IP" : "OOP";
   const filtered = picked.size > 0 || Object.keys(suits.high).length + Object.keys(suits.low).length > 0;
   const tabs: { id: Tab; label: string }[] = [
-    { id: "strategy", label: "Strategy + EV" },
+    { id: "strategy", label: GRID_MODES.find((m) => m.id === gridMode)?.label ?? "Strategy" },
     { id: "ranges", label: "Ranges" },
     { id: "breakdown", label: "Breakdown" },
   ];
@@ -963,18 +978,49 @@ function Decision({ ctx, node }: { ctx: Ctx; node: PioNode }) {
       <section className="flex min-w-0 flex-1 flex-col">
         <div className="flex h-10 shrink-0 items-center gap-1 border-b border-line px-3">
           {tabs.map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setTab(t.id)}
-              className={cx(
-                "relative h-full px-2.5 text-xs",
-                shownTab === t.id ? "font-semibold text-foreground" : "text-muted hover:text-foreground",
+            <div key={t.id} className="relative flex h-full items-center" onMouseLeave={t.id === "strategy" ? () => setModeMenu(false) : undefined}>
+              <button
+                type="button"
+                onClick={() => (t.id === "strategy" && shownTab === "strategy" ? setModeMenu(!modeMenu) : setTab(t.id))}
+                className={cx(
+                  "relative flex h-full items-center gap-1 px-2.5 text-xs",
+                  shownTab === t.id ? "font-semibold text-foreground" : "text-muted hover:text-foreground",
+                )}
+              >
+                {t.label}
+                {t.id === "strategy" && (
+                  <span
+                    role="button"
+                    title="View"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setModeMenu(!modeMenu);
+                    }}
+                    className="-mr-1 rounded px-0.5 text-[10px] text-muted hover:bg-inset hover:text-foreground"
+                  >
+                    ▾
+                  </span>
+                )}
+                {shownTab === t.id && <span className="absolute inset-x-2 bottom-0 h-0.5 rounded-full bg-accent" />}
+              </button>
+              {t.id === "strategy" && modeMenu && (
+                <div className="absolute left-0 top-full z-30 min-w-[140px] rounded-md border border-line bg-surface py-1 shadow-lg">
+                  {GRID_MODES.map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => setGridMode(m.id)}
+                      className={cx(
+                        "block w-full px-3 py-1.5 text-left text-xs hover:bg-inset",
+                        gridMode === m.id ? "font-semibold text-accent" : "text-foreground",
+                      )}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
               )}
-            >
-              {t.label}
-              {shownTab === t.id && <span className="absolute inset-x-2 bottom-0 h-0.5 rounded-full bg-accent" />}
-            </button>
+            </div>
           ))}
           <div className="ml-auto flex items-center gap-2">
             {filtered && (
@@ -996,7 +1042,7 @@ function Decision({ ctx, node }: { ctx: Ctx; node: PioNode }) {
             <HandGrid view={view} agg={agg} isolate={isolate} focus={focus} onHover={setHover} onPin={(h) => {
               setPinned(pinned === h ? null : h);
               setSideTab("hands");
-            }} showEv />
+            }} mode={gridMode} />
           )}
           {shownTab === "ranges" && <RangesTab view={view} actor={actor} villain={villain} name={name} pass={pass} agg={agg} isolate={isolate} focus={focus} onHover={setHover} />}
           {shownTab === "breakdown" && <Breakdown view={view} sections={sections} picked={picked} onPick={setPicked} name={name} />}
@@ -1057,8 +1103,7 @@ function HandGrid({
   focus,
   onHover,
   onPin,
-  showEv,
-  mode = "strategy",
+  mode = "strategyEv",
   compact = false,
 }: {
   view: View;
@@ -1067,10 +1112,21 @@ function HandGrid({
   focus: string | null;
   onHover: (h: string | null) => void;
   onPin?: (h: string) => void;
-  showEv?: boolean;
-  mode?: "strategy" | "range";
+  mode?: GridMode | "range";
   compact?: boolean;
 }) {
+  const showEv = mode === "strategyEv" || mode === "ev";
+  // EV view: heat scale from the lowest to the highest EV among the hands shown.
+  let lo = Infinity;
+  let hi = -Infinity;
+  if (mode === "ev") {
+    for (const a of agg.values()) {
+      if (a.reach <= 0.005 || a.ev == null) continue;
+      lo = Math.min(lo, a.ev);
+      hi = Math.max(hi, a.ev);
+    }
+  }
+  const heat = (ev: number) => evHeat(hi > lo ? (ev - lo) / (hi - lo) : 1);
   return (
     <div
       className="grid grid-cols-13 gap-px overflow-hidden rounded-md bg-line"
@@ -1097,6 +1153,8 @@ function HandGrid({
               <span className="absolute inset-x-0 bottom-0 flex" style={{ height: `${Math.max(8, reach * 100)}%` }}>
                 {mode === "range" ? (
                   <span className="h-full w-full bg-accent/70" />
+                ) : mode === "ev" ? (
+                  <span className="h-full w-full" style={{ backgroundColor: a!.ev != null ? heat(a!.ev) : "rgb(113 113 122 / 0.5)" }} />
                 ) : (
                   a!.strategy.map((f, i) => (
                     <span
@@ -1136,6 +1194,12 @@ function HandGrid({
       })}
     </div>
   );
+}
+
+/** 0 = lowest EV (red) → orange → yellow → 1 = highest EV (green). */
+function evHeat(t: number): string {
+  const x = Math.max(0, Math.min(1, t));
+  return `hsl(${Math.round(x * 125)} 65% ${Math.round(46 - x * 10)}%)`;
 }
 
 /* ----------------------------------------------------------- spot info */
@@ -1620,7 +1684,7 @@ function RangesTab({
         <p className="mb-1 text-xs font-semibold">
           {name(actor)}
         </p>
-        <HandGrid view={view} agg={agg} isolate={isolate} focus={focus} onHover={onHover} compact />
+        <HandGrid view={view} agg={agg} isolate={isolate} focus={focus} onHover={onHover} mode="strategy" compact />
       </div>
       <div className="space-y-3 pt-6 text-[11px] tabular-nums">
         {pairs.map((p) => {
