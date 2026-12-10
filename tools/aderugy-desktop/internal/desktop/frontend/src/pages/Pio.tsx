@@ -328,7 +328,13 @@ function SaveView({ file, active, side, onSide }: { file: string; active: boolea
     };
   }, [file]);
 
+  // Stepping forward into a turn / river deals a card at once (the last one
+  // seen on that street, else the first of the deck); going back to it shows
+  // the report on every card.
+  const forward = useRef(false);
+  const lastCards = useRef(new Map<number, string>());
   const go = useCallback((id: string) => {
+    forward.current = true;
     // Going to a node of the line (or a sibling of one): cut there.
     setLine((l) => {
       const parent = id.split(":").slice(0, -1).join(":");
@@ -336,8 +342,14 @@ function SaveView({ file, active, side, onSide }: { file: string; active: boolea
       return k >= 0 ? [...l.slice(0, k + 1), { id }] : [...l, { id }];
     });
   }, []);
-  const cut = useCallback((i: number) => setLine((l) => l.slice(0, i + 1)), []);
-  const back = useCallback(() => setLine((l) => (l.length > 1 ? l.slice(0, -1) : l)), []);
+  const cut = useCallback((i: number) => {
+    forward.current = false;
+    setLine((l) => l.slice(0, i + 1));
+  }, []);
+  const back = useCallback(() => {
+    forward.current = false;
+    setLine((l) => (l.length > 1 ? l.slice(0, -1) : l));
+  }, []);
   const replaceCard = useCallback(
     (at: number, card: string) =>
       setLine((l) =>
@@ -382,6 +394,20 @@ function SaveView({ file, active, side, onSide }: { file: string; active: boolea
   const name = useCallback((p: PioPlayer | undefined) => (p ? (seats?.[p] ?? p) : ""), [seats]);
   const nodes = useNodes(file, line.map((s) => s.id));
 
+  const tail = line[line.length - 1];
+  const tailData = tail ? nodes.get(tail.id) : undefined;
+  useEffect(() => {
+    // Remember the cards dealt, by street (0 = turn, 1 = river).
+    for (const s of line) s.id.split(":").filter(isCardToken).forEach((c, k) => lastCards.current.set(k, c));
+    if (!forward.current || !tailData || tailData.node.type !== "SPLIT_NODE") return;
+    forward.current = false;
+    const byCard = new Map(tailData.children.map((c) => [c.last ?? c.id.split(":").pop()!, c.id]));
+    const prev = lastCards.current.get(tailData.node.id.split(":").filter(isCardToken).length);
+    const deck = SUITS.flatMap((su) => RANKS.map((r) => `${r}${su}`));
+    const card = prev && byCard.has(prev) ? prev : deck.find((c) => byCard.has(c));
+    if (card) setLine((l) => [...l, { id: byCard.get(card)! }]);
+  }, [line, tailData]);
+
   if (error) return <p className="m-5 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm">{error}</p>;
   if (!tree || !line.length) return <p className="p-5 text-sm text-muted">Loading…</p>;
 
@@ -417,16 +443,62 @@ function SaveView({ file, active, side, onSide }: { file: string; active: boolea
 /* ============================================================ tree bar */
 
 type Col =
-  | { kind: "decision"; i: number; data: NodeData; options: PioAction[]; chosen: string | null }
+  | { kind: "decision"; i: number; data: NodeData; options: PioAction[]; colors: string[]; chosen: string | null }
   | { kind: "card"; i: number; street: string; card: string | null; at: number; board: string[]; data: NodeData }
   | { kind: "end"; i: number; data: NodeData }
   | { kind: "loading"; i: number };
 
 /**
- * The line, one chip per step (≈40 px). Hovering the bar unfolds it: every
- * decision lists all its options (the one taken highlighted, any other a
- * click away), every card dealt offers the other cards.
+ * The line on one row: the flop, then one chip per step. Click the player of a
+ * step to go back to that decision, its action (▾) to switch to another one,
+ * a card to deal another. The decision being studied lists its actions inline,
+ * in their colours, to step forward without leaving the bar.
  */
+function useOutside(ref: React.RefObject<HTMLElement | null>, on: boolean, close: () => void) {
+  useEffect(() => {
+    if (!on) return;
+    const down = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) close();
+    };
+    const key = (e: KeyboardEvent) => e.key === "Escape" && close();
+    window.addEventListener("mousedown", down);
+    window.addEventListener("keydown", key);
+    return () => {
+      window.removeEventListener("mousedown", down);
+      window.removeEventListener("keydown", key);
+    };
+  }, [ref, on, close]);
+}
+
+function DeckPicker({ board, current, onPick }: { board: string[]; current: string | null; onPick: (card: string) => void }) {
+  return (
+    <div className="grid grid-cols-[repeat(13,auto)] gap-px">
+      {SUITS.map((s) =>
+        RANKS.map((r) => {
+          const card = `${r}${s}`;
+          const dead = board.includes(card);
+          const on = card === current;
+          return (
+            <button
+              key={card}
+              type="button"
+              disabled={dead}
+              onClick={() => onPick(card)}
+              className={cx(
+                "h-[22px] w-[18px] rounded-[3px] text-[11px] font-bold leading-[22px] text-white",
+                dead ? "opacity-10" : on ? "ring-2 ring-accent" : "opacity-70 hover:opacity-100",
+              )}
+              style={{ backgroundColor: SUIT_COLORS[s as Suit] === "#1a1a19" ? "#3f3f46" : SUIT_COLORS[s as Suit] }}
+            >
+              {r}
+            </button>
+          );
+        }),
+      )}
+    </div>
+  );
+}
+
 function TreeBar({
   ctx,
   line,
@@ -444,8 +516,11 @@ function TreeBar({
   onCut: (i: number) => void;
   onReplaceCard: (at: number, card: string) => void;
 }) {
-  const [open, setOpen] = useState(false);
-  const timer = useRef<number | null>(null);
+  const [menu, setMenu] = useState<number | null>(null);
+  const barRef = useRef<HTMLDivElement>(null);
+  const closeMenu = useCallback(() => setMenu(null), []);
+  useOutside(barRef, menu != null, closeMenu);
+  useEffect(() => setMenu(null), [line]);
   const { tree, name } = ctx;
 
   const cols: Col[] = line.map((s, i) => {
@@ -455,195 +530,158 @@ function TreeBar({
     const next = line[i + 1]?.id ?? null;
     if (n.type === "SPLIT_NODE") {
       const card = next ? next.split(":").pop()! : null;
-      return {
-        kind: "card",
-        i,
-        street: n.board.length === 3 ? "Turn" : "River",
-        card,
-        at: s.id.split(":").length,
-        board: n.board,
-        data,
-      };
+      return { kind: "card", i, street: n.board.length === 3 ? "Turn" : "River", card, at: s.id.split(":").length, board: n.board, data };
     }
     if (n.type === "END_NODE" || data.children.length === 0) return { kind: "end", i, data };
     const start = nodes.get(streetStartId(s.id))?.node ?? n;
-    return { kind: "decision", i, data, options: pioActions(n, data.children, start.pot, tree.effectiveStack), chosen: next };
+    const options = pioActions(n, data.children, start.pot, tree.effectiveStack);
+    const colors = toStrategyActions(options).map((a) => a.color);
+    return { kind: "decision", i, data, options, colors, chosen: next };
   });
 
-  const enter = () => {
-    if (timer.current) window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => setOpen(true), 120);
-  };
-  const leave = () => {
-    if (timer.current) window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => setOpen(false), 180);
-  };
   const behind = (n: PioNode) => bb(tree.effectiveStack - Math.max(n.pot.oop, n.pot.ip));
   const potOf = (n: PioNode) => bb(n.pot.oop + n.pot.ip + n.pot.start);
   const last = line.length - 1;
+  const pickCard = (c: Extract<Col, { kind: "card" }>, card: string) =>
+    c.card ? onReplaceCard(c.at, card) : ctx.go(`${c.data.node.id}:${card}`);
+  const sizeOf = (o: PioAction) => (o.sizeBb != null && o.kind === "bet" && !o.allIn ? fmtBb(o.sizeBb) : null);
 
-  const head = (
-    <div className="flex shrink-0 items-center gap-1.5 pr-1">
-      <button
-        type="button"
-        onClick={onSide}
-        title={side ? "Hide the saves" : "Change save"}
-        className="flex h-8 max-w-[180px] items-center gap-1.5 rounded-md border border-line bg-surface px-2 text-xs hover:border-accent"
-      >
-        <span className="text-muted">☰</span>
-        <span className="truncate font-medium">{ctx.file.split("/").pop()?.replace(/\.cfr$/i, "")}</span>
-      </button>
-    </div>
-  );
-
-  const flopChip = (expanded: boolean) => (
-    <div
-      className={cx(
-        "flex shrink-0 rounded-md border border-line bg-surface",
-        expanded ? "w-44 flex-col gap-1.5 p-2" : "h-8 items-center gap-2 px-2",
-      )}
-    >
-      <span className="text-[11px] font-semibold uppercase tracking-wide text-muted">Flop</span>
-      <span className="flex gap-0.5">
-        {tree.board.map((c) => (
-          <Card key={c} card={c} big={expanded} />
-        ))}
-      </span>
-      <span className="text-[11px] tabular-nums text-muted">{bb(tree.root.pot.start)}bb</span>
-      {expanded && (
-        <span className="text-[11px] text-muted">
-          {ctx.seats ? `${ctx.seats.OOP} vs ${ctx.seats.IP}` : "OOP vs IP"} · {bb(tree.effectiveStack)}bb
-        </span>
-      )}
-    </div>
-  );
-
-  const compact = (c: Col) => {
-    if (c.kind === "loading") return <div key={c.i} className="h-8 w-16 shrink-0 animate-pulse rounded-md bg-inset" />;
+  const chip = (c: Col) => {
+    if (c.kind === "loading") return <div key={c.i} className="h-7 w-14 shrink-0 animate-pulse rounded-md bg-inset" />;
     const isLast = c.i === last;
+    const open = menu === c.i;
     if (c.kind === "card") {
       return (
+        <div key={c.i} className="relative shrink-0">
+          <button
+            type="button"
+            onClick={() => setMenu(open ? null : c.i)}
+            title={`${c.street} · pot ${potOf(c.data.node)}bb`}
+            className={cx("flex h-7 items-center gap-1 rounded-md px-1.5", isLast || open ? "bg-accent/15" : "hover:bg-inset")}
+          >
+            {c.card ? <Card card={c.card} /> : <span className="text-xs font-semibold text-accent">{c.street} ▾</span>}
+            <span className="text-[11px] tabular-nums text-muted">{potOf(c.data.node)}</span>
+          </button>
+          {open && (
+            <div className="absolute left-0 top-full z-30 mt-1 rounded-md border border-line bg-surface p-2 shadow-lg">
+              <div className="mb-1.5 flex items-center justify-between text-[11px] text-muted">
+                <span className="font-semibold uppercase tracking-wide">{c.street}</span>
+                <button
+                  type="button"
+                  onClick={() => onCut(c.i)}
+                  title={`The report on every ${c.street.toLowerCase()}`}
+                  className="rounded px-1 hover:bg-inset hover:text-foreground"
+                >
+                  Report
+                </button>
+              </div>
+              <DeckPicker board={c.board} current={c.card} onPick={(card) => pickCard(c, card)} />
+            </div>
+          )}
+        </div>
+      );
+    }
+    if (c.kind === "end") return <span key={c.i} className="shrink-0 px-1.5 text-xs text-muted">Hand over</span>;
+    const n = c.data.node;
+    const k = c.options.findIndex((o) => o.childId === c.chosen);
+    const opt = k >= 0 ? c.options[k] : null;
+    return (
+      <div key={c.i} className="relative flex shrink-0 items-center">
         <button
-          key={c.i}
           type="button"
           onClick={() => onCut(c.i)}
+          title={`${name(n.player)} · ${behind(n)}bb behind`}
           className={cx(
-            "flex h-8 shrink-0 items-center gap-1.5 rounded-md border px-2",
-            isLast ? "border-accent bg-accent/10" : "border-line bg-surface hover:border-accent",
+            "flex h-7 items-center rounded-md px-1.5 text-xs",
+            isLast ? "bg-accent/15 font-semibold text-foreground" : "text-muted hover:bg-inset hover:text-foreground",
           )}
         >
-          <span className="text-[11px] font-semibold uppercase tracking-wide text-muted">{c.street}</span>
-          {c.card ? <Card card={c.card} /> : <span className="text-xs text-muted">?</span>}
-          <span className="text-[11px] tabular-nums text-muted">{potOf(c.data.node)}bb</span>
+          {name(n.player)}
         </button>
-      );
-    }
-    if (c.kind === "end") {
-      return (
-        <div key={c.i} className="flex h-8 shrink-0 items-center rounded-md border border-accent bg-accent/10 px-2 text-xs">
-          Hand over
-        </div>
-      );
-    }
-    const n = c.data.node;
-    const opt = c.options.find((o) => o.childId === c.chosen);
-    return (
-      <button
-        key={c.i}
-        type="button"
-        onClick={() => onCut(c.i)}
-        className={cx(
-          "flex h-8 shrink-0 items-center overflow-hidden rounded-md border text-xs",
-          isLast ? "border-accent bg-accent/10" : "border-line bg-surface hover:border-accent",
-        )}
-      >
-        <span className="flex items-center gap-1 px-2 text-muted">
-          <span className="font-semibold text-foreground">{name(n.player)}</span>
-          <span className="tabular-nums">{behind(n)}</span>
-        </span>
-        {opt && <span className="flex h-full items-center bg-inset px-2 font-medium">{opt.label}</span>}
-      </button>
-    );
-  };
-
-  const expanded = (c: Col) => {
-    if (c.kind === "loading") return <div key={c.i} className="h-24 w-28 shrink-0 animate-pulse rounded-md bg-inset" />;
-    const isLast = c.i === last;
-    const box = cx("flex w-36 shrink-0 flex-col rounded-md border p-2", isLast ? "border-accent" : "border-line bg-surface");
-    if (c.kind === "card") {
-      return (
-        <div key={c.i} className={cx(box, "w-auto")}>
-          <div className="mb-1 flex items-center justify-between gap-3 text-[11px] text-muted">
-            <span className="font-semibold uppercase tracking-wide">{c.street}</span>
-            <span className="tabular-nums">{potOf(c.data.node)}bb</span>
-          </div>
-          <div className="grid grid-cols-[repeat(13,auto)] gap-px">
-            {SUITS.map((s) =>
-              RANKS.map((r) => {
-                const card = `${r}${s}`;
-                const dead = c.board.includes(card);
-                const on = card === c.card;
-                return (
-                  <button
-                    key={card}
-                    type="button"
-                    disabled={dead}
-                    onClick={() => (c.card ? onReplaceCard(c.at, card) : ctx.go(`${c.data.node.id}:${card}`))}
-                    className={cx(
-                      "h-[18px] w-[15px] rounded-[3px] text-[10px] font-bold leading-[18px] text-white",
-                      dead ? "opacity-10" : on ? "ring-2 ring-accent" : "opacity-60 hover:opacity-100",
-                    )}
-                    style={{ backgroundColor: SUIT_COLORS[s as Suit] === "#1a1a19" ? "#3f3f46" : SUIT_COLORS[s as Suit] }}
-                  >
-                    {r}
-                  </button>
-                );
-              }),
-            )}
-          </div>
-        </div>
-      );
-    }
-    if (c.kind === "end") return <div key={c.i} className={box}>Hand over</div>;
-    const n = c.data.node;
-    return (
-      <div key={c.i} className={box}>
-        <div className="mb-1 flex items-center justify-between text-[11px]">
-          <span className="font-semibold">{name(n.player)}</span>
-          <span className="tabular-nums text-muted">{behind(n)}bb</span>
-        </div>
-        {c.options.map((o) => (
+        {opt && (
           <button
-            key={o.childId}
             type="button"
-            onClick={() => ctx.go(o.childId)}
-            className={cx(
-              "rounded px-1.5 py-0.5 text-left text-xs",
-              o.childId === c.chosen ? "bg-inset font-semibold" : "text-muted hover:bg-inset hover:text-foreground",
-            )}
+            onClick={() => setMenu(open ? null : c.i)}
+            title="Other actions"
+            className={cx("ml-px flex h-6 items-center gap-0.5 rounded px-1.5 text-xs font-semibold text-white [text-shadow:0_1px_2px_rgb(0_0_0/0.45)]", open && "ring-2 ring-accent")}
+            style={{ backgroundColor: c.colors[k] }}
           >
-            {o.label}
-            {o.sizeBb != null && o.kind === "bet" && !o.allIn && <span className="text-muted"> · {fmtBb(o.sizeBb)}</span>}
+            {opt.label}
+            <span className="text-[9px] opacity-70">▾</span>
           </button>
-        ))}
+        )}
+        {/* The decision being studied: its actions, one click to step forward. */}
+        {isLast && (
+          <span className="ml-1 flex items-center gap-1">
+            {c.options.map((o, j) => (
+              <button
+                key={o.childId}
+                type="button"
+                onClick={() => ctx.go(o.childId)}
+                title={`${j + 1}`}
+                className="flex h-6 items-center gap-1 rounded px-1.5 text-xs font-semibold text-white opacity-80 [text-shadow:0_1px_2px_rgb(0_0_0/0.45)] hover:opacity-100"
+                style={{ backgroundColor: c.colors[j] }}
+              >
+                {o.label}
+                {sizeOf(o) && <span className="tabular-nums opacity-70">{sizeOf(o)}</span>}
+              </button>
+            ))}
+          </span>
+        )}
+        {open && (
+          <div className="absolute left-0 top-full z-30 mt-1 min-w-[140px] rounded-md border border-line bg-surface py-1 shadow-lg">
+            {c.options.map((o, j) => (
+              <button
+                key={o.childId}
+                type="button"
+                onClick={() => ctx.go(o.childId)}
+                className={cx(
+                  "flex w-full items-center gap-2 px-2.5 py-1 text-left text-xs hover:bg-inset",
+                  o.childId === c.chosen && "bg-inset font-semibold",
+                )}
+              >
+                <span className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ backgroundColor: c.colors[j] }} />
+                <span className="flex-1">{o.label}</span>
+                {sizeOf(o) && <span className="tabular-nums text-muted">{sizeOf(o)}</span>}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
     );
   };
 
   return (
-    <div className="relative z-20 shrink-0" onMouseEnter={enter} onMouseLeave={leave}>
-      <div className="flex h-11 items-center gap-1.5 overflow-x-auto border-b border-line bg-background px-2">
-        {head}
-        {flopChip(false)}
-        {cols.map(compact)}
-      </div>
-      {open && (
-        <div className="absolute inset-x-0 top-0 flex items-start gap-1.5 overflow-x-auto border-b border-line bg-background px-2 py-1.5 shadow-lg">
-          {head}
-          {flopChip(true)}
-          {cols.map(expanded)}
-        </div>
-      )}
+    <div ref={barRef} className="relative z-20 flex h-9 shrink-0 items-center gap-0.5 border-b border-line bg-background px-2">
+      <button
+        type="button"
+        onClick={onSide}
+        title={side ? "Hide the saves" : "Change save"}
+        className="flex h-7 max-w-[150px] shrink-0 items-center gap-1.5 rounded-md px-1.5 text-xs text-muted hover:bg-inset hover:text-foreground"
+      >
+        <span>☰</span>
+        <span className="truncate">{ctx.file.split("/").pop()?.replace(/\.cfr$/i, "")}</span>
+      </button>
+      <span className="mx-1 h-4 w-px shrink-0 bg-line" />
+      <button
+        type="button"
+        onClick={() => onCut(0)}
+        title={`Flop · ${ctx.seats ? `${ctx.seats.OOP} vs ${ctx.seats.IP}` : "OOP vs IP"} · ${bb(tree.effectiveStack)}bb deep · pot ${bb(tree.root.pot.start)}bb`}
+        className={cx("flex h-7 shrink-0 items-center gap-1 rounded-md px-1.5", last === 0 ? "bg-accent/15" : "hover:bg-inset")}
+      >
+        <span className="flex gap-px">
+          {tree.board.map((c) => (
+            <Card key={c} card={c} />
+          ))}
+        </span>
+        <span className="text-[11px] tabular-nums text-muted">{bb(tree.root.pot.start)}</span>
+      </button>
+      {cols.map((c) => [
+        <span key={`s${c.i}`} className="shrink-0 text-[10px] text-muted/50">
+          ›
+        </span>,
+        chip(c),
+      ])}
     </div>
   );
 }
