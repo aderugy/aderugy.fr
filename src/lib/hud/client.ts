@@ -28,7 +28,7 @@ async function call<T>(path: string, params: Record<string, string | undefined> 
   }
   const body = (await res.json().catch(() => null)) as (T & { error?: string; message?: string }) | null;
   if (!res.ok || !body) {
-    throw new DesktopAppError(body?.error ?? `http_${res.status}`, body?.message ?? `aderugy-desktop answered ${res.status}`);
+    throw new DesktopAppError(body?.error ?? `http_${res.status}`, body?.message ?? (res.ok ? `aderugy-desktop sent an unreadable answer (HTTP ${res.status})` : `aderugy-desktop answered ${res.status}`));
   }
   return body;
 }
@@ -49,7 +49,7 @@ async function saveNote(player: number, color: number, text: string, expected: s
   const body = (await res.json().catch(() => null)) as { note?: Pt4Note | null; error?: string; message?: string } | null;
   if (res.status === 409) throw new NoteConflictError(body?.note ?? null);
   if (!res.ok || !body?.note) {
-    throw new DesktopAppError(body?.error ?? `http_${res.status}`, body?.message ?? `aderugy-desktop answered ${res.status}`);
+    throw new DesktopAppError(body?.error ?? `http_${res.status}`, body?.message ?? (res.ok ? `aderugy-desktop sent an unreadable answer (HTTP ${res.status})` : `aderugy-desktop answered ${res.status}`));
   }
   return body.note;
 }
@@ -70,7 +70,7 @@ async function reload(): Promise<number> {
   }
   const body = (await res.json().catch(() => null)) as { players?: number; error?: string; message?: string } | null;
   if (!res.ok || !body) {
-    throw new DesktopAppError(body?.error ?? `http_${res.status}`, body?.message ?? `aderugy-desktop answered ${res.status}`);
+    throw new DesktopAppError(body?.error ?? `http_${res.status}`, body?.message ?? (res.ok ? `aderugy-desktop sent an unreadable answer (HTTP ${res.status})` : `aderugy-desktop answered ${res.status}`));
   }
   return body.players ?? 0;
 }

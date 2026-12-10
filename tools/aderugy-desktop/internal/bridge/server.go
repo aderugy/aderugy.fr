@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"aderugy.fr/aderugy-desktop/internal/jsonsafe"
 	"aderugy.fr/aderugy-desktop/internal/upi"
 )
 
@@ -202,9 +203,9 @@ type apiError struct {
 func (e *apiError) Error() string { return e.Message }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
-	// Encode before writing the status: a value JSON can't hold (NaN, Inf)
-	// must not leave a 200 with an empty body.
-	body, err := json.Marshal(v)
+	// Encode before writing the status, NaN / Inf turned into null (or 0):
+	// an encoding error must not leave a 200 with an empty body.
+	body, err := jsonsafe.Marshal(v)
 	if err != nil {
 		status = http.StatusInternalServerError
 		body, _ = json.Marshal(map[string]string{"error": "encode", "message": "aderugy-desktop couldn't encode its answer: " + err.Error()})

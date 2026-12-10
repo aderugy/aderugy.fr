@@ -24,6 +24,8 @@ import (
 	"fmt"
 	"io"
 	"sync"
+
+	"aderugy.fr/aderugy-desktop/internal/jsonsafe"
 )
 
 // ProtocolVersions this server speaks, newest first. A client asking for one
@@ -210,7 +212,7 @@ func toolResult(text string, isError bool) map[string]any {
 }
 
 func (s *Server) write(r response) {
-	b, err := json.Marshal(r)
+	b, err := jsonsafe.Marshal(r)
 	if err != nil {
 		b, _ = json.Marshal(response{JSONRPC: "2.0", ID: r.ID, Error: &rpcError{-32603, fmt.Sprint("encoding the answer: ", err)}})
 	}
