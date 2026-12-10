@@ -503,7 +503,18 @@ function useOutside(ref: React.RefObject<HTMLElement | null>, on: boolean, close
   }, [ref, on, close]);
 }
 
-function DeckPicker({ board, current, onPick }: { board: string[]; current: string | null; onPick: (card: string) => void }) {
+function DeckPicker({
+  board,
+  current,
+  onPick,
+  split,
+}: {
+  board: string[];
+  current: string | null;
+  onPick: (card: string) => void;
+  /** The node dealing the cards: each card is tagged with its node (right-click copy). */
+  split?: string;
+}) {
   return (
     <div className="grid grid-cols-[repeat(13,auto)] gap-px">
       {SUITS.map((s) =>
@@ -517,6 +528,7 @@ function DeckPicker({ board, current, onPick }: { board: string[]; current: stri
               type="button"
               disabled={dead}
               onClick={() => onPick(card)}
+              data-node={split && !dead ? `${split}:${card}` : undefined}
               className={cx(
                 "h-[22px] w-[18px] rounded-[3px] text-[11px] font-bold leading-[22px] text-white",
                 dead ? "opacity-10" : on ? "ring-2 ring-accent" : "opacity-70 hover:opacity-100",
@@ -669,6 +681,7 @@ function TreeBar({
           <button
             type="button"
             onClick={() => (c.card ? select(c.i + 1) : setMenu(open ? null : c.i))}
+            data-node={full[c.i + 1]?.id ?? c.data.node.id}
             title={`${c.street} · pot ${potOf(c.data.node)}bb`}
             className={cx("flex h-7 items-center gap-1 rounded-md px-1.5", isLast || open ? "bg-accent/15" : "hover:bg-inset")}
           >
@@ -683,13 +696,14 @@ function TreeBar({
                 <button
                   type="button"
                   onClick={() => onCut(c.i)}
+                  data-node={c.data.node.id}
                   title={`The report on every ${c.street.toLowerCase()}`}
                   className="rounded px-1 hover:bg-inset hover:text-foreground"
                 >
                   Report
                 </button>
               </div>
-              <DeckPicker board={c.board} current={c.card} onPick={(card) => pickCard(c, card)} />
+              <DeckPicker board={c.board} current={c.card} onPick={(card) => pickCard(c, card)} split={c.data.node.id} />
             </div>
           )}
         </div>
@@ -704,6 +718,7 @@ function TreeBar({
         <button
           type="button"
           onClick={() => select(c.i)}
+          data-node={n.id}
           title={`${name(n.player)} · ${behind(n)}bb behind`}
           className={cx(
             "flex h-7 items-center rounded-md px-1.5 text-xs",
@@ -717,6 +732,7 @@ function TreeBar({
             <button
               type="button"
               onClick={() => select(c.i + 1)}
+              data-node={opt.childId}
               title={sizeOf(opt) ? `${opt.label} · ${sizeOf(opt)}bb` : opt.label}
               className={cx(
                 "ml-px flex h-6 items-center rounded px-1.5 text-xs font-semibold text-white [text-shadow:0_1px_2px_rgb(0_0_0/0.45)]",
@@ -738,6 +754,7 @@ function TreeBar({
                 key={o.childId}
                 type="button"
                 onClick={() => ctx.go(o.childId)}
+                data-node={o.childId}
                 title={`${j + 1}`}
                 className={cx(
                   "flex h-6 items-center gap-1 rounded px-1.5 text-xs font-semibold text-white [text-shadow:0_1px_2px_rgb(0_0_0/0.45)] hover:opacity-100",
@@ -758,6 +775,7 @@ function TreeBar({
                 key={o.childId}
                 type="button"
                 onClick={() => ctx.go(o.childId)}
+                data-node={o.childId}
                 className={cx(
                   "flex w-full items-center gap-2 px-2.5 py-1 text-left text-xs hover:bg-inset",
                   o.childId === c.chosen && "bg-inset font-semibold",
@@ -777,10 +795,12 @@ function TreeBar({
   return (
     <div
       ref={barRef}
-      onContextMenu={(e) => openNodeMenu(e, line[line.length - 1].id)}
+      // Right-click copies the node under the pointer (any step, ghost, option
+      // or card of the bar and its menus), else the one studied.
+      onContextMenu={(e) => openNodeMenu(e, (e.target as Element).closest("[data-node]")?.getAttribute("data-node") ?? line[line.length - 1].id)}
       className="relative z-20 flex h-9 shrink-0 items-center gap-0.5 border-b border-line bg-background px-2"
     >
-      {nodeMenu && <NodeMenu at={nodeMenu} file={ctx.file} onClose={() => setNodeMenu(null)} />}
+      {nodeMenu && <NodeMenu key={`${nodeMenu.id}@${nodeMenu.x},${nodeMenu.y}`} at={nodeMenu} file={ctx.file} onClose={() => setNodeMenu(null)} />}
       <button
         type="button"
         onClick={onSide}
@@ -794,7 +814,7 @@ function TreeBar({
       <button
         type="button"
         onClick={() => onCut(0)}
-        onContextMenu={(e) => openNodeMenu(e, full[0].id)}
+        data-node={full[0].id}
         title={`Flop · ${ctx.seats ? `${ctx.seats.OOP} vs ${ctx.seats.IP}` : "OOP vs IP"} · ${bb(tree.effectiveStack)}bb deep · pot ${bb(tree.root.pot.start)}bb`}
         className={cx("flex h-7 shrink-0 items-center gap-1 rounded-md px-1.5", last === 0 ? "bg-accent/15" : "hover:bg-inset")}
       >
@@ -809,14 +829,13 @@ function TreeBar({
         c.i > last ? (
           <span
             key={c.i}
-            onContextMenu={(e) => openNodeMenu(e, full[c.i].id)}
             className="flex shrink-0 items-center gap-0.5 opacity-40 transition-opacity hover:opacity-90"
           >
             <span className="text-[10px] text-muted/50">›</span>
             {chip(c)}
           </span>
         ) : (
-          <span key={c.i} className="contents" onContextMenu={(e) => openNodeMenu(e, full[c.i].id)}>
+          <span key={c.i} className="contents">
             <span className="shrink-0 text-[10px] text-muted/50">›</span>
             {chip(c)}
           </span>
