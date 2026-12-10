@@ -34,7 +34,7 @@ async function call<T>(path: string, params: Record<string, string | undefined> 
   }
   const body = (await res.json().catch(() => null)) as (T & { error?: string; message?: string }) | null;
   if (!res.ok || !body) {
-    throw new DesktopAppError(body?.error ?? `http_${res.status}`, body?.message ?? `aderugy-desktop answered ${res.status}`);
+    throw new DesktopAppError(body?.error ?? `http_${res.status}`, body?.message ?? (res.ok ? `aderugy-desktop sent an unreadable answer (HTTP ${res.status})` : `aderugy-desktop answered ${res.status}`));
   }
   return body;
 }

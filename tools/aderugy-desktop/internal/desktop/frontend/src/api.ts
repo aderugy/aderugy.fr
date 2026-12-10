@@ -54,7 +54,7 @@ async function req<T>(method: string, path: string, body?: unknown): Promise<T> 
     throw new ApiError(String(e));
   }
   const data = (await res.json().catch(() => null)) as (T & { message?: string }) | null;
-  if (!res.ok || !data) throw new ApiError(data?.message ?? `aderugy-desktop answered ${res.status}`);
+  if (!res.ok || !data) throw new ApiError(data?.message ?? (res.ok ? `aderugy-desktop sent an unreadable answer (HTTP ${res.status})` : `aderugy-desktop answered ${res.status}`));
   return data;
 }
 
@@ -90,7 +90,7 @@ export const api = {
     const res = await fetch("/app/ranges", { cache: "no-store" });
     const body = (await res.json().catch(() => null)) as (RangeRow[] & { error?: string; message?: string }) | null;
     if (res.status === 401) throw new SignedOutError(body?.message ?? "Not signed in");
-    if (!res.ok || !Array.isArray(body)) throw new ApiError(body?.message ?? `aderugy-desktop answered ${res.status}`);
+    if (!res.ok || !Array.isArray(body)) throw new ApiError(body?.message ?? (res.ok ? `aderugy-desktop sent an unreadable answer (HTTP ${res.status})` : `aderugy-desktop answered ${res.status}`));
     return body;
   },
 };
