@@ -27,7 +27,8 @@ The poker desktop app for Windows, and the local bridge between aderugy.fr and P
   - **Pio**: a save's tree studied in GTO Wizard's layout. One bar holds the line (flop, then a chip per decision or
     card, actions in their colours); click a step's player to go back to it, its action to switch to another, a card
     to deal another, and the current decision's actions to step forward. Stepping into a turn or river deals a card at
-    once (the last one seen on that street). The grid sits in four tabs: Strategy (views: Strategy, Strategy + EV,
+    once (the last one seen on that street). Right-click a step to copy its node id, or the save + node as the MCP tools take them. A turn or
+    river the save doesn't hold is solved on the fly as soon as it is opened (the reports too), never behind a button. The grid sits in four tabs: Strategy (views: Strategy, Strategy + EV,
     Strategy + EQ, EV, EQ, EQR), Ranges (both players side by side with combos, equity, EV and equity
     buckets, the equity / EV graph below, all without scrolling), Breakdown (made hands and draws) and Turns / Rivers (the report on every card,
     loaded on its own; rivers a save lacks solved on the fly on request). On the right: the players, pot and pot odds,

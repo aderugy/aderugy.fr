@@ -282,30 +282,37 @@ function lastCardAt(id: string): number {
 }
 
 /** Nodes of the line (and their street starts), fetched once each. */
-function useNodes(file: string, ids: string[]): Map<string, NodeData> {
+function useNodes(file: string, ids: string[]): { nodes: Map<string, NodeData>; errors: Map<string, string>; retry: () => void } {
   const cache = useRef(new Map<string, NodeData>());
-  const [, bump] = useState(0);
+  const errors = useRef(new Map<string, string>());
+  const pending = useRef(new Set<string>());
+  const [tick, bump] = useState(0);
   const key = ids.join("|");
   useEffect(() => {
-    let stop = false;
     const want = new Set<string>();
     for (const id of ids) {
       want.add(id);
       want.add(streetStartId(id));
     }
     for (const id of want) {
-      if (cache.current.has(id)) continue;
-      desktopApp.node(file, id).then((n) => {
-        cache.current.set(id, { node: n.node, children: n.children });
-        if (!stop) bump((x) => x + 1);
-      });
+      if (cache.current.has(id) || errors.current.has(id) || pending.current.has(id)) continue;
+      pending.current.add(id);
+      desktopApp
+        .node(file, id)
+        .then((n) => cache.current.set(id, { node: n.node, children: n.children }))
+        .catch((e) => errors.current.set(id, errText(e)))
+        .finally(() => {
+          pending.current.delete(id);
+          bump((x) => x + 1);
+        });
     }
-    return () => {
-      stop = true;
-    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [file, key]);
-  return cache.current;
+  }, [file, key, tick]);
+  const retry = useCallback(() => {
+    errors.current.clear();
+    bump((x) => x + 1);
+  }, []);
+  return { nodes: cache.current, errors: errors.current, retry };
 }
 
 function SaveView({ file, active, side, onSide }: { file: string; active: boolean; side: boolean; onSide: () => void }) {
@@ -409,7 +416,7 @@ function SaveView({ file, active, side, onSide }: { file: string; active: boolea
     return POSTFLOP_ORDER.indexOf(a) < POSTFLOP_ORDER.indexOf(b) ? { OOP: a, IP: b } : { OOP: b, IP: a };
   }, [file]);
   const name = useCallback((p: PioPlayer | undefined) => (p ? (seats?.[p] ?? p) : ""), [seats]);
-  const nodes = useNodes(file, nav.path.map((s) => s.id));
+  const { nodes, errors: nodeErrors, retry: retryNodes } = useNodes(file, nav.path.map((s) => s.id));
 
   const tail = line[line.length - 1];
   const tailData = tail ? nodes.get(tail.id) : undefined;
@@ -445,7 +452,14 @@ function SaveView({ file, active, side, onSide }: { file: string; active: boolea
         onReplaceCard={replaceCard}
       />
       <div className="min-h-0 flex-1">
-        {!cur ? (
+        {!cur && nodeErrors.has(current.id) ? (
+          <div className="space-y-2 p-5 text-sm">
+            <p className="text-red-500">{nodeErrors.get(current.id)}</p>
+            <button type="button" onClick={retryNodes} className="rounded-md border border-line px-3 py-1.5 hover:bg-inset">
+              Retry
+            </button>
+          </div>
+        ) : !cur ? (
           <p className="p-5 text-sm text-muted">Loading…</p>
         ) : cur.node.type === "END_NODE" || cur.children.length === 0 ? (
           <p className="p-5 text-sm text-muted">Hand over</p>
@@ -518,6 +532,57 @@ function DeckPicker({ board, current, onPick }: { board: string[]; current: stri
   );
 }
 
+/** Copies text, with a fallback for webviews without the async clipboard. */
+async function copyText(text: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const t = document.createElement("textarea");
+    t.value = text;
+    document.body.appendChild(t);
+    t.select();
+    document.execCommand("copy");
+    t.remove();
+  }
+}
+
+/** Right-click menu on a node of the bar: its id, or the save + id (as the MCP tools take them). */
+function NodeMenu({ at, file, onClose }: { at: { x: number; y: number; id: string }; file: string; onClose: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [done, setDone] = useState<string | null>(null);
+  useOutside(ref, true, onClose);
+  const items: [string, string][] = [
+    ["Copy node", at.id],
+    ["Copy file + node", JSON.stringify({ file, id: at.id })],
+  ];
+  return (
+    <div
+      ref={ref}
+      className="fixed z-50 min-w-[170px] rounded-md border border-line bg-surface py-1 text-xs shadow-lg"
+      style={{ left: at.x, top: at.y }}
+    >
+      <div className="truncate px-2.5 pb-1 font-mono text-[10px] text-muted" title={at.id}>
+        {at.id}
+      </div>
+      {items.map(([label, text]) => (
+        <button
+          key={label}
+          type="button"
+          onClick={() =>
+            copyText(text).then(() => {
+              setDone(label);
+              window.setTimeout(onClose, 500);
+            })
+          }
+          className="block w-full px-2.5 py-1 text-left hover:bg-inset"
+        >
+          {done === label ? "Copied ✓" : label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function TreeBar({
   ctx,
   line,
@@ -541,6 +606,13 @@ function TreeBar({
   onReplaceCard: (at: number, card: string) => void;
 }) {
   const [menu, setMenu] = useState<number | null>(null);
+  const [nodeMenu, setNodeMenu] = useState<{ x: number; y: number; id: string } | null>(null);
+  const openNodeMenu = (e: React.MouseEvent, id: string) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setMenu(null);
+    setNodeMenu({ x: e.clientX, y: e.clientY, id });
+  };
   const barRef = useRef<HTMLDivElement>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
   useOutside(barRef, menu != null, closeMenu);
@@ -703,7 +775,12 @@ function TreeBar({
   };
 
   return (
-    <div ref={barRef} className="relative z-20 flex h-9 shrink-0 items-center gap-0.5 border-b border-line bg-background px-2">
+    <div
+      ref={barRef}
+      onContextMenu={(e) => openNodeMenu(e, line[line.length - 1].id)}
+      className="relative z-20 flex h-9 shrink-0 items-center gap-0.5 border-b border-line bg-background px-2"
+    >
+      {nodeMenu && <NodeMenu at={nodeMenu} file={ctx.file} onClose={() => setNodeMenu(null)} />}
       <button
         type="button"
         onClick={onSide}
@@ -717,6 +794,7 @@ function TreeBar({
       <button
         type="button"
         onClick={() => onCut(0)}
+        onContextMenu={(e) => openNodeMenu(e, full[0].id)}
         title={`Flop · ${ctx.seats ? `${ctx.seats.OOP} vs ${ctx.seats.IP}` : "OOP vs IP"} · ${bb(tree.effectiveStack)}bb deep · pot ${bb(tree.root.pot.start)}bb`}
         className={cx("flex h-7 shrink-0 items-center gap-1 rounded-md px-1.5", last === 0 ? "bg-accent/15" : "hover:bg-inset")}
       >
@@ -729,17 +807,19 @@ function TreeBar({
       </button>
       {cols.map((c) =>
         c.i > last ? (
-          <span key={c.i} className="flex shrink-0 items-center gap-0.5 opacity-40 transition-opacity hover:opacity-90">
+          <span
+            key={c.i}
+            onContextMenu={(e) => openNodeMenu(e, full[c.i].id)}
+            className="flex shrink-0 items-center gap-0.5 opacity-40 transition-opacity hover:opacity-90"
+          >
             <span className="text-[10px] text-muted/50">›</span>
             {chip(c)}
           </span>
         ) : (
-          [
-            <span key={`s${c.i}`} className="shrink-0 text-[10px] text-muted/50">
-              ›
-            </span>,
-            chip(c),
-          ]
+          <span key={c.i} className="contents" onContextMenu={(e) => openNodeMenu(e, full[c.i].id)}>
+            <span className="shrink-0 text-[10px] text-muted/50">›</span>
+            {chip(c)}
+          </span>
         ),
       )}
     </div>
@@ -774,11 +854,18 @@ function useRunouts(ctx: Ctx, splitId: string, after: string, enabled: boolean):
     [file, splitId, after, tree.effectiveStack, key],
   );
   const tried = useRef(false);
+  const solved = useRef(false);
   useEffect(() => {
-    if (!enabled || !splitId || tried.current || report) return;
-    tried.current = true;
-    loadIt(false);
-  }, [enabled, splitId, report, loadIt]);
+    if (!enabled || !splitId || busy) return;
+    if (!tried.current && !report) {
+      tried.current = true;
+      loadIt(false);
+    } else if (!solved.current && report && report.missing.length > 0) {
+      // Cards the save doesn't hold: solved on the fly, once.
+      solved.current = true;
+      loadIt(true);
+    }
+  }, [enabled, splitId, report, busy, loadIt]);
   return { report: report && report.rows.length ? report : null, busy, error, unsolved: report?.missing.length ?? 0, load: loadIt };
 }
 
@@ -805,13 +892,28 @@ function RunoutsPanel({
   if (!report) {
     return (
       <div className="flex h-48 items-center justify-center rounded-lg border border-dashed border-line text-sm text-muted">
-        {error ? <span className="text-red-500">{error}</span> : "Loading…"}
+        {error ? (
+          <span className="flex items-center gap-2 text-red-500">
+            {error}
+            <button type="button" onClick={() => runouts.load(false)} className="rounded-md border border-line px-2 py-0.5 text-muted hover:text-foreground">
+              Retry
+            </button>
+          </span>
+        ) : (
+          "Loading…"
+        )}
       </div>
     );
   }
   return (
     <div className="space-y-2">
-      {unsolved > 0 && (
+      {unsolved > 0 && busy && (
+        <p className="flex items-center gap-2 text-xs text-muted">
+          <span className="h-3 w-3 animate-spin rounded-full border-2 border-muted border-t-transparent" />
+          Solving {unsolved} {street === "river" ? "rivers" : "cards"} the save doesn&apos;t hold (~{unsolved} s)…
+        </p>
+      )}
+      {unsolved > 0 && !busy && (
         <p className="flex flex-wrap items-center gap-2 text-xs text-muted">
           {unsolved} {street === "river" ? "rivers" : "cards"} aren&apos;t in the save.
           <button
@@ -967,6 +1069,7 @@ function Decision({ ctx, node }: { ctx: Ctx; node: PioNode }) {
   const [data, setData] = useState<{ d: PioDecision; start: PioNode; hands: string[] } | null>(null);
   const [error, setError] = useState<{ code: string; message: string } | null>(null);
   const [resolve, setResolve] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [isolate, setIsolate] = useState<number | null>(null);
   const [tab, setTabState] = useState<Tab>(() => load(STORE.tab, "strategy"));
   const [gridMode, setGridModeState] = useState<GridMode>(() => load(STORE.gridMode, "strategyEv"));
@@ -996,15 +1099,16 @@ function Decision({ ctx, node }: { ctx: Ctx; node: PioNode }) {
       desktopApp.handOrder(),
     ])
       .then(([d, start, hands]) => !stop && setData({ d, start: start?.node ?? d.node, hands }))
-      .catch(
-        (e) =>
-          !stop &&
-          setError(e instanceof DesktopAppError ? { code: e.code, message: e.message } : { code: "", message: String(e) }),
-      );
+      .catch((e) => {
+        if (stop) return;
+        // Not in the save (a turn or river it doesn't store): solve it on the fly.
+        if (e instanceof DesktopAppError && e.code === "not_in_save" && !resolve) return setResolve(true);
+        setError(e instanceof DesktopAppError ? { code: e.code, message: e.message } : { code: "", message: String(e) });
+      });
     return () => {
       stop = true;
     };
-  }, [file, node.id, resolve]);
+  }, [file, node.id, resolve, attempt]);
 
   const view = useMemo<View | null>(() => {
     if (!data) return null;
@@ -1059,15 +1163,26 @@ function Decision({ ctx, node }: { ctx: Ctx; node: PioNode }) {
     return (
       <div className="space-y-2 p-5 text-sm">
         <p className="text-red-500">{error.message}</p>
-        {error.code === "not_in_save" && !resolve && (
-          <button type="button" onClick={() => setResolve(true)} className="rounded-md border border-line px-3 py-1.5 hover:bg-inset">
-            Solve it on the fly (~1 s)
-          </button>
-        )}
+        <button
+          type="button"
+          onClick={() => {
+            setError(null);
+            setAttempt((x) => x + 1);
+          }}
+          className="rounded-md border border-line px-3 py-1.5 hover:bg-inset"
+        >
+          Retry
+        </button>
       </div>
     );
   }
-  if (!data || !view) return <p className="p-5 text-sm text-muted">Reading the strategy…</p>;
+  if (!data || !view)
+    return (
+      <p className="flex items-center gap-2 p-5 text-sm text-muted">
+        <span className="h-3 w-3 animate-spin rounded-full border-2 border-muted border-t-transparent" />
+        {resolve ? "Not in the save: solving it on the fly…" : "Reading the strategy…"}
+      </p>
+    );
 
   const actor = data.d.player;
   const villain: PioPlayer = actor === "OOP" ? "IP" : "OOP";
