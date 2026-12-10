@@ -347,11 +347,9 @@ function SaveView({ file, active, side, onSide }: { file: string; active: boolea
     };
   }, [file]);
 
-  // Stepping forward into a turn / river deals a card at once (the last one
-  // seen on that street, else the first of the deck); going back to it shows
-  // the report on every card.
+  // Stepping forward into a turn / river asks for the card, unless the step
+  // follows the ghost path (its card is dealt again).
   const forward = useRef(false);
-  const lastCards = useRef(new Map<number, string>());
   const go = useCallback((id: string) => {
     forward.current = true;
     // Going to a node of the line (or a sibling of one): cut there.
@@ -420,17 +418,14 @@ function SaveView({ file, active, side, onSide }: { file: string; active: boolea
 
   const tail = line[line.length - 1];
   const tailData = tail ? nodes.get(tail.id) : undefined;
+  const ghostNext = nav.path[nav.depth]?.id;
   useEffect(() => {
-    // Remember the cards dealt, by street (0 = turn, 1 = river).
-    for (const s of line) s.id.split(":").filter(isCardToken).forEach((c, k) => lastCards.current.set(k, c));
+    // Stepping forward onto a turn / river along the ghost path deals the
+    // ghost's card; otherwise the card is asked for.
     if (!forward.current || !tailData || tailData.node.type !== "SPLIT_NODE") return;
     forward.current = false;
-    const byCard = new Map(tailData.children.map((c) => [c.last ?? c.id.split(":").pop()!, c.id]));
-    const prev = lastCards.current.get(tailData.node.id.split(":").filter(isCardToken).length);
-    const deck = SUITS.flatMap((su) => RANKS.map((r) => `${r}${su}`));
-    const card = prev && byCard.has(prev) ? prev : deck.find((c) => byCard.has(c));
-    if (card) setLine((l) => [...l, { id: byCard.get(card)! }]);
-  }, [line, tailData]);
+    if (ghostNext && tailData.children.some((c) => c.id === ghostNext)) setNav((n) => ({ ...n, depth: n.depth + 1 }));
+  }, [line, tailData, ghostNext]);
 
   if (error) return <p className="m-5 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm">{error}</p>;
   if (!tree || !line.length) return <p className="p-5 text-sm text-muted">Loading…</p>;
@@ -695,7 +690,11 @@ function TreeBar({
                 <span className="font-semibold uppercase tracking-wide">{c.street}</span>
                 <button
                   type="button"
-                  onClick={() => onCut(c.i)}
+                  onClick={() => {
+                    reportWanted = c.data.node.id;
+                    window.dispatchEvent(new CustomEvent("pio-report", { detail: c.data.node.id }));
+                    onCut(c.i);
+                  }}
                   data-node={c.data.node.id}
                   title={`The report on every ${c.street.toLowerCase()}`}
                   className="rounded px-1 hover:bg-inset hover:text-foreground"
@@ -961,17 +960,77 @@ function RunoutsPanel({
   );
 }
 
-/** A turn or river to deal: the report on every card (loaded at once), the deck on the right. */
+/** The split whose report the tree bar's "Report" asked for (opened at once). */
+let reportWanted: string | null = null;
+
+/**
+ * A turn or river to deal: the deck, to pick the card. The report on every
+ * card (Pio's aggregated report) is one click away, loaded only then.
+ */
 function CardDeal({ ctx, data }: { ctx: Ctx; data: NodeData }) {
   const { node, children } = data;
   const byCard = useMemo(() => new Map(children.map((c) => [c.last ?? c.id.split(":").pop()!, c])), [children]);
   const street = node.board.length === 3 ? "turn" : "river";
-  const runouts = useRunouts(ctx, node.id, "", true);
+  const [showReport, setShowReport] = useState(() => {
+    const want = reportWanted === node.id;
+    reportWanted = null;
+    return want;
+  });
+  useEffect(() => {
+    // "Report" in the tree bar while this deal is already open.
+    const on = (e: Event) => (e as CustomEvent<string>).detail === node.id && setShowReport(true);
+    window.addEventListener("pio-report", on);
+    return () => window.removeEventListener("pio-report", on);
+  }, [node.id]);
+  const runouts = useRunouts(ctx, node.id, "", showReport);
   const [groups, setGroups] = useLocal<RunoutGroup[]>(STORE.groups(ctx.file, node.id), [], asRunoutGroups);
   const open = (card: string) => {
     const child = byCard.get(card);
     if (child) ctx.go(child.id);
   };
+  const deck = (big: boolean) => (
+    <div className={cx("grid w-fit grid-cols-[repeat(13,auto)]", big ? "gap-1.5" : "gap-1")}>
+      {SUITS.map((s) =>
+        RANKS.map((r) => {
+          const c = `${r}${s}`;
+          const child = byCard.get(c);
+          const group = groups.find((g) => g.cards.includes(c));
+          return (
+            <button
+              key={c}
+              type="button"
+              disabled={!child}
+              onClick={() => open(c)}
+              title={group?.name ?? c}
+              className={cx("rounded p-px", child ? "hover:ring-2 hover:ring-accent" : "opacity-15", big && "scale-125 m-1")}
+              style={group ? { boxShadow: `inset 0 -3px 0 ${group.color}` } : undefined}
+            >
+              <Card card={c} big />
+            </button>
+          );
+        }),
+      )}
+    </div>
+  );
+  if (!showReport) {
+    return (
+      <div className="flex h-full flex-col items-center justify-center gap-5 p-6">
+        <div className="flex items-center gap-3 text-sm">
+          <span className="font-semibold capitalize">{street}</span>
+          <span className="text-muted">Pick a card</span>
+          <button
+            type="button"
+            onClick={() => setShowReport(true)}
+            title={`Pio's aggregated report on every ${street}`}
+            className="rounded-md border border-line px-2 py-0.5 text-xs text-muted hover:border-accent hover:text-foreground"
+          >
+            Report
+          </button>
+        </div>
+        {deck(true)}
+      </div>
+    );
+  }
   return (
     <div className="flex h-full min-h-0">
       <div className="min-w-0 flex-1 overflow-y-auto p-4">
@@ -985,30 +1044,7 @@ function CardDeal({ ctx, data }: { ctx: Ctx; data: NodeData }) {
           onOpen={open}
         />
       </div>
-      <aside className="w-[430px] shrink-0 overflow-y-auto border-l border-line p-4">
-        <div className="grid w-fit grid-cols-[repeat(13,auto)] gap-1">
-          {SUITS.map((s) =>
-            RANKS.map((r) => {
-              const c = `${r}${s}`;
-              const child = byCard.get(c);
-              const group = groups.find((g) => g.cards.includes(c));
-              return (
-                <button
-                  key={c}
-                  type="button"
-                  disabled={!child}
-                  onClick={() => open(c)}
-                  title={group?.name}
-                  className={cx("rounded p-px", child ? "hover:ring-2 hover:ring-accent" : "opacity-15")}
-                  style={group ? { boxShadow: `inset 0 -3px 0 ${group.color}` } : undefined}
-                >
-                  <Card card={c} big />
-                </button>
-              );
-            }),
-          )}
-        </div>
-      </aside>
+      <aside className="w-[430px] shrink-0 overflow-y-auto border-l border-line p-4">{deck(false)}</aside>
     </div>
   );
 }

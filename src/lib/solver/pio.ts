@@ -381,6 +381,8 @@ export function pioStats(
   if (villain) players[other(actor)] = villain;
 
   const toBb = (x: number | null | undefined) => (x == null || !Number.isFinite(x) ? null : round(x / CHIPS_PER_BB, 3));
+  // Folding wins no part of the pot: its EV is 0, whatever the solver read.
+  const fold = d.children.map((c) => (c.last ?? c.id.split(":").pop()) === "f");
   const node: Record<string, number> = {};
   const actions: Record<string, (number | null)[]> = {};
   for (let h = 0; h < keys.length; h++) {
@@ -388,7 +390,7 @@ export function pioStats(
     if (!k || (d.range[h] ?? 0) <= 0) continue;
     const v = toBb(st.ev[h]);
     if (v != null) node[k] = v;
-    actions[k] = st.childEv.map((c) => toBb(c?.[h]));
+    actions[k] = st.childEv.map((c, i) => (fold[i] ? 0 : toBb(c?.[h])));
   }
   const total = weightedMean(st.ev, st.evWeights);
   const evOf = (values: PioVector | undefined, range: PioVector | undefined) => {
@@ -414,7 +416,7 @@ export function pioStats(
     villainStats.evTotal = vt == null ? null : round(vt / CHIPS_PER_BB, 3);
   }
   const actionTotals = st.childEv.map((c, i) =>
-    c ? weightedMean(c, st.evWeights, (h) => d.strategy[i]?.[h] ?? 0) : null,
+    fold[i] ? 0 : c ? weightedMean(c, st.evWeights, (h) => d.strategy[i]?.[h] ?? 0) : null,
   );
   return {
     source: "pio",
