@@ -311,7 +311,19 @@ function useNodes(file: string, ids: string[]): Map<string, NodeData> {
 function SaveView({ file, active, side, onSide }: { file: string; active: boolean; side: boolean; onSide: () => void }) {
   const [tree, setTree] = useState<PioTree | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [line, setLine] = useState<Step[]>([]);
+  // The path walked, and how much of it is the line studied: stepping back
+  // keeps the rest as a ghost, to step forward again along it.
+  const [nav, setNav] = useState<{ path: Step[]; depth: number }>({ path: [], depth: 0 });
+  const line = useMemo(() => nav.path.slice(0, nav.depth), [nav]);
+  const ghost = useMemo(() => nav.path.slice(nav.depth), [nav]);
+  /** Makes `next` the line, keeping the ghost when `next` follows the path. */
+  const setLine = useCallback((f: (l: Step[]) => Step[]) => {
+    setNav(({ path, depth }) => {
+      const next = f(path.slice(0, depth));
+      const onPath = next.length <= path.length && next.every((s, i) => s.id === path[i].id);
+      return onPath ? { path, depth: next.length } : { path: next, depth: next.length };
+    });
+  }, []);
 
   useEffect(() => {
     let stop = false;
@@ -320,7 +332,7 @@ function SaveView({ file, active, side, onSide }: { file: string; active: boolea
       .then((t) => {
         if (stop) return;
         setTree(t);
-        setLine([{ id: t.first.id }]);
+        setNav({ path: [{ id: t.first.id }], depth: 1 });
       })
       .catch((e) => !stop && setError(errText(e)));
     return () => {
@@ -350,8 +362,13 @@ function SaveView({ file, active, side, onSide }: { file: string; active: boolea
     forward.current = false;
     setLine((l) => (l.length > 1 ? l.slice(0, -1) : l));
   }, []);
+  const restore = useCallback((k: number) => {
+    forward.current = false;
+    setNav(({ path, depth }) => ({ path, depth: Math.min(path.length, depth + k + 1) }));
+  }, []);
   const replaceCard = useCallback(
     (at: number, card: string) =>
+      // The same line on another card; the ghost (another line) is dropped.
       setLine((l) =>
         l.map((s) => {
           const parts = s.id.split(":");
@@ -392,7 +409,7 @@ function SaveView({ file, active, side, onSide }: { file: string; active: boolea
     return POSTFLOP_ORDER.indexOf(a) < POSTFLOP_ORDER.indexOf(b) ? { OOP: a, IP: b } : { OOP: b, IP: a };
   }, [file]);
   const name = useCallback((p: PioPlayer | undefined) => (p ? (seats?.[p] ?? p) : ""), [seats]);
-  const nodes = useNodes(file, line.map((s) => s.id));
+  const nodes = useNodes(file, nav.path.map((s) => s.id));
 
   const tail = line[line.length - 1];
   const tailData = tail ? nodes.get(tail.id) : undefined;
@@ -419,6 +436,8 @@ function SaveView({ file, active, side, onSide }: { file: string; active: boolea
       <TreeBar
         ctx={ctx}
         line={line}
+        ghost={ghost}
+        onRestore={restore}
         nodes={nodes}
         side={side}
         onSide={onSide}
@@ -502,6 +521,8 @@ function DeckPicker({ board, current, onPick }: { board: string[]; current: stri
 function TreeBar({
   ctx,
   line,
+  ghost,
+  onRestore,
   nodes,
   side,
   onSide,
@@ -510,6 +531,9 @@ function TreeBar({
 }: {
   ctx: Ctx;
   line: Step[];
+  /** The path beyond the line, left when stepping back: shown faded, a click away. */
+  ghost: Step[];
+  onRestore: (k: number) => void;
   nodes: Map<string, NodeData>;
   side: boolean;
   onSide: () => void;
@@ -523,11 +547,12 @@ function TreeBar({
   useEffect(() => setMenu(null), [line]);
   const { tree, name } = ctx;
 
-  const cols: Col[] = line.map((s, i) => {
+  const full = [...line, ...ghost];
+  const cols: Col[] = full.map((s, i) => {
     const data = nodes.get(s.id);
     if (!data) return { kind: "loading", i };
     const n = data.node;
-    const next = line[i + 1]?.id ?? null;
+    const next = full[i + 1]?.id ?? null;
     if (n.type === "SPLIT_NODE") {
       const card = next ? next.split(":").pop()! : null;
       return { kind: "card", i, street: n.board.length === 3 ? "Turn" : "River", card, at: s.id.split(":").length, board: n.board, data };
@@ -542,6 +567,21 @@ function TreeBar({
   const behind = (n: PioNode) => bb(tree.effectiveStack - Math.max(n.pot.oop, n.pot.ip));
   const potOf = (n: PioNode) => bb(n.pot.oop + n.pot.ip + n.pot.start);
   const last = line.length - 1;
+  /** Studies the node at index j of the path (the line or its ghost). */
+  const select = (j: number) => (j <= last ? onCut(j) : onRestore(j - line.length));
+  const chevron = (i: number, open: boolean, title: string) => (
+    <button
+      type="button"
+      onClick={() => setMenu(open ? null : i)}
+      title={title}
+      className={cx(
+        "flex h-6 w-5 items-center justify-center rounded text-sm leading-none text-muted hover:bg-inset hover:text-foreground",
+        open && "bg-inset text-foreground",
+      )}
+    >
+      ▾
+    </button>
+  );
   const pickCard = (c: Extract<Col, { kind: "card" }>, card: string) =>
     c.card ? onReplaceCard(c.at, card) : ctx.go(`${c.data.node.id}:${card}`);
   const sizeOf = (o: PioAction) => (o.sizeBb != null && o.kind === "bet" && !o.allIn ? fmtBb(o.sizeBb) : null);
@@ -549,19 +589,21 @@ function TreeBar({
   const chip = (c: Col) => {
     if (c.kind === "loading") return <div key={c.i} className="h-7 w-14 shrink-0 animate-pulse rounded-md bg-inset" />;
     const isLast = c.i === last;
-    const open = menu === c.i;
+    const isGhost = c.i > last;
+    const open = !isGhost && menu === c.i;
     if (c.kind === "card") {
       return (
-        <div key={c.i} className="relative shrink-0">
+        <div key={c.i} className="relative flex shrink-0 items-center">
           <button
             type="button"
-            onClick={() => setMenu(open ? null : c.i)}
+            onClick={() => (c.card ? select(c.i + 1) : setMenu(open ? null : c.i))}
             title={`${c.street} · pot ${potOf(c.data.node)}bb`}
             className={cx("flex h-7 items-center gap-1 rounded-md px-1.5", isLast || open ? "bg-accent/15" : "hover:bg-inset")}
           >
-            {c.card ? <Card card={c.card} /> : <span className="text-xs font-semibold text-accent">{c.street} ▾</span>}
+            {c.card ? <Card card={c.card} /> : <span className="text-xs font-semibold text-accent">{c.street}</span>}
             <span className="text-[11px] tabular-nums text-muted">{potOf(c.data.node)}</span>
           </button>
+          {!isGhost && chevron(c.i, open, `Another ${c.street.toLowerCase()}`)}
           {open && (
             <div className="absolute left-0 top-full z-30 mt-1 rounded-md border border-line bg-surface p-2 shadow-lg">
               <div className="mb-1.5 flex items-center justify-between text-[11px] text-muted">
@@ -589,7 +631,7 @@ function TreeBar({
       <div key={c.i} className="relative flex shrink-0 items-center">
         <button
           type="button"
-          onClick={() => onCut(c.i)}
+          onClick={() => select(c.i)}
           title={`${name(n.player)} · ${behind(n)}bb behind`}
           className={cx(
             "flex h-7 items-center rounded-md px-1.5 text-xs",
@@ -598,19 +640,25 @@ function TreeBar({
         >
           {name(n.player)}
         </button>
-        {opt && (
-          <button
-            type="button"
-            onClick={() => setMenu(open ? null : c.i)}
-            title="Other actions"
-            className={cx("ml-px flex h-6 items-center gap-0.5 rounded px-1.5 text-xs font-semibold text-white [text-shadow:0_1px_2px_rgb(0_0_0/0.45)]", open && "ring-2 ring-accent")}
-            style={{ backgroundColor: c.colors[k] }}
-          >
-            {opt.label}
-            <span className="text-[9px] opacity-70">▾</span>
-          </button>
+        {opt && !isLast && (
+          <>
+            <button
+              type="button"
+              onClick={() => select(c.i + 1)}
+              title={sizeOf(opt) ? `${opt.label} · ${sizeOf(opt)}bb` : opt.label}
+              className={cx(
+                "ml-px flex h-6 items-center rounded px-1.5 text-xs font-semibold text-white [text-shadow:0_1px_2px_rgb(0_0_0/0.45)]",
+                open && "ring-2 ring-accent",
+              )}
+              style={{ backgroundColor: c.colors[k] }}
+            >
+              {opt.label}
+            </button>
+            {!isGhost && chevron(c.i, open, "Other actions")}
+          </>
         )}
-        {/* The decision being studied: its actions, one click to step forward. */}
+        {/* The decision being studied: its actions, one click to step forward
+            (the one of the ghost path ringed). */}
         {isLast && (
           <span className="ml-1 flex items-center gap-1">
             {c.options.map((o, j) => (
@@ -619,7 +667,10 @@ function TreeBar({
                 type="button"
                 onClick={() => ctx.go(o.childId)}
                 title={`${j + 1}`}
-                className="flex h-6 items-center gap-1 rounded px-1.5 text-xs font-semibold text-white opacity-80 [text-shadow:0_1px_2px_rgb(0_0_0/0.45)] hover:opacity-100"
+                className={cx(
+                  "flex h-6 items-center gap-1 rounded px-1.5 text-xs font-semibold text-white [text-shadow:0_1px_2px_rgb(0_0_0/0.45)] hover:opacity-100",
+                  o.childId === c.chosen ? "opacity-100 ring-2 ring-foreground/60" : "opacity-75",
+                )}
                 style={{ backgroundColor: c.colors[j] }}
               >
                 {o.label}
@@ -676,12 +727,21 @@ function TreeBar({
         </span>
         <span className="text-[11px] tabular-nums text-muted">{bb(tree.root.pot.start)}</span>
       </button>
-      {cols.map((c) => [
-        <span key={`s${c.i}`} className="shrink-0 text-[10px] text-muted/50">
-          ›
-        </span>,
-        chip(c),
-      ])}
+      {cols.map((c) =>
+        c.i > last ? (
+          <span key={c.i} className="flex shrink-0 items-center gap-0.5 opacity-40 transition-opacity hover:opacity-90">
+            <span className="text-[10px] text-muted/50">›</span>
+            {chip(c)}
+          </span>
+        ) : (
+          [
+            <span key={`s${c.i}`} className="shrink-0 text-[10px] text-muted/50">
+              ›
+            </span>,
+            chip(c),
+          ]
+        ),
+      )}
     </div>
   );
 }
