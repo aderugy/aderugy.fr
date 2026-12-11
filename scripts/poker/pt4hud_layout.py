@@ -8,6 +8,7 @@ The .pt4hud file is a tagged binary stream (big endian):
   b = 1 byte bool · d = 80-bit extended float · < … > = list
 """
 import json
+import re
 import struct
 import sys
 
@@ -98,6 +99,32 @@ def element(e):
     return item
 
 
+# PT4 keeps the "in position / out of position" filter of a stat outside the
+# element fields decoded above, so a stat labelled "… In Position" and one
+# labelled "… Out of Position" come out identical. The label decides: the stat
+# right after it (same row) becomes "<stat> IP" / "<stat> OOP", which the
+# bridge's catalogue defines (internal/pt4/stats.go, addPositional).
+IP_LABEL = re.compile(r"\b(in pos(ition)?|ip)\b", re.I)
+OOP_LABEL = re.compile(r"\b(out of pos(ition)?|oop)\b", re.I)
+
+
+def positional(items):
+    for i, it in enumerate(items):
+        if it["t"] != "text":
+            continue
+        suffix = " OOP" if OOP_LABEL.search(it["text"]) else " IP" if IP_LABEL.search(it["text"]) else None
+        if not suffix:
+            continue
+        for nxt in items[i + 1:]:
+            if nxt["t"] in ("br", "hr"):
+                break
+            if nxt["t"] == "stat":
+                if not nxt["stat"].endswith((" IP", " OOP")):
+                    nxt["stat"] += suffix
+                break
+    return items
+
+
 def main(src: str, dst: str):
     header, data = parse(open(src, "rb").read())
     if header != "PT4.Hud.Layout.Export":
@@ -105,7 +132,7 @@ def main(src: str, dst: str):
     layout = data[1][0]
     groups = []
     for g in layout[2:]:
-        items = [x for x in (element(e) for e in g[15][1:]) if x]
+        items = positional([x for x in (element(e) for e in g[15][1:]) if x])
         group = {"name": g[0], "main": g[1] == 1 and not groups, "items": items}
         # The group's popup menu: "TTL:<title>\tPOP:<group>" lines.
         menu = []

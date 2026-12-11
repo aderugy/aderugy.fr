@@ -202,6 +202,7 @@ func Catalogue() map[string]*Stat {
 	}
 	p("Preflop Limp Call", limpFaced, is(second, 'C'))
 	p("Preflop Limp Fold", limpFaced, is(second, 'F'))
+	p("Preflop Limp Raise", limpFaced, is(second, 'R'))
 	px("Att To Steal", flag(FStealOpp), flag(FStealAtt))
 	px("Att To Steal - SB", and(flag(FStealOpp), func(h *Hand) bool { return h.Cat == 2 }), flag(FStealAtt))
 	p("Fold to Steal", flag(FBlindDefOpp), func(h *Hand) bool { return h.F(FSbStealFold) || h.F(FBbStealFold) })
@@ -315,6 +316,19 @@ func Catalogue() map[string]*Stat {
 			return agg, agg + float64(h.Call[st]) + b2f(h.F(f(FFFold)))
 		}, false)
 	}
+	// In / out of position: the same stat, counted only in the hands where the
+	// player had (or lacked) position on that street (flg_<st>_has_position:
+	// last to act among the players who saw it). Named "<stat> IP" / "<stat> OOP".
+	for _, s := range streets {
+		st, L, W := s.st, s.letter, s.word
+		for _, base := range []string{
+			"CBet " + W, "Fold to " + L + " CBet", "Call " + L + " CBet", "Raise " + L + " CBet",
+			"Fold to " + L + " CBet in non-3Bet+ Pot", "Fold to " + L + " Bet", "Call " + L + " Bet",
+		} {
+			addPositional(m, base, st)
+		}
+	}
+	addPositional(m, "Delayed Turn CBet", Turn)
 	m["Float Flop in 3Bet Pot"] = &Stat{Name: "Float Flop in 3Bet Pot", Kind: Pct, Acc: m["Float Flop in 3Bet+ Pot"].Acc}
 	m["Probe Total"] = &Stat{Name: "Probe Total", Kind: Pct, Acc: func(h *Hand) (float64, float64) {
 		n1, d1 := m["Probe Turn"].Acc(h)
@@ -322,4 +336,24 @@ func Catalogue() map[string]*Stat {
 		return n1 + n2, d1 + d2
 	}}
 	return m
+}
+
+// addPositional adds "<base> IP" and "<base> OOP" to m.
+func addPositional(m map[string]*Stat, base string, st int) {
+	b := m[base]
+	if b == nil {
+		panic("addPositional: no stat " + base)
+	}
+	for _, v := range []struct {
+		suffix string
+		ip     bool
+	}{{" IP", true}, {" OOP", false}} {
+		ip, acc := v.ip, b.Acc
+		m[base+v.suffix] = &Stat{Name: base + v.suffix, Kind: b.Kind, Acc: func(h *Hand) (float64, float64) {
+			if h.F(sf(st, FFHasPosition)) != ip {
+				return 0, 0
+			}
+			return acc(h)
+		}}
+	}
 }
