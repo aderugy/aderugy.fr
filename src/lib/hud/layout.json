@@ -2058,7 +2058,7 @@
     },
     {
      "t": "stat",
-     "stat": "CBet Flop",
+     "stat": "CBet Flop IP",
      "pos": 0,
      "color": "#c6ffc6"
     },
@@ -2068,7 +2068,7 @@
     },
     {
      "t": "stat",
-     "stat": "Call F CBet",
+     "stat": "Call F CBet IP",
      "pos": 0,
      "color": "#c6ffc6"
     },
@@ -2081,7 +2081,7 @@
     },
     {
      "t": "stat",
-     "stat": "CBet Flop",
+     "stat": "CBet Flop OOP",
      "pos": 0,
      "color": "#c6ffc6"
     },
@@ -2091,7 +2091,7 @@
     },
     {
      "t": "stat",
-     "stat": "Call F CBet",
+     "stat": "Call F CBet OOP",
      "pos": 0,
      "color": "#c6ffc6"
     },
@@ -2738,7 +2738,7 @@
     },
     {
      "t": "stat",
-     "stat": "CBet Turn",
+     "stat": "CBet Turn IP",
      "pos": 0,
      "color": "#c6ffc6"
     },
@@ -2748,7 +2748,7 @@
     },
     {
      "t": "stat",
-     "stat": "Call T CBet",
+     "stat": "Call T CBet IP",
      "pos": 0,
      "color": "#c6ffc6"
     },
@@ -2761,7 +2761,7 @@
     },
     {
      "t": "stat",
-     "stat": "CBet Turn",
+     "stat": "CBet Turn OOP",
      "pos": 0,
      "color": "#c6ffc6"
     },
@@ -2771,7 +2771,7 @@
     },
     {
      "t": "stat",
-     "stat": "Call T CBet",
+     "stat": "Call T CBet OOP",
      "pos": 0,
      "color": "#c6ffc6"
     },
@@ -3426,7 +3426,7 @@
     },
     {
      "t": "stat",
-     "stat": "CBet River",
+     "stat": "CBet River IP",
      "pos": 0,
      "color": "#c6ffc6"
     },
@@ -3436,7 +3436,7 @@
     },
     {
      "t": "stat",
-     "stat": "Call R CBet",
+     "stat": "Call R CBet IP",
      "pos": 0,
      "color": "#c6ffc6"
     },
@@ -3449,7 +3449,7 @@
     },
     {
      "t": "stat",
-     "stat": "CBet River",
+     "stat": "CBet River OOP",
      "pos": 0,
      "color": "#c6ffc6"
     },
@@ -3459,7 +3459,7 @@
     },
     {
      "t": "stat",
-     "stat": "Call R CBet",
+     "stat": "Call R CBet OOP",
      "pos": 0,
      "color": "#c6ffc6"
     },
@@ -4595,7 +4595,7 @@
     },
     {
      "t": "stat",
-     "stat": "Fold to R Bet",
+     "stat": "Fold to R Bet OOP",
      "pos": 0,
      "ranges": [
       [
@@ -4617,7 +4617,7 @@
     },
     {
      "t": "stat",
-     "stat": "Fold to R CBet in non-3Bet+ Pot",
+     "stat": "Fold to R CBet in non-3Bet+ Pot OOP",
      "pos": 0,
      "ranges": [
       [
@@ -4642,7 +4642,7 @@
     },
     {
      "t": "stat",
-     "stat": "Fold to R Bet",
+     "stat": "Fold to R Bet IP",
      "pos": 0,
      "ranges": [
       [
@@ -4664,7 +4664,7 @@
     },
     {
      "t": "stat",
-     "stat": "Fold to R CBet in non-3Bet+ Pot",
+     "stat": "Fold to R CBet in non-3Bet+ Pot IP",
      "pos": 0,
      "ranges": [
       [
@@ -4872,7 +4872,7 @@
     },
     {
      "t": "stat",
-     "stat": "Delayed Turn CBet",
+     "stat": "Delayed Turn CBet OOP",
      "pos": 2
     },
     {
@@ -4884,7 +4884,7 @@
     },
     {
      "t": "stat",
-     "stat": "Delayed Turn CBet",
+     "stat": "Delayed Turn CBet IP",
      "pos": 0
     }
    ]

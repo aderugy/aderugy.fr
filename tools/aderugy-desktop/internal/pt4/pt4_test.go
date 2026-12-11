@@ -102,6 +102,7 @@ func TestPreflopStats(t *testing.T) {
 	eq(t, v, "Att To Steal", 0, 1, 1)
 	eq(t, v, "Preflop Limp Call", 0, 1, 1)
 	eq(t, v, "Preflop Limp Fold", 0, 0, 1)
+	eq(t, v, "Preflop Limp Raise", 0, 0, 1)
 	eq(t, v, "Call PF 2Bet", 0, 1, 1)
 	eq(t, v, "Cold Call 2Bet PF", 0, 1, 1)
 	eq(t, v, "3Bet vs EP 2Bet", 0, 0, 1)
@@ -134,6 +135,40 @@ func TestPostflopStats(t *testing.T) {
 	eq(t, v, "Float Flop", 0, 1, 1)
 	eq(t, v, "CBet Flop Multiway", 0, 0, 0)
 	eq(t, v, "Flop AF", 0, 2, 0)
+}
+
+func TestLimpRaise(t *testing.T) {
+	// CO limps, faces an iso-raise and 3bets it.
+	h := hand(1, 5, FVpip, FPOpenOpp, FPLimp, FPFaceRaise, FP3betOpp, FP3bet)
+	h.PCall, h.PRaise, h.Act[Pre], h.Aggr[Pre] = 1, 1, "CR", "801"
+	v := Compute(SortedCatalogue(), []Hand{h})
+	eq(t, v, "Preflop Limp Raise", 0, 1, 1)
+	eq(t, v, "Preflop Limp Raise", 5, 1, 1) // CO column
+	eq(t, v, "Preflop Limp Call", 0, 0, 1)
+	eq(t, v, "Preflop Limp Fold", 0, 0, 1)
+}
+
+// IP / OOP variants split a stat by flg_<street>_has_position.
+func TestPositionalStats(t *testing.T) {
+	// CO (PFA) cbets the flop out of position.
+	oop := hand(1, 5, FVpip, FPFirstRaise, FFSaw, FFOpenOpp, FFBet, FFCbetOpp, FFCbet)
+	// BTN (PFA) checks back the flop in position.
+	ip := hand(0, 6, FVpip, FPFirstRaise, FFSaw, FFOpenOpp, FFCheck, FFCbetOpp, FFHasPosition)
+	// BTN calls a cbet in position; SB folds to one out of position.
+	callIP := hand(0, 6, FVpip, FFSaw, FFCbetDefOpp, FFHasPosition)
+	callIP.EnumCbet[Flop] = 'C'
+	foldOOP := hand(9, 2, FVpip, FFSaw, FFCbetDefOpp)
+	foldOOP.EnumCbet[Flop] = 'F'
+
+	v := Compute(SortedCatalogue(), []Hand{oop, ip, callIP, foldOOP})
+	eq(t, v, "CBet Flop", 0, 1, 2)
+	eq(t, v, "CBet Flop IP", 0, 0, 1)
+	eq(t, v, "CBet Flop OOP", 0, 1, 1)
+	eq(t, v, "Call F CBet", 0, 1, 2)
+	eq(t, v, "Call F CBet IP", 0, 1, 1)
+	eq(t, v, "Call F CBet OOP", 0, 0, 1)
+	eq(t, v, "Fold to F CBet OOP", 0, 1, 1)
+	eq(t, v, "CBet Turn IP", 0, 0, 0)
 }
 
 func TestFilter(t *testing.T) {
