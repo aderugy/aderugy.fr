@@ -10,6 +10,7 @@ import {
   SUIT_SYMBOLS,
   cardRank,
   cardSuit,
+  comboBlocked,
   comboCards,
   liveCombos,
   type Suit,
@@ -1216,8 +1217,7 @@ function Decision({ ctx, node }: { ctx: Ctx; node: PioNode }) {
   // An action picked (isolated): the graph shows the range taking it against
   // the other player's range as it stands — the solver's numbers at the child
   // decision when there is one, else this node's reweighted by the action.
-  const [graphAction, setGraphAction] = useState<number | null>(null);
-  const gi = isolate ?? graphAction;
+  const gi = isolate;
   const picked1 = gi != null && view ? view.pa[gi] : null;
   const childNode = picked1 && data ? data.d.children.find((c) => c.id === picked1.childId) : undefined;
   const childIsDecision = !!childNode?.player && childNode.type !== "END_NODE";
@@ -1380,8 +1380,6 @@ function Decision({ ctx, node }: { ctx: Ctx; node: PioNode }) {
               focus={focus}
               onHover={setHover}
               graph={graph}
-              graphAction={graphAction}
-              onGraphAction={setGraphAction}
             />
           )}
           {shownTab === "breakdown" && <Breakdown view={view} sections={sections} picked={picked} onPick={setPicked} name={name} />}
@@ -1963,8 +1961,6 @@ function RangesTab({
   focus,
   onHover,
   graph,
-  graphAction,
-  onGraphAction,
 }: {
   view: View;
   actor: PioPlayer;
@@ -1976,11 +1972,9 @@ function RangesTab({
   focus: string | null;
   onHover: (h: string | null) => void;
   graph: { stats: StrategyStats | null; note: string | null };
-  graphAction: number | null;
-  onGraphAction: (i: number | null) => void;
 }) {
   // The villain's range as combos (reach and equity from the stats).
-  const vView = useMemo<{ agg: Map<string, HandAgg>; combos: number; eq: number | null; ev: number | null } | null>(() => {
+  const vView = useMemo<{ agg: Map<string, HandAgg> } | null>(() => {
     const vs = view.stats?.players[villain];
     if (!vs) return null;
     const range: RangeCombo[] = Object.entries(vs.range).map(([combo, reach]) => ({
@@ -2004,30 +1998,57 @@ function RangesTab({
       h.eq = w > 0 ? s / w : null;
       a.set(hand, h);
     }
-    return { agg: a, combos: range.reduce((x, c) => x + c.reach, 0), eq: vs.equityTotal, ev: vs.evTotal ?? null };
+    return { agg: a };
   }, [view, villain, pass]);
-  const as = view.stats?.players[actor];
-  const aCombos = view.range.reduce((x, c) => x + c.reach, 0);
-  const pairs: { label: string; a: number | null; b: number | null; fmt: (x: number) => string }[] = [
-    { label: "Combos", a: aCombos, b: vView?.combos ?? null, fmt: (x) => x.toFixed(1) },
-    { label: "Equity", a: as?.equityTotal ?? null, b: vView?.eq ?? null, fmt: (x) => `${x.toFixed(1)}%` },
-    { label: "EV", a: as?.evTotal ?? null, b: vView?.ev ?? null, fmt: (x) => fmtBb(x) },
-  ];
-  const eqBuckets = (p: PioPlayer) => {
-    const ps = view.stats?.players[p];
-    const out = [0, 0, 0, 0];
-    let t = 0;
-    if (!ps) return out;
-    for (const [c, r] of Object.entries(ps.range)) {
-      const e = ps.equity[c];
-      if (e == null) continue;
-      out[e >= 75 ? 0 : e >= 50 ? 1 : e >= 25 ? 2 : 3] += r;
-      t += r;
+  // Centre stats: both ranges cut by the filters (hand groups, suits). With no
+  // filter the solver's own totals are kept; with one, means are weighted by reach.
+  const side = (range: RangeCombo[], ps: NonNullable<StrategyStats["players"][PioPlayer]> | undefined, ev: Record<string, number> | undefined) => {
+    const kept = pass ? range.filter(pass) : range;
+    let n = 0;
+    let eqS = 0;
+    let eqW = 0;
+    let evS = 0;
+    let evW = 0;
+    const buckets = [0, 0, 0, 0];
+    for (const c of kept) {
+      if (c.reach <= 0) continue;
+      n += c.reach;
+      const e = ps?.equity[c.combo];
+      if (e != null) {
+        eqS += e * c.reach;
+        eqW += c.reach;
+        buckets[e >= 75 ? 0 : e >= 50 ? 1 : e >= 25 ? 2 : 3] += c.reach;
+      }
+      const v = ev?.[c.combo];
+      if (v != null) {
+        evS += v * c.reach;
+        evW += c.reach;
+      }
     }
-    return out.map((x) => (t > 0 ? (x / t) * 100 : 0));
+    return {
+      combos: n,
+      eq: !pass ? (ps?.equityTotal ?? null) : eqW > 0 ? eqS / eqW : null,
+      ev: !pass ? (ps?.evTotal ?? null) : evW > 0 ? evS / evW : null,
+      buckets: buckets.map((x) => (eqW > 0 ? (x / eqW) * 100 : 0)),
+    };
   };
-  const ba = eqBuckets(actor);
-  const bv = eqBuckets(villain);
+  const as = view.stats?.players[actor];
+  const vs = view.stats?.players[villain];
+  const sa = side(view.range, as, as?.ev ?? view.stats?.ev?.node);
+  const sv = vs
+    ? side(
+        Object.entries(vs.range).map(([combo, reach]) => ({ combo, hand: comboToHandSafe(combo), reach, strategy: [100] })),
+        vs,
+        vs.ev,
+      )
+    : null;
+  const pairs: { label: string; a: number | null; b: number | null; fmt: (x: number) => string }[] = [
+    { label: "Combos", a: sa.combos, b: sv?.combos ?? null, fmt: (x) => x.toFixed(1) },
+    { label: "Equity", a: sa.eq, b: sv?.eq ?? null, fmt: (x) => `${x.toFixed(1)}%` },
+    { label: "EV", a: sa.ev, b: sv?.ev ?? null, fmt: (x) => fmtBb(x) },
+  ];
+  const ba = sa.buckets;
+  const bv = sv?.buckets ?? [0, 0, 0, 0];
   // Grids on top and the graph below share the height: no scrolling.
   const gridW = "min(calc((100vh - 190px) * 0.55 * 1.25), calc((100% - 224px) / 2))";
   return (
@@ -2092,29 +2113,7 @@ function RangesTab({
           dead={view.dead}
           name={name}
           note={graph.note}
-          pick={
-            <span className="flex items-center gap-1">
-              {[null, ...view.pa.map((_, i) => i)].map((i) => (
-                <button
-                  key={i ?? "all"}
-                  type="button"
-                  onClick={() => onGraphAction(i)}
-                  title={i == null ? `${name(actor)}'s whole range` : `${name(actor)}'s range that takes ${view.pa[i].label}`}
-                  className={cx(
-                    "h-5 rounded px-1.5 text-[11px] font-semibold",
-                    i == null
-                      ? graphAction == null
-                        ? "bg-inset text-foreground"
-                        : "text-muted hover:text-foreground"
-                      : cx("text-white [text-shadow:0_1px_2px_rgb(0_0_0/0.45)]", graphAction === i ? "ring-2 ring-foreground/60" : "opacity-60 hover:opacity-100"),
-                  )}
-                  style={i == null ? undefined : { backgroundColor: view.colors[i] }}
-                >
-                  {i == null ? "All" : view.pa[i].label}
-                </button>
-              ))}
-            </span>
-          }
+          cols={`${gridW} 200px ${gridW}`}
         />
       )}
     </div>
@@ -2122,21 +2121,23 @@ function RangesTab({
 }
 
 /**
- * Both players' equity (or EV) curves, wide and short, filling the height the
- * grids leave: combos sorted by value, the share of the range along the bottom.
+ * Both players' equity (or EV) curves: combos sorted by value, the share of
+ * the range along the bottom. The graph takes the left two columns of the grid
+ * row above; hovering it lists, on the right, the combos of each range that sit
+ * at that point of the curve.
  */
 function RangeCurves({
   stats,
   dead,
   name,
   note,
-  pick,
+  cols,
 }: {
   stats: StrategyStats;
   dead: Set<string>;
   name: (p: PioPlayer) => string;
   note?: string | null;
-  pick?: React.ReactNode;
+  cols: string;
 }) {
   const [kind, setKind] = useState<"equity" | "ev">("equity");
   const [size, setSize] = useState({ w: 0, h: 0 });
@@ -2154,13 +2155,16 @@ function RangeCurves({
     () =>
       (["OOP", "IP"] as PioPlayer[]).flatMap((p) => {
         const ps = stats.players[p];
-        const values = kind === "equity" ? ps?.equity : (ps?.ev ?? (p === stats.actor ? stats.ev?.node : undefined));
-        if (!ps || !values || !Object.keys(values).length) return [];
+        if (!ps) return [];
+        // Live combos in the range (dead cards removed), whatever the curve shows.
+        const combos = Object.entries(ps.range).reduce((a, [c, r]) => (r > 0 && !comboBlocked(c, dead) ? a + r : a), 0);
+        const values = kind === "equity" ? ps.equity : (ps.ev ?? (p === stats.actor ? stats.ev?.node : undefined));
+        if (!values || !Object.keys(values).length) return [];
         const pts = curvePoints(values, ps.range, dead);
         if (!pts.length) return [];
         const w = pts.reduce((a, q) => a + (q.x1 - q.x0), 0);
         const avg = w > 0 ? pts.reduce((a, q) => a + q.v * (q.x1 - q.x0), 0) / w : null;
-        return [{ p, pts, avg }];
+        return [{ p, pts, avg, combos, range: ps.range }];
       }),
     [stats, kind, dead],
   );
@@ -2174,72 +2178,118 @@ function RangeCurves({
   const Y = (v: number) => pad.t + H - ((v - lo) / (hi - lo || 1)) * H;
   const fmt = (v: number) => (kind === "equity" ? `${v.toFixed(1)}%` : fmtBb(v));
   const ticks = kind === "equity" ? [0, 25, 50, 75, 100] : [lo, (lo + hi) / 2, hi];
-  const at = (pts: { x0: number; x1: number; v: number; combo: string }[], x: number) => pts.find((q) => q.x1 >= x) ?? pts[pts.length - 1];
+  const atIdx = (pts: { x1: number }[], x: number) => {
+    const i = pts.findIndex((q) => q.x1 >= x);
+    return i < 0 ? pts.length - 1 : i;
+  };
+  // Rows that fit the hand list (one row ≈ 18px, minus its header).
+  const rows = Math.max(3, Math.floor((size.h - 22) / 18));
   return (
-    <div className="flex min-h-[140px] flex-1 flex-col">
-      <div className="mb-1 flex items-center gap-3 text-[11px]">
-        {(["equity", "ev"] as const).map((k) => (
-          <button
-            key={k}
-            type="button"
-            onClick={() => setKind(k)}
-            className={cx(kind === k ? "font-semibold text-foreground" : "text-muted hover:text-foreground")}
-          >
-            {k === "equity" ? "Equity" : "EV"}
-          </button>
-        ))}
-        {curves.map((c) => {
-          const h = hoverX != null ? at(c.pts, hoverX) : null;
-          return (
-            <span key={c.p} className="flex items-center gap-1 tabular-nums">
+    <div className="grid min-h-[140px] flex-1 gap-3" style={{ gridTemplateColumns: cols, gridTemplateRows: "minmax(0, 1fr)" }}>
+      <div className="flex min-h-0 flex-col" style={{ gridColumn: "1 / 3" }}>
+        <div className="mb-1 flex items-center gap-3 text-[11px]">
+          {(["equity", "ev"] as const).map((k) => (
+            <button
+              key={k}
+              type="button"
+              onClick={() => setKind(k)}
+              className={cx(kind === k ? "font-semibold text-foreground" : "text-muted hover:text-foreground")}
+            >
+              {k === "equity" ? "Equity" : "EV"}
+            </button>
+          ))}
+          {curves.map((c) => (
+            <span key={c.p} className="flex items-center gap-1 tabular-nums" title={`${name(c.p)} (${c.p}): average · combos`}>
               <span className="h-0.5 w-3 rounded" style={{ background: colors[c.p] }} />
               <b className="font-medium">{name(c.p)}</b>
-              <span className="text-muted">{h ? `${fmt(h.v)} · ${h.combo}` : c.avg != null ? fmt(c.avg) : ""}</span>
+              <span className="text-muted">{c.avg != null ? fmt(c.avg) : "–"}</span>
+              <span className="text-muted">· {c.combos.toFixed(1)}c</span>
             </span>
+          ))}
+          {note && <span className="truncate text-muted">{note}</span>}
+        </div>
+        <div ref={box} className="relative min-h-0 flex-1 rounded-md border border-line">
+          {size.w > 0 && size.h > 0 && (
+            <svg
+              width={size.w}
+              height={size.h}
+              className="absolute inset-0"
+              onPointerMove={(e) => {
+                const r = e.currentTarget.getBoundingClientRect();
+                setHoverX(Math.min(100, Math.max(0, ((e.clientX - r.left - pad.l) / (W || 1)) * 100)));
+              }}
+              onPointerLeave={() => setHoverX(null)}
+            >
+              {ticks.map((t) => (
+                <g key={t}>
+                  <line x1={pad.l} x2={pad.l + W} y1={Y(t)} y2={Y(t)} stroke="currentColor" className="text-foreground/10" />
+                  <text x={pad.l - 4} y={Y(t) + 3} textAnchor="end" className="fill-muted text-[9px] tabular-nums">
+                    {kind === "equity" ? t : fmtBb(t)}
+                  </text>
+                </g>
+              ))}
+              {[0, 25, 50, 75, 100].map((x) => (
+                <text key={x} x={X(x)} y={pad.t + H + 13} textAnchor="middle" className="fill-muted text-[9px] tabular-nums">
+                  {x}
+                </text>
+              ))}
+              {curves.map((c) => (
+                <path
+                  key={c.p}
+                  d={c.pts.map((q, i) => `${i ? "L" : "M"}${X(q.x0).toFixed(1)},${Y(q.v).toFixed(1)}H${X(q.x1).toFixed(1)}`).join("")}
+                  fill="none"
+                  stroke={colors[c.p]}
+                  strokeWidth={1.6}
+                />
+              ))}
+              {hoverX != null && (
+                <>
+                  <line x1={X(hoverX)} x2={X(hoverX)} y1={pad.t} y2={pad.t + H} stroke="currentColor" className="text-foreground/30" />
+                  {curves.map((c) => {
+                    const q = c.pts[atIdx(c.pts, hoverX)];
+                    return <circle key={c.p} cx={X(hoverX)} cy={Y(q.v)} r={3} fill={colors[c.p]} />;
+                  })}
+                </>
+              )}
+            </svg>
+          )}
+        </div>
+      </div>
+      <div className="grid min-h-0 grid-cols-2 gap-3 overflow-hidden pt-5 text-[11px] tabular-nums">
+        {curves.map((c) => {
+          const i = hoverX != null ? atIdx(c.pts, hoverX) : -1;
+          // A window of combos centred on the hovered one, best value on top.
+          const start = i < 0 ? 0 : Math.max(0, Math.min(c.pts.length - rows, i - Math.floor(rows / 2)));
+          const win = i < 0 ? [] : c.pts.slice(start, start + rows).map((q, k) => ({ ...q, k: start + k })).reverse();
+          return (
+            <div key={c.p} className="min-w-0">
+              <p className="mb-1 flex items-center gap-1.5 font-semibold">
+                <span className="h-0.5 w-3 rounded" style={{ background: colors[c.p] }} />
+                {name(c.p)}
+                {i >= 0 && <span className="font-normal text-muted">{Math.round(hoverX!)}%</span>}
+              </p>
+              {i < 0 ? (
+                <p className="text-muted" title="Hover the graph to list the hands at that point">
+                  ↔
+                </p>
+              ) : (
+                win.map((q) => (
+                  <div
+                    key={q.combo}
+                    className={cx("flex h-[18px] items-center gap-2 rounded px-1", q.k === i ? "bg-inset" : "opacity-70")}
+                    style={q.k === i ? { boxShadow: `inset 2px 0 0 ${colors[c.p]}` } : undefined}
+                  >
+                    <Combo combo={q.combo} />
+                    <span className="ml-auto">{fmt(q.v)}</span>
+                    <span className="w-8 text-right text-muted" title="Weight (combos)">
+                      {(c.range[q.combo] ?? 0).toFixed(2)}
+                    </span>
+                  </div>
+                ))
+              )}
+            </div>
           );
         })}
-        {note && <span className="truncate text-muted">{note}</span>}
-        {pick && <span className="ml-auto">{pick}</span>}
-      </div>
-      <div ref={box} className="relative min-h-0 flex-1 rounded-md border border-line">
-        {size.w > 0 && size.h > 0 && (
-          <svg
-            width={size.w}
-            height={size.h}
-            className="absolute inset-0"
-            onPointerMove={(e) => {
-              const r = e.currentTarget.getBoundingClientRect();
-              setHoverX(Math.min(100, Math.max(0, ((e.clientX - r.left - pad.l) / (W || 1)) * 100)));
-            }}
-            onPointerLeave={() => setHoverX(null)}
-          >
-            {ticks.map((t) => (
-              <g key={t}>
-                <line x1={pad.l} x2={pad.l + W} y1={Y(t)} y2={Y(t)} stroke="currentColor" className="text-foreground/10" />
-                <text x={pad.l - 4} y={Y(t) + 3} textAnchor="end" className="fill-muted text-[9px] tabular-nums">
-                  {kind === "equity" ? t : fmtBb(t)}
-                </text>
-              </g>
-            ))}
-            {[0, 25, 50, 75, 100].map((x) => (
-              <text key={x} x={X(x)} y={pad.t + H + 13} textAnchor="middle" className="fill-muted text-[9px] tabular-nums">
-                {x}
-              </text>
-            ))}
-            {curves.map((c) => (
-              <path
-                key={c.p}
-                d={c.pts.map((q, i) => `${i ? "L" : "M"}${X(q.x0).toFixed(1)},${Y(q.v).toFixed(1)}H${X(q.x1).toFixed(1)}`).join("")}
-                fill="none"
-                stroke={colors[c.p]}
-                strokeWidth={1.6}
-              />
-            ))}
-            {hoverX != null && (
-              <line x1={X(hoverX)} x2={X(hoverX)} y1={pad.t} y2={pad.t + H} stroke="currentColor" className="text-foreground/30" />
-            )}
-          </svg>
-        )}
       </div>
     </div>
   );
