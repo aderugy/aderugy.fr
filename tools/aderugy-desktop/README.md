@@ -145,7 +145,9 @@ A node is `{id, type, player, last, board, pot: {oop, ip, start}, children, flag
 - `last` is the action token: `c`, `f`, `b495`, or a card.
 - `bNNN` and `pot.oop` / `pot.ip` are the chips each player has put in **during the whole hand**, not the bet
   on that street.
-- EVs are in chips, on the basis PioViewer shows.
+- EVs are in chips, on the basis PioSOLVER's window shows: counted from the decision, so folding is 0 and the
+  two players' EVs add up to the pot less rake. The solver's own `calc_ev` counts from the start of the tree; the
+  bridge adds back what the player had put in (`pot.oop` / `pot.ip`) at that decision.
 - Combos out of range are `null` in EV and equity.
 - Averages over the range: weight by `evWeights` / `equityWeights`. `equityTotal` is the solver's own figure.
 
