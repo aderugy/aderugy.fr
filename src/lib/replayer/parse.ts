@@ -1,7 +1,8 @@
 /**
  * Parses a hand history as the room wrote it (PokerTracker 4 keeps the text in
- * cash_hand_histories). Written for Winamax cash games; PokerStars-style text
- * (the same grammar with "Hand #", "*** HOLE CARDS ***", "$") is read too.
+ * cash_hand_histories). Reads Winamax cash games, Betclic's own client (2025+,
+ * "*** HEADER ***" text) and PokerStars-style text (the same grammar as
+ * Winamax with "Hand #", "*** HOLE CARDS ***", "$").
  *
  * Amounts are in money, as in the text. Nothing here touches the DOM.
  */
@@ -73,6 +74,7 @@ const ALL_IN = /\s+and is all-in\s*$|\s+\(all-in\)\s*$/i;
 export class ParseError extends Error {}
 
 export function parseHandHistory(text: string): ParsedHand {
+  if (/^\uFEFF?\s*\*\*\* HEADER \*\*\*/.test(text)) return parseBetclic(text);
   const lines = text
     .replace(/^﻿/, "")
     .split(/\r?\n/)
@@ -223,3 +225,169 @@ export function parseHandHistory(text: string): ParsedHand {
   if (!out.maxSeats) out.maxSeats = Math.max(...out.seats.map((s) => s.seat), out.seats.length);
   return out;
 }
+
+/**
+ * Betclic's own client (since it left iPoker in 2025):
+ *
+ *   *** HEADER ***            "Key: value" lines (Hand ID, Blinds: €0.02/€0.05, Game Name: NLHE 0.02/0.05 6 Max…)
+ *   *** PLAYERS ***           Seat 4: Name (€5.00) [BTN SB Hero]
+ *   *** HOLE CARDS ***        Name: [Qh 9s]
+ *   *** PRE-FLOP ***          22:23:37 - Name: Posts SB €0.02 · Folds · Checks · Calls €0.05 (added) ·
+ *                             Bets €0.21 · Raises to €0.15 (total) · All-in · … and is all-in
+ *   *** FLOP *** [6c 9c 7s]   later streets carry the whole board
+ *   *** SHOWDOWN ***          Name shows [Qs Kh] (Pair) [best five]
+ *   *** SUMMARY ***           Name wins main pot of €1.05 · wins 1st side pot of …
+ *
+ * No uncalled bet is written back: the winner's amount includes it.
+ */
+function parseBetclic(text: string): ParsedHand {
+  const lines = text
+    .replace(/^\uFEFF/, "")
+    .split(/\r?\n/)
+    .map((l) => l.trim());
+  const header = new Map<string, string>();
+  const out: ParsedHand = {
+    site: "Betclic",
+    handId: "",
+    stakes: "",
+    sb: 0,
+    bb: 0,
+    currency: "€",
+    date: "",
+    table: "",
+    maxSeats: 0,
+    button: null,
+    seats: [],
+    hero: null,
+    heroCards: [],
+    actions: [],
+    board: [],
+    totalPot: null,
+    rake: null,
+  };
+  let section = "";
+  let street: Street = "preflop";
+  let names: string[] = [];
+  // Chips behind and put in on this street, to read a bare "All-in".
+  const behind = new Map<string, number>();
+  let inFront = new Map<string, number>();
+  let top = 0;
+  const pay = (n: string, x: number) => {
+    behind.set(n, r2((behind.get(n) ?? 0) - x));
+    inFront.set(n, r2((inFront.get(n) ?? 0) + x));
+    top = Math.max(top, inFront.get(n)!);
+  };
+
+  for (const line of lines) {
+    if (!line || /^-{3,}$/.test(line)) continue;
+    if (/^\*\*\* HEADER \*\*\*/.test(line) && section) break; // the next hand
+    const mark = line.match(STREET_MARK);
+    if (mark) {
+      section = mark[1].toUpperCase();
+      if (section === "FLOP" || section === "TURN" || section === "RIVER") {
+        street = section.toLowerCase() as Street;
+        const all = [...mark[2].matchAll(/\[([^\]]*)\]/g)].flatMap((g) => cards(g[1]));
+        const size = street === "flop" ? 3 : street === "turn" ? 4 : 5;
+        out.board = all.length >= size ? all.slice(0, size) : [...out.board, ...all].slice(0, size);
+        inFront = new Map();
+        top = 0;
+      }
+      continue;
+    }
+    if (section === "HEADER") {
+      const i = line.indexOf(":");
+      if (i > 0) header.set(line.slice(0, i).trim().toLowerCase(), line.slice(i + 1).trim());
+      continue;
+    }
+    if (section === "PLAYERS") {
+      const m = line.match(/^Seat\s+(\d+):\s+(.+?)\s+\(([^()]*\d[^()]*)\)(?:\s*\[([^\]]*)\])?\s*$/);
+      if (!m) continue;
+      const stack = parseMoney(m[3].split(",")[0]);
+      const tags = (m[4] ?? "").split(/\s+/);
+      out.seats.push({ seat: Number(m[1]), name: m[2], stack: Number.isFinite(stack) ? stack : 0 });
+      behind.set(m[2], Number.isFinite(stack) ? stack : 0);
+      if (tags.includes("BTN")) out.button = Number(m[1]);
+      if (tags.includes("Hero")) out.hero = m[2];
+      names = out.seats.map((s) => s.name).sort((a, b) => b.length - a.length);
+      continue;
+    }
+    if (section === "HOLE CARDS") {
+      const m = line.match(/^(.+):\s*\[([^\]]+)\]$/);
+      if (m && m[1] === out.hero) out.heroCards = cards(m[2]);
+      continue;
+    }
+    if (section === "SUMMARY") {
+      const m = line.match(/^(.+?) wins (?:main pot|\S+ side pot|pot) of (.+)$/i);
+      if (m) out.actions.push({ kind: "collect", street, name: m[1], amount: parseMoney(m[2]) });
+      continue;
+    }
+    if (section === "SHOWDOWN") {
+      const m = line.match(/^(.+?) shows \[([^\]]+)\]/);
+      if (m) out.actions.push({ kind: "show", street, name: m[1], cards: cards(m[2]) });
+      else if (/ mucks/.test(line)) out.actions.push({ kind: "muck", street, name: line.replace(/ mucks.*$/, "") });
+      continue;
+    }
+
+    // An action: "22:23:37 - Name: Raises to €0.15"
+    const body = line.replace(/^\d{1,2}:\d{2}:\d{2}\s*-\s*/, "");
+    const name = names.find((n) => body.startsWith(n + ": "));
+    if (!name) continue;
+    const act = body.slice(name.length + 2).trim();
+    const allIn = /all-?in/i.test(act);
+    const done = inFront.get(name) ?? 0;
+    let m: RegExpMatchArray | null;
+    if ((m = act.match(/^Posts\s+(SB|BB|Small Blind|Big Blind|Ante|Straddle)\b\s*(.+?)(?:\s+and is all-in)?$/i))) {
+      const k = m[1].toLowerCase();
+      const blind = k === "sb" || k === "small blind" ? "sb" : k === "bb" || k === "big blind" ? "bb" : k === "ante" ? "ante" : "straddle";
+      const x = parseMoney(m[2]);
+      if (blind === "ante") behind.set(name, r2((behind.get(name) ?? 0) - x));
+      else pay(name, x);
+      out.actions.push({ kind: "post", street, name, amount: x, blind });
+    } else if (/^Folds/i.test(act)) {
+      out.actions.push({ kind: "fold", street, name });
+    } else if (/^Checks/i.test(act)) {
+      out.actions.push({ kind: "check", street, name });
+    } else if ((m = act.match(/^Calls\s+(.+?)(?:\s+and is all-in)?$/i))) {
+      const x = parseMoney(m[1]);
+      pay(name, x);
+      out.actions.push({ kind: "call", street, name, amount: x, allIn: allIn || (behind.get(name) ?? 1) <= 0 });
+    } else if ((m = act.match(/^Bets\s+(.+?)(?:\s+and is all-in)?$/i))) {
+      const x = parseMoney(m[1]);
+      pay(name, x);
+      out.actions.push({ kind: "bet", street, name, amount: x, allIn: allIn || (behind.get(name) ?? 1) <= 0 });
+    } else if ((m = act.match(/^Raises\b.*?\bto\s+(.+?)(?:\s+and is all-in)?$/i))) {
+      const to = parseMoney(m[1]);
+      pay(name, r2(to - done));
+      out.actions.push({ kind: "raise", street, name, to, allIn: allIn || (behind.get(name) ?? 1) <= 0 });
+    } else if (allIn) {
+      // A bare "All-in": the rest of the stack goes in.
+      const rest = Math.max(0, behind.get(name) ?? 0);
+      const to = r2(done + rest);
+      const before = top;
+      pay(name, rest);
+      if (to <= before) out.actions.push({ kind: "call", street, name, amount: rest, allIn: true });
+      else if (before === 0) out.actions.push({ kind: "bet", street, name, amount: rest, allIn: true });
+      else out.actions.push({ kind: "raise", street, name, to, allIn: true });
+    }
+  }
+
+  out.handId = header.get("hand id") ?? "";
+  const blinds = header.get("blinds") ?? "";
+  out.stakes = blinds;
+  const [sbRaw = "", bbRaw = ""] = blinds.split("/");
+  out.sb = parseMoney(sbRaw) || 0;
+  out.bb = parseMoney(bbRaw) || 0;
+  out.currency = blinds.match(/[€$£]/)?.[0] ?? "€";
+  out.date = header.get("date & time") ?? "";
+  out.table = header.get("game name") ?? header.get("table id") ?? "";
+  out.maxSeats = Number(out.table.match(/(\d+)\s*max/i)?.[1] ?? 0);
+  const pot = header.get("total pot");
+  if (pot) out.totalPot = parseMoney(pot);
+  const rake = header.get("rake");
+  if (rake) out.rake = parseMoney(rake);
+  if (out.seats.length === 0) throw new ParseError("no seats in the hand history");
+  if (!out.maxSeats) out.maxSeats = Math.max(...out.seats.map((s) => s.seat), out.seats.length);
+  return out;
+}
+
+const r2 = (x: number) => Math.round(x * 100) / 100;

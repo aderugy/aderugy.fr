@@ -14,8 +14,8 @@ import (
 // ReplayerURL is the site's replayer; the hand's id_hand goes at the end.
 const ReplayerURL = "https://aderugy.fr/poker/replayer/"
 
-const pt4Schema = `PokerTracker 4 database (PostgreSQL 16), cash games, Winamax. Main tables:
-- cash_hand_summary h (one row per hand): id_hand, hand_no (Winamax's number), id_site, id_limit, id_table, date_played (Europe/Paris wall time, not UTC), cnt_players, cnt_players_f/t/r (players seeing flop/turn/river), card_1…card_5 (board), amt_pot, amt_rake, str_aggressors_p/f/t/r and str_actors_p/f/t/r (positions in action order), flg_tag.
+const pt4Schema = `PokerTracker 4 database (PostgreSQL 16), cash games on Winamax and Betclic (the site: player.id_site / cash_hand_summary.id_site → lookup_sites.site_name, ILIKE '%betclic%'). Main tables:
+- cash_hand_summary h (one row per hand): id_hand, hand_no (the room's hand number), id_site, id_limit, id_table, date_played (Europe/Paris wall time, not UTC), cnt_players, cnt_players_f/t/r (players seeing flop/turn/river), card_1…card_5 (board), amt_pot, amt_rake, str_aggressors_p/f/t/r and str_actors_p/f/t/r (positions in action order), flg_tag.
 - cash_hand_player_statistics s (one row per player per hand): id_hand, id_player, date_played, id_limit, position (0 BTN, 1 CO, 2 MP, 3 EP…, 9 SB, 8 BB), cnt_players_lookup_position, holecard_1, holecard_2 (0 = unknown), amt_won (money; divide by cash_limit.amt_bb for bb), amt_bet_ttl, amt_before (stack), val_equity, flg_vpip, flg_p_first_raise, flg_p_3bet, flg_p_4bet, flg_p_fold, flg_f_saw, flg_t_saw, flg_r_saw, flg_showdown, flg_won_hand, flg_f_cbet, flg_f_bet, flg_f_check_raise, enum_allin, id_action_p/f/t/r (→ lookup_actions.action, e.g. 'R', 'C', 'XC', 'RF', 'B', 'XR').
 - player (id_player, player_name, id_site). The user's accounts: aderugx and aderugy.
 - cash_limit (id_limit, limit_name e.g. 'NL50', amt_sb, amt_bb, limit_currency). cash_table (id_table, table_name).
@@ -46,7 +46,7 @@ func init() {
 				"PT4 tags, the original hand history text, and its replayer link on aderugy.fr.",
 			InputSchema: obj(map[string]any{
 				"id":     map[string]any{"type": "integer", "description": "PT4's id_hand"},
-				"handNo": map[string]any{"type": "string", "description": "Or the room's hand number (cash_hand_summary.hand_no)"},
+				"handNo": map[string]any{"type": "string", "description": "Or the room's hand number (cash_hand_summary.hand_no; Betclic's is a 26-character id)"},
 			}),
 			run: (*Tools).pt4Hand,
 		},
