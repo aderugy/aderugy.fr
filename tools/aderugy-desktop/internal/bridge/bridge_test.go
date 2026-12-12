@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -593,4 +594,87 @@ func TestGameMode(t *testing.T) {
 	if rec, _ := get(t, a, "/api/decision?"+q(saveRel, "r:0")); rec.Code != 200 {
 		t.Fatalf("after game mode: %d", rec.Code)
 	}
+}
+
+// recorded returns the values the solver answered to a command, as the
+// transcript holds them (one slice per line).
+func recorded(t *testing.T, cmd string) [][]float64 {
+	t.Helper()
+	b, err := os.ReadFile("../../testdata/probe-8h5d3d.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, after, ok := strings.Cut(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n>>> "+cmd+"\n")
+	if !ok {
+		t.Fatalf("%s: not in the transcript", cmd)
+	}
+	var out [][]float64
+	for _, line := range strings.Split(after, "\n")[:2] {
+		var row []float64
+		for _, f := range strings.Fields(line) {
+			x, err := strconv.ParseFloat(f, 64)
+			if err != nil {
+				t.Fatalf("%s: %v", cmd, err)
+			}
+			row = append(row, x)
+		}
+		out = append(out, row)
+	}
+	return out
+}
+
+// After a 45 bet and a call, the solver's calc_ev has the 45 taken off; its
+// window, and the bridge, count from the turn decision.
+func TestEVFromTheDecision(t *testing.T) {
+	a := newTestApp(t, "REPLAY_SYNTH", "1")
+	id := "r:0:b45:c:2c"
+	raw := recorded(t, "calc_ev OOP "+id)
+	if len(raw[0]) != 1326 || len(raw[1]) != 1326 {
+		t.Fatalf("transcript: %d and %d values", len(raw[0]), len(raw[1]))
+	}
+
+	rec, body := get(t, a, "/api/decision?"+q(saveRel, id, "stats", "1"))
+	if rec.Code != 200 {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+	}
+	ev := floats(t, body["stats"].(map[string]any)["ev"])
+	num, den, checked := 0.0, 0.0, 0
+	for h, x := range raw[0] {
+		if math.IsInf(x, 0) { // never gets here: the bridge sends null
+			x = math.NaN()
+		}
+		if math.IsNaN(x) != math.IsNaN(ev[h]) {
+			t.Fatalf("combo %d: solver %f, bridge %f", h, x, ev[h])
+		}
+		if math.IsNaN(x) {
+			continue
+		}
+		if math.Abs(ev[h]-x-45) > 1e-2 {
+			t.Fatalf("combo %d: solver %f, bridge %f, want 45 more", h, x, ev[h])
+		}
+		checked++
+		if w := raw[1][h]; w > 0 {
+			num, den = num+w*(x+45), den+w
+		}
+	}
+	if checked < 400 {
+		t.Errorf("only %d combos checked", checked)
+	}
+
+	// The turn report: the same EV, averaged over the range.
+	rec, body = get(t, a, "/api/runouts?"+q(saveRel, "r:0:b45:c"))
+	if rec.Code != 200 {
+		t.Fatalf("runouts: status %d: %s", rec.Code, rec.Body.String())
+	}
+	for _, x := range body["cards"].([]any) {
+		c := x.(map[string]any)
+		if c["card"] != "2c" {
+			continue
+		}
+		if got, _ := c["ev"].(map[string]any)["OOP"].(float64); math.Abs(got-num/den) > 1e-2 {
+			t.Errorf("report on 2c: EV %f, want %f", got, num/den)
+		}
+		return
+	}
+	t.Error("no 2c in the report")
 }

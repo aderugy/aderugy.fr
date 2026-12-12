@@ -524,7 +524,7 @@ func (a *App) decision(w http.ResponseWriter, r *http.Request) {
 		if st.Equity, st.EquityWeights, st.EquityTotal, err = s.Equity(n.Player, id); err != nil {
 			return err
 		}
-		if st.EV, st.EVWeights, err = s.EV(n.Player, id); err != nil {
+		if st.EV, st.EVWeights, err = s.EV(n.Player, id, n.Pot.Invested(n.Player)); err != nil {
 			return err
 		}
 		if withVillain {
@@ -537,7 +537,7 @@ func (a *App) decision(w http.ResponseWriter, r *http.Request) {
 			default:
 				return err
 			}
-			ev, w, err := s.EV(other, id)
+			ev, w, err := s.EV(other, id, n.Pot.Invested(other))
 			switch {
 			case err == nil:
 				st.VillainEV, st.VillainEVWeights = ev, w
@@ -551,7 +551,7 @@ func (a *App) decision(w http.ResponseWriter, r *http.Request) {
 		for i, k := range kids {
 			if k.Last == "f" {
 				// Folding wins no part of the pot: EV 0 for every combo in
-				// range, whatever the solver reads at the fold node.
+				// range (see Session.EV for the basis).
 				z := make(Floats, len(st.EV))
 				for h, e := range st.EV {
 					if e != e { // NaN: combo not in range
@@ -561,7 +561,9 @@ func (a *App) decision(w http.ResponseWriter, r *http.Request) {
 				st.ChildEV[i] = z
 				continue
 			}
-			v, _, err := s.EV(n.Player, k.ID)
+			// Same basis as the decision's EV: what was in before the action,
+			// not after it, so that EV = Σ strategy × EV(action).
+			v, _, err := s.EV(n.Player, k.ID, n.Pot.Invested(n.Player))
 			switch {
 			case err == nil:
 				st.ChildEV[i] = v
@@ -711,7 +713,7 @@ func (a *App) runouts(w http.ResponseWriter, r *http.Request) {
 				} else {
 					return err
 				}
-				if ev, wts, err := s.EV(p, k.ID); err == nil {
+				if ev, wts, err := s.EV(p, k.ID, k.Pot.Invested(p)); err == nil {
 					c.EV[p] = mean(ev, wts)
 				} else if isSolverErr(err) {
 					c.Notes = append(c.Notes, p+" EV: "+err.Error())

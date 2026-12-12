@@ -493,6 +493,14 @@ type Pot struct {
 	Start float64 `json:"start"`
 }
 
+// Invested is what a player ("OOP", "IP") has put in since the tree started.
+func (p Pot) Invested(player string) float64 {
+	if player == "IP" {
+		return p.IP
+	}
+	return p.OOP
+}
+
 type NodeInfo struct {
 	ID       string   `json:"id"`
 	Type     string   `json:"type"` // ROOT · OOP_DEC · IP_DEC · SPLIT_NODE · END_NODE
@@ -662,10 +670,19 @@ func (s *Session) Range(player, id string) (Floats, error) {
 }
 
 // EV per combo in chips, and the weights to average it over the range.
-func (s *Session) EV(player, id string) (ev, weights Floats, err error) {
+//
+// calc_ev counts from the start of the tree: the chips the player has put in
+// since then are taken off. PioSOLVER's window counts from the decision looked
+// at (chips already in the pot are no longer the player's: folding is 0, the
+// two EVs add up to the pot less rake), so invested, what the player had put
+// in at that decision, is added back.
+func (s *Session) EV(player, id string, invested float64) (ev, weights Floats, err error) {
 	v, err := s.vectors("calc_ev "+player+" "+id, 2)
 	if err != nil {
 		return nil, nil, err
+	}
+	for h := range v[0] {
+		v[0][h] += invested // NaN (combo not in range) stays NaN
 	}
 	return v[0], v[1], nil
 }
