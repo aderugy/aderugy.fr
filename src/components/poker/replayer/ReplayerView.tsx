@@ -370,7 +370,7 @@ export function HandSearch({ className = "" }: { className?: string }) {
       <input
         value={value}
         onChange={(e) => setValue(e.target.value)}
-        placeholder="PT4 hand id or Winamax hand number"
+        placeholder="PT4 hand id or the room’s hand number"
         className="min-w-0 flex-1 rounded-lg border border-line bg-surface px-3 py-2 text-sm"
       />
       <button type="submit" className="rounded-lg border border-line px-4 py-2 text-sm font-medium">

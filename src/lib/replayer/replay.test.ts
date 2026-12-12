@@ -174,3 +174,84 @@ test("PT4 cards", async () => {
   assert.equal(cardFromPt4(1), "2c");
   assert.equal(cardFromPt4(0), null);
 });
+
+const BETCLIC = `*** HEADER ***
+Site: Betclic.fr
+Game Mode: Cash Game
+Game Type: NL Texas Hold'em
+Game Name: NLHE 0.02/0.05 6 Max
+Game ID: 01M986K8KCF2CRK5WPXV12V2XJ
+Hand ID: 01M98K79N6HXPK1Q4TFCMF7MMJ
+Date & Time: 2026-12-07 15:51:09 (UTC)
+Table ID: 01M986K8KCZ577C9EWGKMAK8XS
+Blinds: €0.02/€0.05
+Total Pot: €1.11
+Rake: €0.06
+*** PLAYERS ***
+Seat 1: maestro18 (€6.63) [BTN]
+Seat 2: MaxDr644 (€5.00) [SB Hero]
+Seat 4: driktony (€5.37) [BB]
+Seat 5: Soupat69 (€6.28)
+Seat 6: BesTCliK (€9.45)
+*** HOLE CARDS ***
+maestro18: [Ks 8d]
+MaxDr644: [Qs Kh]
+*** PRE-FLOP ***
+15:51:09 - MaxDr644: Posts SB €0.02
+15:51:09 - driktony: Posts BB €0.05
+15:51:30 - Soupat69: Sits out
+15:51:30 - Soupat69: Folds
+15:51:31 - Soupat69: Sits in
+15:51:33 - BesTCliK: Folds
+15:51:37 - maestro18: Calls €0.05
+15:51:48 - MaxDr644: Raises to €0.21
+15:51:53 - driktony: Sits in
+15:52:00 - driktony: Folds
+15:52:01 - maestro18: Calls €0.16
+*** FLOP *** [Tc 9s 3d]
+15:52:09 - MaxDr644: Checks
+15:52:10 - maestro18: Checks
+*** TURN *** [Tc 9s 3d 4s]
+15:52:18 - MaxDr644: Bets €0.16
+15:52:20 - maestro18: Raises to €0.32
+15:52:24 - MaxDr644: Calls €0.16
+*** RIVER *** [Tc 9s 3d 4s Qh]
+15:52:27 - MaxDr644: Checks
+15:52:31 - maestro18: All-in
+15:52:40 - MaxDr644: Folds
+*** SUMMARY ***
+maestro18 wins main pot of €1.05
+
+------------
+
+*** HEADER ***
+Site: Betclic.fr`;
+
+test("Betclic's own format", () => {
+  const h = parseHandHistory(BETCLIC);
+  assert.equal(h.site, "Betclic");
+  assert.equal(h.handId, "01M98K79N6HXPK1Q4TFCMF7MMJ");
+  assert.equal(h.sb, 0.02);
+  assert.equal(h.bb, 0.05);
+  assert.equal(h.currency, "€");
+  assert.equal(h.maxSeats, 6);
+  assert.equal(h.button, 1);
+  assert.equal(h.hero, "MaxDr644");
+  assert.deepEqual(h.heroCards, ["Qs", "Kh"]);
+  assert.deepEqual(h.board, ["Tc", "9s", "3d", "4s", "Qh"]);
+  assert.equal(h.totalPot, 1.11);
+  assert.equal(h.rake, 0.06);
+  assert.equal(h.seats[1].stack, 5);
+  // maestro18: 6.63 − 0.21 − 0.32 = 6.10 behind on the river: the bare all-in is a bet of 6.10.
+  assert.deepEqual(h.actions.find((a) => a.name === "maestro18" && a.street === "river"), {
+    kind: "bet",
+    street: "river",
+    name: "maestro18",
+    amount: 6.1,
+    allIn: true,
+  });
+  const r = buildReplay(h);
+  const end = r.steps.at(-1)!.state;
+  assert.equal(end.done, true);
+  assert.equal(end.seats.find((s) => s.name === "MaxDr644")!.stack, 5 - 0.21 - 0.32);
+});
