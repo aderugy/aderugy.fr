@@ -321,6 +321,9 @@ func TestTree(t *testing.T) {
 	if body["infoBoardMatches"] != false {
 		t.Errorf("the recorded save's #Board# line is wrong (Qs 8c 6s) and must be flagged")
 	}
+	if st, err := os.Stat(filepath.Join(a.Manager().Config().SolvesDir, filepath.FromSlash(saveRel))); err != nil || body["modified"] != float64(st.ModTime().UnixMilli()) {
+		t.Errorf("modified %v (%v)", body["modified"], err)
+	}
 	if body["effectiveStack"] != 975.0 {
 		t.Errorf("stack %v", body["effectiveStack"])
 	}

@@ -98,6 +98,8 @@ export type PioTree = {
   root: PioNode;
   first: PioNode;
   effectiveStack: number;
+  /** The save's date (Unix ms); missing from older versions of aderugy-desktop. */
+  modified?: number;
   info: Record<string, string>;
   infoBoardMatches: boolean;
   ranges: { oop: PioVector; ip: PioVector };

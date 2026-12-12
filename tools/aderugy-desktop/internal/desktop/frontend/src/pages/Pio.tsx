@@ -41,7 +41,7 @@ import {
   type PioPlayer,
   type PioTree,
 } from "@/lib/solver/pio";
-import { asRunoutGroups, asRunoutReport, runoutReport, type RunoutGroup, type RunoutReport } from "@/lib/solver/runouts";
+import { asRunoutGroups, keepReport, keptReport, runoutReport, type RunoutGroup, type RunoutReport } from "@/lib/solver/runouts";
 import { desktopApp, DesktopAppError, type PioFileEntry } from "@/lib/solver/desktopApp";
 import { POSTFLOP_ORDER, type Seat } from "@/lib/solver/seats";
 import { globalFrequencies } from "@/lib/solver/strategy";
@@ -849,10 +849,10 @@ function TreeBar({
 
 type Runouts = { report: RunoutReport | null; busy: boolean; error: string | null; unsolved: number; load: (resolve: boolean) => void };
 
-/** The report on every card below `splitId`, loaded as soon as it is shown. */
+/** The report on every card below `splitId`, loaded as soon as it is shown (kept until the save changes). */
 function useRunouts(ctx: Ctx, splitId: string, after: string, enabled: boolean): Runouts {
   const key = STORE.runouts(ctx.file, splitId, after);
-  const [report, setReport] = useState<RunoutReport | null>(() => asRunoutReport(load(key, null)));
+  const [report, setReport] = useState<RunoutReport | null>(() => keptReport(load(key, null), ctx.tree.modified));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { file, tree } = ctx;
@@ -865,12 +865,12 @@ function useRunouts(ctx: Ctx, splitId: string, after: string, enabled: boolean):
         .then((r) => {
           const rep = runoutReport(r, tree.effectiveStack, new Date().toISOString(), after);
           setReport(rep);
-          store(key, rep);
+          store(key, keepReport(rep, tree.modified));
         })
         .catch((e) => setError(errText(e)))
         .finally(() => setBusy(false));
     },
-    [file, splitId, after, tree.effectiveStack, key],
+    [file, splitId, after, tree.effectiveStack, tree.modified, key],
   );
   const tried = useRef(false);
   const solved = useRef(false);

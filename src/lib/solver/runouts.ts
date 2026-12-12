@@ -96,6 +96,24 @@ export function asRunoutReport(raw: unknown): RunoutReport | null {
   return { missing: [], actor: null, pioId: "", fetchedAt: "", ...r } as RunoutReport;
 }
 
+/**
+ * Reports kept on the computer, with what they were read from: the save's date
+ * and how the numbers are counted. Raise REPORT_BASIS when the numbers change
+ * meaning (2: EVs count from the decision, no longer from the start of the tree).
+ */
+const REPORT_BASIS = 2;
+
+export function keepReport(report: RunoutReport, modified: number | undefined) {
+  return { basis: REPORT_BASIS, modified: modified ?? null, report };
+}
+
+/** The kept report, or null when it must be read from the save again. */
+export function keptReport(raw: unknown, modified: number | undefined): RunoutReport | null {
+  const k = raw as Partial<ReturnType<typeof keepReport>> | null;
+  if (!k || modified == null || k.basis !== REPORT_BASIS || k.modified !== modified) return null;
+  return asRunoutReport(k.report);
+}
+
 /** The average of some runouts (each card counts the same). */
 export type RunoutSummary = {
   cards: number;
