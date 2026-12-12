@@ -60,6 +60,30 @@ function metricValue(row: RunoutRow | RunoutSummary, m: Metric, action: number |
   }
 }
 
+/**
+ * How far a card is from the fair reference, in the metric's own scale:
+ * equity in points above 50 %, EV in % of the pot above half the pot at the
+ * decision, EQR in points above 100 %. The strategy: the frequency itself.
+ */
+function gapToFair(row: RunoutRow, m: Metric, action: number | null): number | null {
+  const v = metricValue(row, m, action);
+  if (v == null) return null;
+  if (m.startsWith("eqr")) return v - 100;
+  if (m.startsWith("eq")) return v - 50;
+  if (m.startsWith("ev")) return row.pot ? (v / row.pot) * 100 - 50 : null;
+  return v;
+}
+
+/** Smallest half-width of the colour scale, so a card a hair from fair stays near yellow. */
+const MIN_GAP: Record<Exclude<Metric, "strategy">, number> = {
+  "eq-OOP": 10,
+  "eq-IP": 10,
+  "ev-OOP": 10,
+  "ev-IP": 10,
+  "eqr-OOP": 20,
+  "eqr-IP": 20,
+};
+
 function fmtMetric(v: number | null, m: Metric): string {
   if (v == null) return "";
   if (m.startsWith("ev")) return fmtBb(Math.round(v * 100) / 100);
@@ -147,13 +171,17 @@ export function RunoutReportView({
   }
 
   const actor = report.actor;
-  const values = [...rows.values()].map((r) => metricValue(r, metric, action)).filter((v): v is number => v != null);
-  // Colours: yellow = the average card, green better, red worse, on a scale
-  // symmetric around it (the strategy: from 0 to the highest frequency).
-  const mid = metric === "strategy" ? null : metricValue(all, metric, action);
-  const spread = mid == null ? 0 : Math.max(0, ...values.map((v) => Math.abs(v - mid)));
-  const lo = mid != null ? mid - spread : values.length ? Math.min(0, ...values) : 0;
-  const hi = mid != null ? mid + spread : values.length ? Math.max(...values) : 1;
+  // Colours: yellow = the fair share, green above it, red below, on a scale
+  // symmetric around it. Equity against 50 %, EV against 50 % of the pot at
+  // the decision (on each card), EQR against 100 %. If every card is below the
+  // reference, every card is red: no "best of the worst" in green. The scale
+  // reaches its ends at the widest gap among the cards, but no closer than
+  // MIN_GAP so that cards a point or two from fair stay near yellow.
+  // The strategy: from 0 to the highest frequency.
+  const gaps = [...rows.values()].map((r) => gapToFair(r, metric, action)).filter((v): v is number => v != null);
+  const spread = metric === "strategy" ? 0 : Math.max(MIN_GAP[metric], ...gaps.map(Math.abs));
+  const strategyHi = metric === "strategy" && gaps.length ? Math.max(...gaps) : 1;
+  const tone = (g: number) => (metric === "strategy" ? (strategyHi > 0 ? g / strategyHi : 0.5) : 0.5 + g / (2 * spread));
   const tabs: { id: Metric; label: string }[] = [
     { id: "eq-OOP", label: `Equity ${seats.OOP}` },
     { id: "eq-IP", label: `Equity ${seats.IP}` },
@@ -263,7 +291,8 @@ export function RunoutReportView({
                 const row = rows.get(card);
                 const v = row ? metricValue(row, metric, action) : null;
                 const g = groupOf.get(card);
-                const t = v == null ? 0 : hi > lo ? (v - lo) / (hi - lo) : 0.5;
+                const gap = row ? gapToFair(row, metric, action) : null;
+                const t = gap == null ? 0.5 : tone(gap);
                 const strat = metric === "strategy" && row?.strategy;
                 return (
                   <button
