@@ -64,7 +64,7 @@ func waitJob(t *testing.T, a *App, id string) map[string]any {
 	deadline := time.Now().Add(60 * time.Second)
 	for time.Now().Before(deadline) {
 		_, j := get(t, a, "/jobs/"+id)
-		if j["state"] != "running" {
+		if j["state"] != "running" && j["state"] != "queued" {
 			return j
 		}
 		time.Sleep(100 * time.Millisecond)
@@ -140,8 +140,13 @@ func TestSolveJobBusyCancelGameMode(t *testing.T) {
 	if rec, body := get(t, a, "/api/hand-order"); rec.Code != http.StatusConflict || body["error"] != "solving" {
 		t.Fatalf("read while solving: %d %v", rec.Code, body)
 	}
-	if code, body := post(t, a, "/jobs/solve", spec("other")); code != http.StatusConflict {
-		t.Fatalf("second job while solving: %d %v", code, body)
+	// A second job waits its turn; cancelling it takes it out of the queue.
+	code, other := post(t, a, "/jobs/solve", spec("other"))
+	if code != http.StatusAccepted || other["state"] != "queued" || other["queuePosition"] != 1.0 {
+		t.Fatalf("second job while solving: %d %v", code, other)
+	}
+	if code, j := post(t, a, "/jobs/"+other["id"].(string)+"/cancel", ""); code != 200 || j["state"] != "cancelled" {
+		t.Fatalf("cancel queued: %d %v", code, j)
 	}
 	if code, _ := post(t, a, "/jobs/"+id+"/cancel", ""); code != 200 {
 		t.Fatal(code)
@@ -185,5 +190,79 @@ func TestParseResults(t *testing.T) {
 	}
 	if w := compareLines([]string{"r", "r:0"}, []string{"r", "r:0", "r:0:x"}); !strings.Contains(w, "extra [r:0:x]") {
 		t.Fatal(w)
+	}
+}
+
+func specWith(name, board string, extra map[string]any) string {
+	m := map[string]any{"name": name, "board": board, "oopRange": testOOP, "ipRange": testIP,
+		"pot": 88, "stack": 960, "accuracyPct": 0.3, "maxMinutes": 1}
+	for k, v := range extra {
+		m[k] = v
+	}
+	b, _ := json.Marshal(m)
+	return string(b)
+}
+
+func TestQueueAndBuildOnly(t *testing.T) {
+	a := newSolveApp(t, "FAKE_WAIT", "0.3")
+	_, j1 := post(t, a, "/jobs/solve", specWith("q1", "As7s2h4c", nil))
+	_, j2 := post(t, a, "/jobs/solve", specWith("q2", "Kd8h3c2s", map[string]any{"buildOnly": true}))
+	_, j3 := post(t, a, "/jobs/solve", specWith("q1", "As7s2h4c", nil)) // same name, still queued: another file
+	if j2["state"] != "queued" || j3["file"] != "Claude/q1 (2).cfr" {
+		t.Fatalf("queued %v / %v", j2, j3)
+	}
+	var ends []time.Time
+	for _, j := range []map[string]any{j1, j2, j3} {
+		v := waitJob(t, a, j["id"].(string))
+		if v["state"] != "done" {
+			t.Fatalf("job %v", v)
+		}
+		e, _ := time.Parse(time.RFC3339Nano, v["ended"].(string))
+		ends = append(ends, e)
+		if j["id"] == j2["id"] {
+			if h := v["history"].([]any); len(h) != 0 || v["phase"] != "ended" {
+				t.Fatalf("build only solved: %v", v)
+			}
+		}
+		if _, err := os.Stat(filepath.Join(a.Config().SolvesDir, filepath.FromSlash(v["file"].(string)))); err != nil {
+			t.Fatalf("not saved: %v", v["file"])
+		}
+	}
+	if !ends[0].Before(ends[1]) || !ends[1].Before(ends[2]) {
+		t.Fatalf("not in order: %v", ends)
+	}
+}
+
+func TestScript(t *testing.T) {
+	a := newSolveApp(t)
+	body := `{"name":"flops","specs":[` + specWith("f", "As7s2h", map[string]any{"rakePct": 5.5, "rakeCap": 40}) + "," +
+		specWith("f", "Kd8h3c", map[string]any{"buildOnly": true}) + `]}`
+	code, r := post(t, a, "/jobs/script", body)
+	if code != 200 || r["file"] != "Claude/scripts/flops.txt" || r["trees"] != 2.0 {
+		t.Fatalf("script: %d %v", code, r)
+	}
+	b, err := os.ReadFile(filepath.Join(a.Config().SolvesDir, "Claude", "scripts", "flops.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	for _, want := range []string{"set_rake 0.055 40", "set_board As7s2h", "set_board Kd8h3c", "set_accuracy 0.264"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("script lacks %q", want)
+		}
+	}
+	if strings.Count(s, "build_tree") != 2 || strings.Count(s, "\ngo\r") != 1 || strings.Count(s, "dump_tree") != 2 ||
+		!strings.Contains(s, "f (2).cfr") {
+		t.Errorf("script:\n%.2000s", s)
+	}
+	if saves := r["saves"].([]any); saves[1].(map[string]any)["saveAs"] != "Claude/f (2).cfr" {
+		t.Errorf("saves %v", saves)
+	}
+	if code, _ := post(t, a, "/jobs/script", `{"name":"../x","specs":[`+specWith("f", "As7s2h", nil)+`]}`); code != 422 {
+		t.Errorf("bad name: %d", code)
+	}
+	// Nothing ran: no save.
+	if _, err := os.Stat(filepath.Join(a.Config().SolvesDir, "Claude", "f.cfr")); err == nil {
+		t.Error("a script ran")
 	}
 }

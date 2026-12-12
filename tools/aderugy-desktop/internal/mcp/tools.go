@@ -18,8 +18,9 @@ import (
 // Tools are the MCP tools, each a GET on the running aderugy-desktop's API
 // (bridge.Handler), summarised.
 type Tools struct {
-	Base   string // http://127.0.0.1:7878
-	Client *http.Client
+	Base    string // http://127.0.0.1:7878
+	Client  *http.Client
+	Version string // this MCP server's build, compared with the running app's
 
 	mu        sync.Mutex
 	handOrder []string
@@ -85,6 +86,20 @@ var (
 	}
 )
 
+// batchProps: a spec whose board may be replaced by a list of boards (one
+// tree each, named "<name> <board>"), plus buildOnly.
+var batchProps = func() map[string]any {
+	m := map[string]any{}
+	for k, v := range specProps {
+		m[k] = v
+	}
+	m["board"] = map[string]any{"type": "string", "description": `One board, as in pio_solve_plan; leave out when boards is given`}
+	m["boards"] = map[string]any{"type": "array", "maxItems": 200, "items": map[string]any{"type": "string"},
+		"description": `Several boards (e.g. a flop subset): one tree each, same ranges and settings, named "<name> <board>"`}
+	m["buildOnly"] = map[string]any{"type": "boolean", "description": "Build and save the trees without solving them"}
+	return m
+}()
+
 var defs = []toolDef{
 	{
 		Name:        "pio_status",
@@ -141,22 +156,51 @@ var defs = []toolDef{
 		Name:  "pio_solve_start",
 		Title: "Start a solve",
 		Description: "Builds the tree in PioSOLVER, solves it until the accuracy or the time limit, saves it as Claude/<name>.cfr in the solves folder. Returns a job at once: " +
-			"follow it with pio_job (every 30–60 s is enough). While it runs, PioSOLVER answers nothing else (reads get 'busy solving'). Refused in game mode. Rake only if rakePct and rakeCap are given (ask the user first when they did not say; NL100 default 5.5 % capped at 40 chips).",
+			"follow it with pio_job (every 30–60 s is enough). If a job is already running it waits its turn (state queued). While a job runs, PioSOLVER answers nothing else (reads get 'busy solving'). Refused in game mode. Rake only if rakePct and rakeCap are given (ask the user first when they did not say; NL100 default 5.5 % capped at 40 chips).",
 		InputSchema: obj(specProps, "name", "board", "oopRange", "ipRange", "pot", "stack"),
 		Annotations: solveHints,
 		run:         (*Tools).solveStart,
 	},
 	{
+		Name:  "pio_tree_build",
+		Title: "Build a tree without solving",
+		Description: "Builds the tree in PioSOLVER and saves it unsolved as Claude/<name>.cfr (to open in PioSOLVER, check, or solve later). Same spec as pio_solve_plan. " +
+			"Returns a job (follow it with pio_job); it queues behind running solves. Refused in game mode.",
+		InputSchema: obj(specProps, "name", "board", "oopRange", "ipRange", "pot", "stack"),
+		Annotations: solveHints,
+		run:         (*Tools).treeBuild,
+	},
+	{
+		Name:  "pio_solve_queue",
+		Title: "Queue several solves",
+		Description: "Plans every tree first (nothing is queued if one is invalid), then queues one job per board: they run one after the other, unattended, each saved as Claude/<name> <board>.cfr. " +
+			"Use it for a flop subset or a list of spots; give the total size to the user first (pio_solve_plan on one board gives the per-tree size). " +
+			"While the queue runs, reads answer 'busy solving': read the saves once their jobs are done (pio_job without id lists them). Refused in game mode.",
+		InputSchema: obj(batchProps, "name", "oopRange", "ipRange", "pot", "stack"),
+		Annotations: solveHints,
+		run:         (*Tools).solveQueue,
+	},
+	{
+		Name:  "pio_solve_script",
+		Title: "Write a PioSOLVER script",
+		Description: "Writes a PioSOLVER script (.txt of UPI commands, in Claude/scripts/ of the solves folder) that builds, solves (unless buildOnly) and saves each tree, for the user to run in PioSOLVER themselves. " +
+			"Nothing runs. Same arguments as pio_solve_queue plus scriptName. In the script a solve stops at the accuracy only (no time limit).",
+		InputSchema: obj(withProp(batchProps, "scriptName", map[string]any{"type": "string", "description": "Script file name, without .txt"}),
+			"scriptName", "name", "oopRange", "ipRange", "pot", "stack"),
+		Annotations: solveHints,
+		run:         (*Tools).solveScript,
+	},
+	{
 		Name:        "pio_job",
 		Title:       "Follow a solve",
-		Description: "A solve job's state (running · done · failed · cancelled), phase, time solved, exploitability now and its target, warnings, and the save to read when done. Without id: the recent jobs.",
+		Description: "A job's state (queued · running · done · failed · cancelled), place in the queue, phase, time solved, exploitability now and its target, warnings, and the save to read when done. Without id: the recent jobs and how many are queued.",
 		InputSchema: obj(map[string]any{"id": map[string]any{"type": "string", "description": "Job id from pio_solve_start; empty = list the recent jobs"}}),
 		run:         (*Tools).job,
 	},
 	{
 		Name:        "pio_job_cancel",
 		Title:       "Cancel a solve",
-		Description: "Stops a running solve job: PioSOLVER is stopped and nothing is saved.",
+		Description: "Stops a running job (PioSOLVER is stopped and nothing is saved) or takes a queued one out of the queue. The other queued jobs go on.",
 		InputSchema: obj(map[string]any{"id": map[string]any{"type": "string", "description": "Job id"}}, "id"),
 		Annotations: map[string]any{"readOnlyHint": false, "destructiveHint": true, "idempotentHint": true, "openWorldHint": false},
 		run:         (*Tools).jobCancel,
@@ -316,6 +360,10 @@ func (t *Tools) status(ctx context.Context, _ map[string]any) (any, error) {
 	}
 	if h.Status.Message != "" {
 		out["message"] = h.Status.Message
+	}
+	if t.Version != "" && h.Version != "" && t.Version != h.Version {
+		out["mcpOutdated"] = fmt.Sprintf("This MCP server is version %s but the app is %s: the tools Claude sees may lack new fields. "+
+			"Tell the user to quit and restart Claude Desktop (it keeps running the old aderugy-desktop.exe --mcp after an update).", t.Version, h.Version)
 	}
 	if h.Status.File != "" {
 		out["loaded"] = map[string]any{"file": h.Status.File, "board": strings.Join(h.Status.Board, " ")}
@@ -514,6 +562,7 @@ type jobView struct {
 	} `json:"history"`
 	Warnings []string `json:"warnings"`
 	Error    string   `json:"error"`
+	QueuePos int      `json:"queuePosition"`
 }
 
 type planView struct {
@@ -531,6 +580,7 @@ type planView struct {
 	AccuracyPct   float64        `json:"accuracyPct"`
 	AccuracyChips float64        `json:"accuracyChips"`
 	MaxMinutes    int            `json:"maxMinutes"`
+	BuildOnly     bool           `json:"buildOnly"`
 	Rake          string         `json:"rake"`
 	Warnings      []string       `json:"warnings"`
 }
@@ -560,11 +610,107 @@ func (t *Tools) solveStart(ctx context.Context, args map[string]any) (any, error
 	return describeJob(j), nil
 }
 
+func withProp(m map[string]any, k string, v any) map[string]any {
+	out := map[string]any{k: v}
+	for kk, vv := range m {
+		out[kk] = vv
+	}
+	return out
+}
+
+func (t *Tools) treeBuild(ctx context.Context, args map[string]any) (any, error) {
+	spec := withProp(args, "buildOnly", true)
+	var j jobView
+	if err := t.post(ctx, "/jobs/solve", spec, &j); err != nil {
+		return nil, err
+	}
+	return describeJob(j), nil
+}
+
+// batchSpecs: one spec per board of args["boards"] (or args["board"]).
+func batchSpecs(args map[string]any) ([]map[string]any, error) {
+	base := map[string]any{}
+	for k, v := range args {
+		if k != "boards" && k != "scriptName" {
+			base[k] = v
+		}
+	}
+	var boards []string
+	if l, ok := args["boards"].([]any); ok {
+		for _, b := range l {
+			if s, ok := b.(string); ok && strings.TrimSpace(s) != "" {
+				boards = append(boards, strings.TrimSpace(s))
+			}
+		}
+	}
+	if len(boards) == 0 {
+		if str(args, "board") == "" {
+			return nil, errors.New("give board or boards")
+		}
+		return []map[string]any{base}, nil
+	}
+	if len(boards) > 200 {
+		return nil, errors.New("at most 200 boards")
+	}
+	name := str(args, "name")
+	var out []map[string]any
+	for _, b := range boards {
+		s := map[string]any{}
+		for k, v := range base {
+			s[k] = v
+		}
+		s["board"], s["name"] = b, name+" "+b
+		out = append(out, s)
+	}
+	return out, nil
+}
+
+func (t *Tools) solveQueue(ctx context.Context, args map[string]any) (any, error) {
+	specs, err := batchSpecs(args)
+	if err != nil {
+		return nil, err
+	}
+	decisions := 0
+	for _, s := range specs {
+		var r struct {
+			Plan planView `json:"plan"`
+		}
+		if err := t.post(ctx, "/jobs/plan", s, &r); err != nil {
+			return nil, fmt.Errorf("%s: %w (nothing queued)", str(s, "name"), err)
+		}
+		decisions += r.Plan.Decisions
+	}
+	var jobs []map[string]any
+	for _, s := range specs {
+		var j jobView
+		if err := t.post(ctx, "/jobs/solve", s, &j); err != nil {
+			return map[string]any{"queued": nonNilMaps(jobs), "error": fmt.Sprintf("%s: %v (the jobs above were queued)", str(s, "name"), err)}, nil
+		}
+		jobs = append(jobs, map[string]any{"id": j.ID, "name": j.Name, "state": j.State, "file": j.File})
+	}
+	return map[string]any{"queued": nonNilMaps(jobs), "trees": len(jobs), "decisions": decisions,
+		"next": "Follow with pio_job (no id lists them all) every few minutes; read each save once its job is done. pio_job_cancel takes one out."}, nil
+}
+
+func (t *Tools) solveScript(ctx context.Context, args map[string]any) (any, error) {
+	specs, err := batchSpecs(args)
+	if err != nil {
+		return nil, err
+	}
+	var r map[string]any
+	if err := t.post(ctx, "/jobs/script", map[string]any{"name": str(args, "scriptName"), "specs": specs}, &r); err != nil {
+		return nil, err
+	}
+	r["next"] = "Tell the user to run this script in PioSOLVER (it builds, solves and saves each tree in turn). The saves can then be read with the other tools."
+	return r, nil
+}
+
 func (t *Tools) job(ctx context.Context, args map[string]any) (any, error) {
 	id := str(args, "id")
 	if id == "" {
 		var r struct {
 			Solving bool      `json:"solving"`
+			Queued  int       `json:"queued"`
 			Jobs    []jobView `json:"jobs"`
 		}
 		if err := t.get(ctx, "/jobs", nil, &r); err != nil {
@@ -574,7 +720,7 @@ func (t *Tools) job(ctx context.Context, args map[string]any) (any, error) {
 		for _, j := range r.Jobs {
 			list = append(list, map[string]any{"id": j.ID, "name": j.Name, "state": j.State, "file": j.File, "started": j.Started.Format("15:04")})
 		}
-		return map[string]any{"solving": r.Solving, "jobs": nonNilMaps(list)}, nil
+		return map[string]any{"solving": r.Solving, "queued": r.Queued, "jobs": nonNilMaps(list)}, nil
 	}
 	var j jobView
 	if err := t.get(ctx, "/jobs/"+url.PathEscape(id), nil, &j); err != nil {
@@ -626,10 +772,20 @@ func describeJob(j jobView) map[string]any {
 	if j.Error != "" {
 		out["error"] = j.Error
 	}
+	if j.Plan.BuildOnly {
+		out["buildOnly"] = true
+	}
 	switch j.State {
+	case "queued":
+		out["queuePosition"] = j.QueuePos
+		out["next"] = "Waiting for the jobs before it; check again with pio_job later."
 	case "running":
 		out["next"] = "Check again with pio_job in 30–60 s."
 	case "done":
+		if j.Plan.BuildOnly {
+			out["next"] = fmt.Sprintf("Built and saved unsolved as %q: open it in PioSOLVER, or solve it with pio_solve_start (same spec, without buildOnly).", j.File)
+			break
+		}
 		out["next"] = fmt.Sprintf("Read it: pio_tree_info / pio_decision_summary with file %q, id \"r:0\".", j.File)
 	}
 	return out

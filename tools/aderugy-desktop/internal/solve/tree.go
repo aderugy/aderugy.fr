@@ -22,6 +22,8 @@ type Spec struct {
 	MaxMin   int     `json:"maxMinutes,omitempty"`  // stop after this long anyway (default 20, max 180)
 	RakePct  float64 `json:"rakePct,omitempty"`     // rake, % of the final pot (0 = no rake)
 	RakeCap  int     `json:"rakeCap,omitempty"`     // rake cap, chips (required with rakePct)
+	// BuildOnly: build the tree in PioSOLVER and save it without solving.
+	BuildOnly bool `json:"buildOnly,omitempty"`
 }
 
 // Street sizings, in % of the pot for bets and as multiples of the bet faced
@@ -109,10 +111,13 @@ type Plan struct {
 	sizesSeen  map[string]bool
 }
 
+// ValidName: a save or script name (no path, no leading dot).
+func ValidName(n string) bool { return nameRe.MatchString(n) && !strings.HasPrefix(n, ".") }
+
 // Check validates a spec and builds its tree.
 func Check(s Spec) (*Plan, error) {
 	s.Name = strings.TrimSpace(s.Name)
-	if !nameRe.MatchString(s.Name) || strings.HasPrefix(s.Name, ".") {
+	if !ValidName(s.Name) {
 		return nil, fmt.Errorf("name %q: 1–80 letters, digits, spaces and ( ) _ . + -", s.Name)
 	}
 	board, err := ParseBoard(s.Board)

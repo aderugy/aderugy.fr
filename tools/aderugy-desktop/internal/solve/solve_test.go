@@ -180,3 +180,24 @@ func TestRake(t *testing.T) {
 		}
 	}
 }
+
+func TestDecodeSpecNumbersAsText(t *testing.T) {
+	s, err := DecodeSpec([]byte(`{"name":"a","board":"AdTs5h","oopRange":"AA","ipRange":"KK","pot":"210","stack":900,
+		"accuracyPct":"0,1","maxMinutes":"60","rakePct":"5.5%","rakeCap":"40",
+		"tree":"{\"flop\":{\"oopBets\":[\"33\",75],\"ipBets\":[33]},\"maxBetsPerStreet\":\"3\"}"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Pot != 210 || s.Accuracy != 0.1 || s.MaxMin != 60 || s.RakePct != 5.5 || s.RakeCap != 40 ||
+		s.Tree == nil || s.Tree.Flop.OOPBets[0] != 33 || s.Tree.MaxBets != 3 {
+		t.Fatalf("decoded %+v tree %+v", s, s.Tree)
+	}
+	if _, err := Check(s); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{`{"name":"a","rakeCap":"quarante"}`, `{"name":"a","unknown":1}`, `{"name":"a","rakeCap":40.5}`} {
+		if _, err := DecodeSpec([]byte(bad)); err == nil {
+			t.Errorf("%s accepted", bad)
+		}
+	}
+}

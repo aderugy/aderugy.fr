@@ -60,6 +60,7 @@ type Manager struct {
 	fileMod   time.Time
 	board     []string
 	handOrder []string
+	knownHO   atomic.Pointer[[]string] // handOrder, readable while a job holds the solver
 	lastUse   time.Time
 	// allNodes: load_all_nodes ran on the loaded save (whole-tree reads are
 	// safe and every turn is in memory).
@@ -354,6 +355,14 @@ func (m *Manager) AbortExclusive() bool {
 
 // Solving: a job holds the solver.
 func (m *Manager) Solving() bool { return m.solving.Load() }
+
+// KnownHandOrder: the solver's hand order if it was read already, else nil.
+func (m *Manager) KnownHandOrder() []string {
+	if p := m.knownHO.Load(); p != nil {
+		return *p
+	}
+	return nil
+}
 
 func (m *Manager) ensureLocked(file string) error {
 	if m.c != nil {
@@ -697,6 +706,7 @@ func (s *Session) HandOrder() ([]string, error) {
 		return nil, fmt.Errorf("show_hand_order: %d hands", len(hands))
 	}
 	s.m.handOrder = hands
+	s.m.knownHO.Store(&hands)
 	return hands, nil
 }
 

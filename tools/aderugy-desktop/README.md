@@ -321,6 +321,9 @@ runs new solves. Investigation and next steps: project doc `poker/pio-mcp.md`.
 | `pio_node` | a node (who acts, board, pot) and its actions in words (`bet 45 (75% pot)`, `call 45`, `raise to 135 …`) or dealt cards |
 | `pio_decision_summary` | per action: frequency, combos, EV over the range; range equity and EV; how often the node is reached; with `hands: ["88","AKs"]`, those hands' action mix, EV per action and equity |
 | `pio_solve_plan` | checks a spec (board, ranges, pot, stack, tree, accuracy, time limit) and builds its tree, nothing run: combos per range, decisions, lines, sizes, accuracy in chips |
+| `pio_tree_build` | builds a spec's tree in PioSOLVER and saves it unsolved (`buildOnly` job) |
+| `pio_solve_queue` | plans every board of a set (e.g. a flop subset), then queues one job each; they run one after the other |
+| `pio_solve_script` | writes `Claude/scripts/<name>.txt`, a PioSOLVER script that builds, solves and saves each tree, nothing run |
 | `pio_solve_start` | starts a solve job (see below); returns the job at once |
 | `pio_job` | a job's state, phase, exploitability now vs. target, last readings, root EVs, warnings, the save to read; without `id`, the recent jobs |
 | `pio_job_cancel` | stops a running job (solver killed, nothing saved) |
@@ -334,6 +337,10 @@ runs new solves. Investigation and next steps: project doc `poker/pio-mcp.md`.
   street), accuracy (% of the pot, default 0.25 for SRPs; the MCP contract asks for 0.1 in 3bet pots), a time limit
   (default 20 min) and an optional rake (`rakePct` + `rakeCap` in chips, sent as `set_rake`; the MCP contract asks the
   user before solving when the rake isn't given, offering the NL100 default 5.5 % capped at 40 chips = 4 bb).
+- Jobs queue up (`queued` state, `queuePosition`) and run one at a time in order; cancelling a queued job takes it out of
+  the queue. A queued job's save name is reserved, so two queued jobs never share a file. `buildOnly` skips the solve.
+- `POST /jobs/script` writes the same commands as a job (with `go` + `wait_for_solver` and no time limit) into a script
+  file; the hand order comes from the solver (read once, then cached).
 - The bridge turns the tree into `add_line` lines (cumulative chips per player, as in PioSOLVER's docs), sends
   ranges / board / pot / stack / lines / info lines, `build_tree`, then compares `show_all_lines` with the planned
   nodes (a difference becomes a warning on the job).

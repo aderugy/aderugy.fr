@@ -84,7 +84,9 @@ func serveMCP(cfgPath string) int {
 	}
 	base := "http://127.0.0.1:" + strconv.Itoa(cfg.Port)
 	log.Printf("aderugy-desktop %s MCP server, relaying to %s", version, base)
-	s := &mcp.Server{Version: version, Tools: mcp.NewTools(base), Logf: log.Printf}
+	tools := mcp.NewTools(base)
+	tools.Version = version
+	s := &mcp.Server{Version: version, Tools: tools, Logf: log.Printf}
 	if err := s.Serve(context.Background(), os.Stdin, os.Stdout); err != nil {
 		log.Printf("stopped: %v", err)
 		return 1
