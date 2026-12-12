@@ -206,7 +206,7 @@ func specWith(name, board string, extra map[string]any) string {
 func TestQueueAndBuildOnly(t *testing.T) {
 	a := newSolveApp(t, "FAKE_WAIT", "0.3")
 	_, j1 := post(t, a, "/jobs/solve", specWith("q1", "As7s2h4c", nil))
-	_, j2 := post(t, a, "/jobs/solve", specWith("q2", "Kd8h3c2s", map[string]any{"buildOnly": true}))
+	_, j2 := post(t, a, "/jobs/solve", specWith("q2", "Kd8h3c2s", map[string]any{"buildOnly": true, "rakePct": 5.5, "rakeCap": 40}))
 	_, j3 := post(t, a, "/jobs/solve", specWith("q1", "As7s2h4c", nil)) // same name, still queued: another file
 	if j2["state"] != "queued" || j3["file"] != "Claude/q1 (2).cfr" {
 		t.Fatalf("queued %v / %v", j2, j3)
@@ -222,6 +222,11 @@ func TestQueueAndBuildOnly(t *testing.T) {
 		if j["id"] == j2["id"] {
 			if h := v["history"].([]any); len(h) != 0 || v["phase"] != "ended" {
 				t.Fatalf("build only solved: %v", v)
+			}
+			// The rake is set on the built tree (PioSOLVER refuses it before build_tree).
+			b, _ := os.ReadFile(filepath.Join(a.Config().SolvesDir, filepath.FromSlash(v["file"].(string))))
+			if !strings.Contains(string(b), "rake 0.055 40") {
+				t.Fatalf("rake not set: %q", b)
 			}
 		}
 		if _, err := os.Stat(filepath.Join(a.Config().SolvesDir, filepath.FromSlash(v["file"].(string)))); err != nil {
@@ -246,7 +251,7 @@ func TestScript(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := string(b)
-	for _, want := range []string{"set_rake 0.055 40", "set_board As7s2h", "set_board Kd8h3c", "set_accuracy 0.264"} {
+	for _, want := range []string{"build_tree\r\nset_rake 0.055 40", "build_tree\r\nset_rake 0 0", "set_board As7s2h", "set_board Kd8h3c", "set_accuracy 0.264"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("script lacks %q", want)
 		}

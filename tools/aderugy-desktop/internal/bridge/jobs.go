@@ -462,7 +462,7 @@ func (a *App) jobScript(w http.ResponseWriter, r *http.Request) {
 				}
 				seen[rel] = true
 				lines = append(lines, treeCommands(p, oop, ip)...)
-				lines = append(lines, "build_tree")
+				lines = append(lines, "build_tree", p.Spec.RakeCommand())
 				if !p.Spec.BuildOnly {
 					lines = append(lines, accuracyCommand(p), "go", "wait_for_solver")
 				}
@@ -562,6 +562,11 @@ func (a *App) solveIn(s *Session, j *Job, p *solve.Plan, abs string) error {
 	if _, err := s.RawTimeout("build_tree", 10*time.Minute); err != nil {
 		return fmt.Errorf("building the tree: %w", err)
 	}
+	// The rake belongs to a built tree: PioSOLVER refuses set_rake before
+	// build_tree ("set_rake missing/incorrect tree").
+	if _, err := s.Raw(p.Spec.RakeCommand()); err != nil {
+		return fmt.Errorf("setting the rake: %w", err)
+	}
 	// The tree PioSOLVER built must be the planned one.
 	if lines, err := s.RawTimeout("show_all_lines", 5*time.Minute); err == nil {
 		if w := compareLines(p.NodeIDs, lines); w != "" {
@@ -587,7 +592,7 @@ func (a *App) solveIn(s *Session, j *Job, p *solve.Plan, abs string) error {
 }
 
 // treeCommands: the UPI commands that set up and describe the tree, up to
-// (not including) build_tree.
+// (not including) build_tree. The rake (set_rake) comes after build_tree.
 func treeCommands(p *solve.Plan, oop, ip []float64) []string {
 	var board strings.Builder
 	for _, c := range p.Board {
@@ -599,7 +604,6 @@ func treeCommands(p *solve.Plan, oop, ip []float64) []string {
 		"set_board " + board.String(),
 		fmt.Sprintf("set_pot 0 0 %d", p.Spec.Pot),
 		fmt.Sprintf("set_eff_stack %d", p.Spec.Stack),
-		p.Spec.RakeCommand(),
 		"clear_lines",
 		"reset_tree_info",
 	}
