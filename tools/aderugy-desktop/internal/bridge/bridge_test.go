@@ -397,6 +397,18 @@ func TestSecurity(t *testing.T) {
 			t.Errorf("settings post %v: %d", hdr, rec.Code)
 		}
 	}
+	// Claude's SQL endpoint: never from a web page, even an allowed one.
+	for _, o := range []string{"https://aderugy.fr", "https://evil.example"} {
+		req := httptest.NewRequest("POST", "/pt4/sql", strings.NewReader(`{"sql":"SELECT 1"}`))
+		req.Host = "127.0.0.1:7878"
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", o)
+		rec := httptest.NewRecorder()
+		a.Handler().ServeHTTP(rec, req)
+		if rec.Code != 403 {
+			t.Errorf("pt4/sql from %s: %d", o, rec.Code)
+		}
+	}
 	if a.Config().PioPath == "C:/evil.exe" {
 		t.Fatal("settings changed without a valid token")
 	}

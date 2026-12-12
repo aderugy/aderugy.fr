@@ -105,3 +105,33 @@ export type Pt4AutoNote = {
   hands: number;
   updated: string;
 };
+
+/** A cash hand from PT4 for the replayer (/pt4/hand). */
+export type Pt4HandPlayer = {
+  id: number;
+  name: string;
+  /** "BTN", "SB"… ("" if unknown). */
+  position: string;
+  /** PT4's 1…52 (see cardFromPt4); empty when unknown. */
+  cards: number[];
+  /** In money. */
+  won: number;
+};
+
+export type Pt4Hand = {
+  id: number;
+  handNo: string;
+  site: string;
+  /** date_played as PT4 stores it: Paris wall time, "2026-12-09T22:20:30". */
+  played: string;
+  limit: string;
+  bb: number;
+  table: string;
+  players: Pt4HandPlayer[];
+  tags: { id: number; name: string; icon: string }[];
+  /** The room's original hand history ("" if PT4 didn't keep it). */
+  history: string;
+  /** Previous / next hand at the same table (0 = none). */
+  prev: number;
+  next: number;
+};

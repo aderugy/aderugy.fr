@@ -7,7 +7,7 @@
 
 import { OFFLINE_MESSAGE, DESKTOP_APP_URL, DesktopAppError } from "@/lib/solver/desktopApp";
 import { filterParams } from "./format";
-import type { HudFilters, PlayerHud, Pt4AutoNote, Pt4Limit, Pt4Note, Pt4Player, Pt4Status } from "./types";
+import type { HudFilters, PlayerHud, Pt4AutoNote, Pt4Hand, Pt4Limit, Pt4Note, Pt4Player, Pt4Status } from "./types";
 
 /** Saving a note PT4 changed meanwhile: `current` is PT4's version. */
 export class NoteConflictError extends DesktopAppError {
@@ -95,4 +95,7 @@ export const pt4 = {
   /** PT4's auto-notes; players without any are absent. */
   autoNotes: (ids: number[]) =>
     call<{ autonotes: Record<string, Pt4AutoNote[]> }>("/pt4/autonotes", { ids: ids.join(",") }).then((r) => r.autonotes),
+  /** One cash hand for the replayer: by PT4's id_hand, or by the room's hand number. */
+  hand: (ref: { id: number } | { no: string }, signal?: AbortSignal) =>
+    call<Pt4Hand>("/pt4/hand", "id" in ref ? { id: String(ref.id) } : { no: ref.no }, signal),
 };

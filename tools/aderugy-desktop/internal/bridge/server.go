@@ -42,6 +42,8 @@ import (
 //	GET  /pt4/hand-tags                      PT4's hand tags
 //	GET  /pt4/hands/find?cards=&at=&hours=   hands by exact hole cards around a time
 //	POST /pt4/hand-tags                      add or remove a tag on a hand (writes; see pt4.go)
+//	GET  /pt4/hand?id= | ?no=                one cash hand and its history, for the site's replayer
+//	POST /pt4/sql                            one read-only SELECT, local programs only (Claude's MCP)
 //	GET  /                                   status page (same origin only)
 //	GET  /api/status                         data for the status page (same origin only)
 //	POST /settings, /restart, /update        status page forms (same origin + token)
@@ -92,6 +94,8 @@ func (a *App) apiRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /pt4/hand-tags", a.pt4HandTags)
 	mux.HandleFunc("GET /pt4/hands/find", a.pt4FindHands)
 	mux.HandleFunc("POST /pt4/hand-tags", a.pt4SetHandTag)
+	mux.HandleFunc("GET /pt4/hand", a.pt4Hand)
+	mux.HandleFunc("POST /pt4/sql", a.noOrigin(a.pt4SQL))
 }
 
 /* ---------------------------------------------------------------- guards */
