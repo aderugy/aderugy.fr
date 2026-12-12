@@ -73,7 +73,7 @@ func TestPlanArthurTurn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Join(p.Streets, ",") != "turn,river" || p.AccChips != 0.264 || p.Spec.MaxMin != 20 {
+	if strings.Join(p.Streets, ",") != "turn,river" || p.AccChips != 0.22 || p.Spec.MaxMin != 20 {
 		t.Fatalf("plan %+v", p)
 	}
 	ids := map[string]bool{}
@@ -150,5 +150,33 @@ func TestCheckErrors(t *testing.T) {
 	}
 	if _, err := Check(ok); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRake(t *testing.T) {
+	ok := Spec{Name: "a", Board: "As7s2h4c", OOPRange: "AA", IPRange: "KK", Pot: 88, Stack: 960}
+	p, err := Check(ok)
+	if err != nil || ok.RakeCommand() != "set_rake 0 0" || ok.RakeText() != "none" || p.Spec.Accuracy != 0.25 {
+		t.Fatalf("no rake: %v %q", err, ok.RakeCommand())
+	}
+	r := ok
+	r.RakePct, r.RakeCap = 5.5, 40
+	p, err = Check(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.RakeCommand() != "set_rake 0.055 40" || r.RakeText() != "5.5% capped at 40 chips" {
+		t.Fatalf("rake %q %q", r.RakeCommand(), r.RakeText())
+	}
+	info := strings.Join(p.InfoLines(), "\n")
+	if !strings.Contains(info, "#Rake.Enabled#True") || !strings.Contains(info, "#Rake.Fraction#0.055") || !strings.Contains(info, "#Rake.Cap#40") {
+		t.Fatalf("info lines:\n%s", info)
+	}
+	for _, bad := range []Spec{{RakePct: 5.5}, {RakeCap: 40}, {RakePct: 12, RakeCap: 40}, {RakePct: -1, RakeCap: 40}} {
+		s := ok
+		s.RakePct, s.RakeCap = bad.RakePct, bad.RakeCap
+		if _, err := Check(s); err == nil {
+			t.Errorf("rake %v/%d accepted", bad.RakePct, bad.RakeCap)
+		}
 	}
 }

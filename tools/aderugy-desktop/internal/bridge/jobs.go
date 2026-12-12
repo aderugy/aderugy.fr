@@ -96,7 +96,7 @@ func planInfo(p *solve.Plan) PlanInfo {
 	return PlanInfo{Streets: p.Streets, Pot: p.Spec.Pot, Stack: p.Spec.Stack, SPR: p.SPR,
 		OOPCombos: p.OOPCombos, IPCombos: p.IPCombos, Decisions: p.Decisions, Terminals: p.Terminals,
 		Lines: len(p.Lines), BetSizes: p.BetSizes, Tree: p.Tree, AccuracyPct: p.Spec.Accuracy,
-		AccuracyChips: p.AccChips, MaxMinutes: p.Spec.MaxMin, Rake: "none", Warnings: w}
+		AccuracyChips: p.AccChips, MaxMinutes: p.Spec.MaxMin, Rake: p.Spec.RakeText(), Warnings: w}
 }
 
 func (j *Job) update(f func(v *JobView)) {
@@ -319,6 +319,7 @@ func (a *App) solveIn(s *Session, j *Job, p *solve.Plan, abs string) error {
 		"set_board " + board.String(),
 		fmt.Sprintf("set_pot 0 0 %d", p.Spec.Pot),
 		fmt.Sprintf("set_eff_stack %d", p.Spec.Stack),
+		p.Spec.RakeCommand(),
 		"clear_lines",
 		"reset_tree_info",
 	}

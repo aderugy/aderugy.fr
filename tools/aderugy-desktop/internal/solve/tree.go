@@ -18,8 +18,10 @@ type Spec struct {
 	Pot      int     `json:"pot"`   // chips in the pot at the start of the tree
 	Stack    int     `json:"stack"` // effective stack left at the start of the tree, chips
 	Tree     *Tree   `json:"tree,omitempty"`
-	Accuracy float64 `json:"accuracyPct,omitempty"` // stop at this exploitability, % of the starting pot (default 0.3)
+	Accuracy float64 `json:"accuracyPct,omitempty"` // stop at this exploitability, % of the starting pot (default 0.25, the SRP value; 3bet pots use 0.1)
 	MaxMin   int     `json:"maxMinutes,omitempty"`  // stop after this long anyway (default 20, max 180)
+	RakePct  float64 `json:"rakePct,omitempty"`     // rake, % of the final pot (0 = no rake)
+	RakeCap  int     `json:"rakeCap,omitempty"`     // rake cap, chips (required with rakePct)
 }
 
 // Street sizings, in % of the pot for bets and as multiples of the bet faced
@@ -129,7 +131,7 @@ func Check(s Spec) (*Plan, error) {
 		return nil, fmt.Errorf("pot and stack must be positive chips")
 	}
 	if s.Accuracy == 0 {
-		s.Accuracy = 0.3
+		s.Accuracy = 0.25
 	}
 	if s.Accuracy < 0.05 || s.Accuracy > 5 {
 		return nil, fmt.Errorf("accuracyPct must be between 0.05 and 5 (%% of the pot)")
@@ -139,6 +141,12 @@ func Check(s Spec) (*Plan, error) {
 	}
 	if s.MaxMin < 1 || s.MaxMin > 180 {
 		return nil, fmt.Errorf("maxMinutes must be between 1 and 180")
+	}
+	if s.RakePct < 0 || s.RakePct > 10 {
+		return nil, fmt.Errorf("rakePct must be between 0 and 10 (%% of the final pot)")
+	}
+	if s.RakeCap < 0 || (s.RakePct > 0 && s.RakeCap == 0) || (s.RakePct == 0 && s.RakeCap != 0) {
+		return nil, fmt.Errorf("rakeCap (chips, positive) goes with rakePct; leave both out for no rake")
 	}
 	t := DefaultTree()
 	if s.Tree != nil {
@@ -312,6 +320,22 @@ func trim(x float64) string { return strconv.FormatFloat(x, 'f', -1, 64) }
 
 func clone(p []int) []int { return append([]int(nil), p...) }
 
+// RakeText describes the rake of the tree, e.g. "5.5% capped at 40 chips".
+func (s Spec) RakeText() string {
+	if s.RakePct <= 0 {
+		return "none"
+	}
+	return fmt.Sprintf("%s%% capped at %d chips", trim(s.RakePct), s.RakeCap)
+}
+
+// RakeCommand is the UPI command setting the rake of the tree.
+func (s Spec) RakeCommand() string {
+	if s.RakePct <= 0 {
+		return "set_rake 0 0"
+	}
+	return fmt.Sprintf("set_rake %s %d", trim(s.RakePct/100), s.RakeCap)
+}
+
 // InfoLines: the #Key#Value lines written into the save (show_tree_info).
 func (p *Plan) InfoLines() []string {
 	s := p.Spec
@@ -335,9 +359,16 @@ func (p *Plan) InfoLines() []string {
 		fmt.Sprintf("#EffectiveStacks#%d", s.Stack),
 		fmt.Sprintf("#AllinThreshold#%s", trim(p.Tree.AllinThresholdPct)),
 		fmt.Sprintf("#MaxBetsPerStreet#%d", p.Tree.MaxBets),
-		"#Rake.Enabled#False",
-		"#CreatedBy#aderugy-desktop (Claude)",
 	}
+	if s.RakePct > 0 {
+		lines = append(lines, "#Rake.Enabled#True",
+			"#Rake.Fraction#"+trim(s.RakePct/100),
+			fmt.Sprintf("#Rake.Cap#%d", s.RakeCap))
+	} else {
+		lines = append(lines, "#Rake.Enabled#False")
+	}
+	lines = append(lines,
+		"#CreatedBy#aderugy-desktop (Claude)")
 	names := map[string]*Street{"Flop": p.Tree.Flop, "Turn": p.Tree.Turn, "River": p.Tree.River}
 	for _, st := range p.Streets {
 		name := strings.ToUpper(st[:1]) + st[1:]
