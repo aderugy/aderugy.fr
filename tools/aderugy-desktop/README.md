@@ -329,9 +329,11 @@ runs new solves. Investigation and next steps: project doc `poker/pio-mcp.md`.
 
 **Solve jobs** (`internal/solve`, `internal/bridge/jobs.go`).
 - The spec: board (3–5 cards: the tree starts on that street), PioSOLVER range text (`AA,AKs:0.5,99-66,A9s+,AsKh`), pot
-  and stack in chips, an optional tree (per street: OOP/IP bets in % of the pot, raises as multiples of the bet
-  faced; all-in above 67 % of the stack left, also offered under 2.5 pots; 3 bets a street), accuracy (% of the
-  pot, default 0.3) and a time limit (default 20 min). No rake.
+  and stack in chips at NL1000 sizings (1 bb = 10 chips), an optional tree (per street: OOP/IP bets in % of the pot,
+  raises as multiples of the bet faced; all-in above 67 % of the stack left, also offered under 2.5 pots; 3 bets a
+  street), accuracy (% of the pot, default 0.25 for SRPs; the MCP contract asks for 0.1 in 3bet pots), a time limit
+  (default 20 min) and an optional rake (`rakePct` + `rakeCap` in chips, sent as `set_rake`; the MCP contract asks the
+  user before solving when the rake isn't given, offering the NL100 default 5.5 % capped at 40 chips = 4 bb).
 - The bridge turns the tree into `add_line` lines (cumulative chips per player, as in PioSOLVER's docs), sends
   ranges / board / pot / stack / lines / info lines, `build_tree`, then compares `show_all_lines` with the planned
   nodes (a difference becomes a warning on the job).
