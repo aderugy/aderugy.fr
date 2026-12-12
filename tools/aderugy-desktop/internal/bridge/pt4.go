@@ -287,3 +287,53 @@ func (a *App) pt4SetHandTag(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"tags": tags})
 	}
 }
+
+/* ---------------------------------------------------------------- replayer */
+
+// /pt4/hand?id=123 (PT4's id_hand) or ?no=<room's hand number> → the hand,
+// its original history text and what PT4 knows about it (see pt4/replay.go).
+func (a *App) pt4Hand(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	id, _ := strconv.ParseInt(q.Get("id"), 10, 64)
+	no := strings.TrimSpace(q.Get("no"))
+	if id <= 0 && no == "" {
+		writeErr(w, http.StatusBadRequest, "bad_hand", "id: PT4's id_hand, or no: the room's hand number")
+		return
+	}
+	h, err := a.pt4.Hand(id, no)
+	switch {
+	case errors.Is(err, pt4.ErrNoHand):
+		writeErr(w, http.StatusNotFound, "not_found", "No such cash hand in the PT4 database")
+	case err != nil:
+		writePT4Error(w, err)
+	default:
+		writeJSON(w, 200, h)
+	}
+}
+
+// POST /pt4/sql {sql, max} → {columns, rows, truncated, ms}: one SELECT in a
+// read-only transaction, for Claude (the MCP's pt4_query). Local programs
+// only: refused to any web page (noOrigin).
+func (a *App) pt4SQL(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		SQL string `json:"sql"`
+		Max int    `json:"max"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad_sql", "sql, max")
+		return
+	}
+	res, err := a.pt4.ReadOnly(body.SQL, body.Max, 30*time.Second)
+	var pe *pt4.PGError
+	switch {
+	case errors.Is(err, pt4.ErrNotSelect):
+		writeErr(w, http.StatusBadRequest, "not_select", err.Error())
+	case errors.As(err, &pe):
+		writeErr(w, http.StatusBadRequest, "sql_error", err.Error())
+	case err != nil:
+		writePT4Error(w, err)
+	default:
+		a.Logf("pt4: Claude query, %d rows in %d ms", len(res.Rows), res.Millis)
+		writeJSON(w, 200, res)
+	}
+}

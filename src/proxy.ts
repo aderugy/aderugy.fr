@@ -14,6 +14,7 @@ export const config = {
     "/agenda/:path*",
     "/poker/live/:path*",
     "/poker/hud/:path*",
+    "/poker/replayer/:path*",
     "/poker/spots/:path*",
     "/poker/trainers/:path*",
     "/maths/:path*",

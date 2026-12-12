@@ -208,6 +208,8 @@ How it works (`internal/pt4/`):
 | `/pt4/autonotes?ids=1,2` | PT4's auto-generated notes (`notes_auto`, read-only): `{autonotes: {"1": [{category, text, count, hands, updated}]}}`, by category then most frequent |
 | `POST /pt4/notes` `{player, color, text, expected}` | saves a note (JSON only); `expected` = the `date` it was loaded with (`""` for a new one), 409 `note_changed` with PT4's current note if it changed meanwhile |
 | `POST /pt4/reload` `{}` | forgets every cached hand and HUD so the next requests read PT4 again (JSON only): after hands were deleted, re-imported or recalculated in PT4. New hands need nothing, they are picked up within 2 s. Button "Reload from PT4" in the HUD settings menu |
+| `/pt4/hand?id=` or `?no=` | one cash hand for the site's replayer (`/poker/replayer/<id>`): stake, table, date, players (position, PT4 hole cards 1…52, result), PT4 tags, the room's original text from `cash_hand_histories`, previous / next hand at the table. `no` takes PT4's `hand_no` or Winamax's HandId (`20382316-165-1733482507`) |
+| `POST /pt4/sql` `{sql, max}` | Claude's `pt4_query` only (refused to any web page): one `SELECT`, no `;`, run as a subquery with a row limit (≤ 500) in a `READ ONLY` transaction rolled back after, 30 s `statement_timeout`. The role's note and tag grants can't write through it |
 
 Notes (`notes.go`): table `notes`, `enum_type = 'P'`, `id_x` = player, one per player. The text is wxWidgets rich text;
 the site edits plain text (one line per paragraph) and a save keeps the note's `<paragraphlayout>` (font, margins)
@@ -322,6 +324,8 @@ runs new solves. Investigation and next steps: project doc `poker/pio-mcp.md`.
 | `pio_solve_start` | starts a solve job (see below); returns the job at once |
 | `pio_job` | a job's state, phase, exploitability now vs. target, last readings, root EVs, warnings, the save to read; without `id`, the recent jobs |
 | `pio_job_cancel` | stops a running job (solver killed, nothing saved) |
+| `pt4_query` | one read-only `SELECT` on the PT4 database (schema cheat sheet in the tool's description), rows as compact text; Claude links hands to `https://aderugy.fr/poker/replayer/<id_hand>` |
+| `pt4_hand` | one hand: stake, table, players (position, cards, result in bb), tags, original history, replayer link |
 
 **Solve jobs** (`internal/solve`, `internal/bridge/jobs.go`).
 - The spec: board (3–5 cards: the tree starts on that street), PioSOLVER range text (`AA,AKs:0.5,99-66,A9s+,AsKh`), pot

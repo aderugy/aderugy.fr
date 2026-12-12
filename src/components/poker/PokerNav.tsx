@@ -6,13 +6,14 @@ import { usePathname } from "next/navigation";
 const LINKS = [
   { href: "/poker/live", label: "Live" },
   { href: "/poker/hud", label: "HUD" },
+  { href: "/poker/replayer", label: "Replayer" },
   { href: "/poker/spots", label: "Solver notes" },
   { href: "/poker/trainers", label: "Trainers" },
   { href: "/poker", label: "Calculator" },
 ];
 
 /**
- * The poker tools' shared nav: Live · HUD · Solver notes · Trainers · Calculator. Scrolls
+ * The poker tools' shared nav: Live · HUD · Replayer · Solver notes · Trainers · Calculator. Scrolls
  * rather than wraps, like the other sections' navs, so the header keeps one
  * height on a phone.
  */

@@ -597,3 +597,27 @@ func TestHandTagsIntegration(t *testing.T) {
 		t.Fatalf("plain query should be read-only: %v", err)
 	}
 }
+
+func TestNormalizeHandNo(t *testing.T) {
+	for in, want := range map[string]string{
+		"#20382316-165-1733482507": "20382316000165",
+		"20382316-165-1733482507":  "20382316000165",
+		"20382316000165":           "20382316000165",
+		" h101 ":                   "h101",
+	} {
+		if got := NormalizeHandNo(in); got != want {
+			t.Errorf("NormalizeHandNo(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// ReadOnly refuses anything but one SELECT before touching the database.
+func TestReadOnlyRefuses(t *testing.T) {
+	s := NewService("postgres://u@127.0.0.1:1/db")
+	for _, q := range []string{"", "  ;", "DELETE FROM tags", "select 1; delete from tags", "UPDATE notes SET note = ''",
+		"BEGIN", "COMMIT", "SET transaction_read_only = off", "select 1\x00"} {
+		if _, err := s.ReadOnly(q, 10, time.Second); err != ErrNotSelect {
+			t.Errorf("%q: %v, want ErrNotSelect", q, err)
+		}
+	}
+}

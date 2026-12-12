@@ -32,14 +32,15 @@ import (
 // of them gets it back; any other gets the first.
 var ProtocolVersions = []string{"2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"}
 
-const instructions = `Interface to the user's PioSOLVER, through the aderugy-desktop app running on their Windows PC: read saves, and run new solves.
+const instructions = `Interface to the user's PioSOLVER and PokerTracker 4 database, through the aderugy-desktop app running on their Windows PC: read saves, and run new solves.
 
 - Start with pio_status, then pio_list_files to find saves (.cfr). A file is a path relative to the solves folder, with forward slashes, e.g. "BB vs BTN/Second souffle/8h5d3d.cfr".
 - Node ids are PioSOLVER's: "r" is the root, "r:0" the first decision, then one token per step: c (check/call), f (fold), bNNN (bet or raise; NNN = chips that player has put in during the WHOLE hand), or a card (e.g. "As") where one is dealt. Example: r:0:c:b45.
 - Amounts are in chips, as the solver gives them; pot = oop + ip + start.
 - pio_decision_summary gives the strategy of a decision summarised: frequency and EV of each action over the range, range equity and EV, and per-hand detail on request. Use it rather than asking for raw data.
 - Solving: pio_solve_plan first (nothing runs; show the user the tree size and the sizes), then pio_solve_start, then follow with pio_job every 30–60 s. The solve is saved as Claude/<name>.cfr; read it with the other tools once the job is done. While a job runs, reads answer that the solver is busy. Pot and stack are in chips, ranges in PioSOLVER syntax, bet sizes in % of the pot, raises as multiples of the bet faced. There is no rake in these trees.
-- If a tool answers that game mode is on, PioSOLVER is off on purpose while the user plays: do not retry; tell them.`
+- If a tool answers that game mode is on, PioSOLVER is off on purpose while the user plays: do not retry; tell them.
+- PokerTracker 4 (the user's hand database, ~400k cash hands on Winamax, accounts aderugx and aderugy): pt4_query runs one read-only SELECT (its description has the schema), pt4_hand reads one hand. When you show hands, give each one's replayer link, https://aderugy.fr/poker/replayer/<id_hand>, and a one-line summary (date, stake, position, cards, result in bb). Game mode doesn't block these.`
 
 // Server answers MCP requests with the tools in tools.go.
 type Server struct {
