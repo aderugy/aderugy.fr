@@ -372,7 +372,10 @@ func (a *App) tree(w http.ResponseWriter, r *http.Request) {
 			"root":           root,
 			"first":          first,
 			"effectiveStack": stack,
-			"info":           info,
+			// The save's date (Unix ms) when it was loaded: it changes when the
+			// file is solved or saved again.
+			"modified": s.m.fileMod.UnixMilli(),
+			"info":     info,
 			// The #Board# line is written by the solving script and can be
 			// wrong (the same line for every board of a batch).
 			"infoBoardMatches": strings.Join(strings.Fields(info["Board"]), " ") == strings.Join(root.Board, " "),

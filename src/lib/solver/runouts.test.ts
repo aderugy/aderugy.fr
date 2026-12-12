@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { PioNode, PioRunouts } from "./pio";
-import { asRunoutGroups, assignCards, runoutEqr, runoutReport, summarizeRunouts, typicalCard } from "./runouts";
+import { asRunoutGroups, assignCards, keepReport, keptReport, runoutEqr, runoutReport, summarizeRunouts, typicalCard } from "./runouts";
 
 const pot = { oop: 30, ip: 30, start: 0 };
 const node = (id: string, extra: Partial<PioNode> = {}): PioNode => ({
@@ -70,4 +70,23 @@ test("runoutEqr: EV / (equity × pot), in %", () => {
   assert.equal(runoutEqr({ equity: { OOP: 50 }, ev: { OOP: 6 }, pot: 10 }, "OOP"), 120);
   assert.equal(runoutEqr({ equity: { OOP: 0 }, ev: { OOP: 0 }, pot: 10 }, "OOP"), null);
   assert.equal(runoutEqr({ equity: { IP: 40 }, ev: { IP: 2 } }, "IP"), null);
+});
+
+test("keptReport: only for the same save, counted the same way", () => {
+  const report = {
+    file: "a.cfr",
+    pioId: "r:0:c:c",
+    fetchedAt: "",
+    actor: null,
+    actions: [],
+    rows: [{ card: "2c", equity: { OOP: 50 }, ev: { OOP: 15.9 }, pot: 34.8, strategy: null }],
+    missing: [],
+  };
+  const kept = JSON.parse(JSON.stringify(keepReport(report, 1000)));
+  assert.equal(keptReport(kept, 1000)?.rows[0].ev.OOP, 15.9);
+  assert.equal(keptReport(kept, 2000), null, "the save was solved again");
+  assert.equal(keptReport(kept, undefined), null);
+  assert.equal(keptReport(report, 1000), null, "kept before EVs counted from the decision");
+  assert.equal(keptReport({ ...kept, basis: 1 }, 1000), null);
+  assert.equal(keptReport(null, 1000), null);
 });
