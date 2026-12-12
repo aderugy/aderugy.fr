@@ -1,6 +1,7 @@
 package bridge
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -19,15 +20,20 @@ import (
 
 // Solve jobs: the bridge builds a tree from a solve.Spec, solves it in
 // slices (reporting the exploitability after each) until the accuracy or the
-// time limit, and saves it under <solves folder>/Claude/. One job at a time;
-// while it runs every read answers 409 "solving". Game mode refuses a job and
-// stops a running one. Only local programs (the MCP server) may start one.
+// time limit, and saves it under <solves folder>/Claude/. A spec with
+// buildOnly is built and saved without solving. Jobs queue up and run one at
+// a time, in order; while one runs every read answers 409 "solving". Game
+// mode refuses new jobs and stops the running one (the queued ones end
+// cancelled when their turn comes). Only local programs (the MCP server) may
+// start one.
 //
 //	POST /jobs/plan          spec → the plan (tree size, combos), nothing run
-//	POST /jobs/solve         spec → 202 the job
+//	POST /jobs/solve         spec → 202 the job (queued, or running at once)
+//	POST /jobs/script        {name, specs} → a PioSOLVER script file, nothing run
 //	GET  /jobs               the last jobs, newest first
 //	GET  /jobs/{id}          one job
-//	POST /jobs/{id}/cancel   stop it (the solver is killed; nothing saved)
+//	POST /jobs/{id}/cancel   stop it (the solver is killed; nothing saved), or
+//	                         take it out of the queue
 
 // JobsFolder is where solves made through the bridge are saved.
 const JobsFolder = "Claude"
@@ -50,8 +56,8 @@ type Job struct {
 type JobView struct {
 	ID        string     `json:"id"`
 	Name      string     `json:"name"`
-	State     string     `json:"state"` // running · done · failed · cancelled
-	Phase     string     `json:"phase"` // building · solving · saving · ended
+	State     string     `json:"state"` // queued · running · done · failed · cancelled
+	Phase     string     `json:"phase"` // queued · building · solving · saving · ended
 	File      string     `json:"file"`  // relative to the solves folder
 	Board     string     `json:"board"`
 	Plan      PlanInfo   `json:"plan"`
@@ -84,6 +90,7 @@ type PlanInfo struct {
 	AccuracyChips float64    `json:"accuracyChips"`
 	MaxMinutes    int        `json:"maxMinutes"`
 	Rake          string     `json:"rake"`
+	BuildOnly     bool       `json:"buildOnly,omitempty"`
 	Warnings      []string   `json:"warnings"`
 }
 
@@ -95,7 +102,7 @@ func planInfo(p *solve.Plan) PlanInfo {
 	return PlanInfo{Streets: p.Streets, Pot: p.Spec.Pot, Stack: p.Spec.Stack, SPR: p.SPR,
 		OOPCombos: p.OOPCombos, IPCombos: p.IPCombos, Decisions: p.Decisions, Terminals: p.Terminals,
 		Lines: len(p.Lines), BetSizes: p.BetSizes, Tree: p.Tree, AccuracyPct: p.Spec.Accuracy,
-		AccuracyChips: p.AccChips, MaxMinutes: p.Spec.MaxMin, Rake: p.Spec.RakeText(), Warnings: w}
+		AccuracyChips: p.AccChips, MaxMinutes: p.Spec.MaxMin, Rake: p.Spec.RakeText(), BuildOnly: p.Spec.BuildOnly, Warnings: w}
 }
 
 func (j *Job) update(f func(v *JobView)) {
@@ -113,11 +120,24 @@ func (j *Job) snapshot() JobView {
 	return c
 }
 
-type jobStore struct {
-	mu   sync.Mutex
-	list []*Job // oldest first, the last 20
-	seq  int
+// jobWork is a job waiting for its turn, with what it needs to run.
+type jobWork struct {
+	j   *Job
+	p   *solve.Plan
+	abs string
 }
+
+type jobStore struct {
+	mu       sync.Mutex
+	list     []*Job // oldest first: every queued or running job, and the last ended ones
+	seq      int
+	queue    []jobWork
+	draining bool       // a goroutine runs the queue
+	startMu  sync.Mutex // one job start at a time (the save name is reserved there)
+}
+
+// keepEnded: how many ended jobs the list keeps.
+const keepEnded = 30
 
 func (s *jobStore) add(j *Job) {
 	s.mu.Lock()
@@ -125,9 +145,46 @@ func (s *jobStore) add(j *Job) {
 	s.seq++
 	j.v.ID = strconv.Itoa(s.seq)
 	s.list = append(s.list, j)
-	if len(s.list) > 20 {
-		s.list = s.list[len(s.list)-20:]
+	ended := 0
+	for _, x := range s.list {
+		if x.ended() {
+			ended++
+		}
 	}
+	for i := 0; ended > keepEnded && i < len(s.list); {
+		if s.list[i].ended() {
+			s.list = append(s.list[:i], s.list[i+1:]...)
+			ended--
+			continue
+		}
+		i++
+	}
+}
+
+func (j *Job) ended() bool {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.v.Ended != nil
+}
+
+// taken: a queued or running job will save to rel.
+func (s *jobStore) taken(rel string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, j := range s.list {
+		v := j.snapshot()
+		if v.Ended == nil && v.File == rel {
+			return true
+		}
+	}
+	return false
+}
+
+// queued: how many jobs wait for their turn.
+func (s *jobStore) queued() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.queue)
 }
 
 func (s *jobStore) get(id string) *Job {
@@ -190,25 +247,87 @@ func (a *App) jobStart(w http.ResponseWriter, r *http.Request) {
 		writeError(w, ErrGameMode)
 		return
 	}
-	if a.m.Solving() {
-		writeError(w, ErrSolving)
-		return
-	}
+	a.jobs.startMu.Lock()
 	abs, rel, err := a.jobPath(p.Spec.Name)
 	if err != nil {
+		a.jobs.startMu.Unlock()
 		writeError(w, err)
 		return
 	}
-	j := &Job{v: JobView{Name: p.Spec.Name, State: "running", Phase: "building", File: rel, Board: p.Spec.Board,
+	j := &Job{v: JobView{Name: p.Spec.Name, State: "queued", Phase: "queued", File: rel, Board: p.Spec.Board,
 		Plan: planInfo(p), Started: time.Now(), History: []JobPoint{}, Warnings: []string{}}}
 	a.jobs.add(j)
-	a.Logf("job %s: solving %s (%s, %d decisions) → %s", j.v.ID, p.Spec.Name, p.Spec.Board, p.Decisions, rel)
-	go a.runJob(j, p, abs)
-	writeJSON(w, http.StatusAccepted, j.snapshot())
+	a.jobs.startMu.Unlock()
+	what := "solve"
+	if p.Spec.BuildOnly {
+		what = "build"
+	}
+	a.Logf("job %s: %s %s (%s, %d decisions) → %s", j.v.ID, what, p.Spec.Name, p.Spec.Board, p.Decisions, rel)
+	a.enqueue(jobWork{j: j, p: p, abs: abs})
+	// Give the runner a moment, so a job alone in the queue answers "running".
+	for i := 0; i < 20 && j.snapshot().State == "queued" && a.jobs.queued() > 0 && !a.m.Solving(); i++ {
+		time.Sleep(5 * time.Millisecond)
+	}
+	writeJSON(w, http.StatusAccepted, a.jobView(j))
+}
+
+// jobView: the job, with its place in the queue while it waits.
+func (a *App) jobView(j *Job) map[string]any {
+	v := j.snapshot()
+	b, _ := json.Marshal(v)
+	var out map[string]any
+	_ = json.Unmarshal(b, &out)
+	if v.State == "queued" {
+		a.jobs.mu.Lock()
+		for i, w := range a.jobs.queue {
+			if w.j == j {
+				out["queuePosition"] = i + 1
+			}
+		}
+		a.jobs.mu.Unlock()
+	}
+	return out
+}
+
+func (a *App) enqueue(w jobWork) {
+	s := &a.jobs
+	s.mu.Lock()
+	s.queue = append(s.queue, w)
+	start := !s.draining
+	s.draining = true
+	s.mu.Unlock()
+	if start {
+		go a.drain()
+	}
+}
+
+// drain runs the queued jobs one after the other.
+func (a *App) drain() {
+	s := &a.jobs
+	for {
+		s.mu.Lock()
+		if len(s.queue) == 0 {
+			s.draining = false
+			s.mu.Unlock()
+			return
+		}
+		w := s.queue[0]
+		s.queue = s.queue[1:]
+		s.mu.Unlock()
+		w.j.mu.Lock()
+		skip := w.j.v.State != "queued"
+		if !skip {
+			w.j.v.State, w.j.v.Phase, w.j.v.Started = "running", "building", time.Now()
+		}
+		w.j.mu.Unlock()
+		if !skip {
+			a.runJob(w.j, w.p, w.abs)
+		}
+	}
 }
 
 func (a *App) jobList(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, map[string]any{"solving": a.m.Solving(), "jobs": a.jobs.all()})
+	writeJSON(w, 200, map[string]any{"solving": a.m.Solving(), "queued": a.jobs.queued(), "jobs": a.jobs.all()})
 }
 
 func (a *App) jobGet(w http.ResponseWriter, r *http.Request) {
@@ -217,7 +336,7 @@ func (a *App) jobGet(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "not_found", "No job "+r.PathValue("id"))
 		return
 	}
-	writeJSON(w, 200, j.snapshot())
+	writeJSON(w, 200, a.jobView(j))
 }
 
 func (a *App) jobCancel(w http.ResponseWriter, r *http.Request) {
@@ -230,6 +349,12 @@ func (a *App) jobCancel(w http.ResponseWriter, r *http.Request) {
 	running := j.v.State == "running"
 	if running {
 		j.cancelled = true
+	}
+	if j.v.State == "queued" {
+		now := time.Now()
+		j.cancelled = true
+		j.v.State, j.v.Phase, j.v.Ended, j.v.Error = "cancelled", "ended", &now, "Cancelled before it started."
+		a.Logf("job %s: taken out of the queue", j.v.ID)
 	}
 	j.mu.Unlock()
 	if running {
@@ -252,11 +377,124 @@ func (a *App) jobPath(name string) (abs, rel string, err error) {
 			base = fmt.Sprintf("%s (%d)", name, i)
 		}
 		abs = filepath.Join(dir, base+".cfr")
-		if _, err := os.Stat(abs); errors.Is(err, os.ErrNotExist) {
-			return abs, JobsFolder + "/" + base + ".cfr", nil
+		rel = JobsFolder + "/" + base + ".cfr"
+		if _, err := os.Stat(abs); errors.Is(err, os.ErrNotExist) && !a.jobs.taken(rel) {
+			return abs, rel, nil
 		}
 	}
 	return "", "", fmt.Errorf("too many saves named %q", name)
+}
+
+/* ------------------------------------------------------------- scripts */
+
+// ScriptsFolder: where scripts are written, under the solves folder.
+const ScriptsFolder = JobsFolder + "/scripts"
+
+// jobScript writes a PioSOLVER script that builds (and, unless buildOnly,
+// solves) each spec in turn and saves it under Claude/, for the user to run
+// in PioSOLVER themselves. Nothing runs here.
+func (a *App) jobScript(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name  string            `json:"name"`
+		Specs []json.RawMessage `json:"specs"`
+	}
+	dec := json.NewDecoder(io.LimitReader(r.Body, 8<<20))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad_spec", "Script: "+err.Error())
+		return
+	}
+	req.Name = strings.TrimSpace(req.Name)
+	if !solve.ValidName(req.Name) {
+		writeErr(w, http.StatusUnprocessableEntity, "bad_spec", "script name: 1–80 letters, digits, spaces and ( ) _ . + -")
+		return
+	}
+	if len(req.Specs) == 0 || len(req.Specs) > 200 {
+		writeErr(w, http.StatusUnprocessableEntity, "bad_spec", "specs: 1 to 200")
+		return
+	}
+	var plans []*solve.Plan
+	for i, raw := range req.Specs {
+		spec, err := solve.DecodeSpec(raw)
+		if err == nil {
+			var p *solve.Plan
+			if p, err = solve.Check(spec); err == nil {
+				plans = append(plans, p)
+				continue
+			}
+		}
+		writeErr(w, http.StatusUnprocessableEntity, "bad_spec", fmt.Sprintf("spec %d: %s", i+1, err))
+		return
+	}
+	order := a.m.KnownHandOrder()
+	if order == nil {
+		if err := a.m.Do("", func(s *Session) (err error) {
+			order, err = s.HandOrder()
+			return err
+		}); err != nil {
+			writeError(w, err)
+			return
+		}
+	}
+	root := a.Config().SolvesDir
+	dir := filepath.Join(root, filepath.FromSlash(ScriptsFolder))
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		writeError(w, err)
+		return
+	}
+	var lines []string
+	var saves []map[string]any
+	seen := map[string]bool{}
+	decisions := 0
+	for _, p := range plans {
+		oop, err := p.OOP.Vector(order, p.Board)
+		if err == nil {
+			var ip []float64
+			if ip, err = p.IP.Vector(order, p.Board); err == nil {
+				// The save: like a job's, and distinct within the script.
+				abs, rel, perr := a.jobPath(p.Spec.Name)
+				for n := 2; perr == nil && seen[rel]; n++ {
+					abs, rel, perr = a.jobPath(fmt.Sprintf("%s (%d)", p.Spec.Name, n))
+				}
+				if perr != nil {
+					writeError(w, perr)
+					return
+				}
+				seen[rel] = true
+				lines = append(lines, treeCommands(p, oop, ip)...)
+				lines = append(lines, "build_tree")
+				if !p.Spec.BuildOnly {
+					lines = append(lines, accuracyCommand(p), "go", "wait_for_solver")
+				}
+				lines = append(lines, `dump_tree "`+abs+`" full`)
+				decisions += p.Decisions
+				saves = append(saves, map[string]any{"name": p.Spec.Name, "board": p.Spec.Board, "saveAs": rel,
+					"decisions": p.Decisions, "buildOnly": p.Spec.BuildOnly, "accuracyPct": p.Spec.Accuracy, "rake": p.Spec.RakeText()})
+				continue
+			}
+		}
+		writeErr(w, http.StatusUnprocessableEntity, "bad_spec", p.Spec.Name+": "+err.Error())
+		return
+	}
+	file, rel := filepath.Join(dir, req.Name+".txt"), ScriptsFolder+"/"+req.Name+".txt"
+	for i := 2; ; i++ {
+		if _, err := os.Stat(file); errors.Is(err, os.ErrNotExist) {
+			break
+		}
+		if i > 99 {
+			writeError(w, fmt.Errorf("too many scripts named %q", req.Name))
+			return
+		}
+		base := fmt.Sprintf("%s (%d)", req.Name, i)
+		file, rel = filepath.Join(dir, base+".txt"), ScriptsFolder+"/"+base+".txt"
+	}
+	if err := os.WriteFile(file, []byte(strings.Join(lines, "\r\n")+"\r\n"), 0o644); err != nil {
+		writeError(w, err)
+		return
+	}
+	a.Logf("script %s: %d trees", rel, len(plans))
+	writeJSON(w, 200, map[string]any{"file": rel, "path": file, "trees": len(plans), "decisions": decisions,
+		"commands": len(lines), "saves": saves})
 }
 
 /* ---------------------------------------------------------------- the run */
@@ -308,13 +546,53 @@ func (a *App) solveIn(s *Session, j *Job, p *solve.Plan, abs string) error {
 	if err != nil {
 		return err
 	}
-	var board strings.Builder
 	var boardCards []string
 	for _, c := range p.Board {
-		board.WriteString(c.String())
 		boardCards = append(boardCards, c.String())
 	}
 	s.Status("Building the tree for " + p.Spec.Name)
+	for _, c := range treeCommands(p, oop, ip) {
+		if err := j.stop(); err != nil {
+			return err
+		}
+		if _, err := s.Raw(c); err != nil {
+			return fmt.Errorf("building the tree: %w", err)
+		}
+	}
+	if _, err := s.RawTimeout("build_tree", 10*time.Minute); err != nil {
+		return fmt.Errorf("building the tree: %w", err)
+	}
+	// The tree PioSOLVER built must be the planned one.
+	if lines, err := s.RawTimeout("show_all_lines", 5*time.Minute); err == nil {
+		if w := compareLines(p.NodeIDs, lines); w != "" {
+			j.update(func(v *JobView) { v.Warnings = append(v.Warnings, w) })
+		}
+	} else if !isSolverErr(err) {
+		return err
+	}
+
+	if !p.Spec.BuildOnly {
+		if err := a.solveSlices(s, j, p); err != nil {
+			return err
+		}
+	}
+
+	j.update(func(v *JobView) { v.Phase = "saving" })
+	s.Status("Saving " + p.Spec.Name)
+	if _, err := s.RawTimeout(`dump_tree "`+abs+`" full`, 15*time.Minute); err != nil {
+		return fmt.Errorf("saving: %w", err)
+	}
+	s.Adopt(abs, j.snapshot().File, boardCards)
+	return nil
+}
+
+// treeCommands: the UPI commands that set up and describe the tree, up to
+// (not including) build_tree.
+func treeCommands(p *solve.Plan, oop, ip []float64) []string {
+	var board strings.Builder
+	for _, c := range p.Board {
+		board.WriteString(c.String())
+	}
 	cmds := []string{
 		"set_range OOP " + formatVector(oop),
 		"set_range IP " + formatVector(ip),
@@ -335,28 +613,17 @@ func (a *App) solveIn(s *Session, j *Job, p *solve.Plan, abs string) error {
 		}
 		cmds = append(cmds, "add_line "+strings.Join(parts, " "))
 	}
-	for _, c := range cmds {
-		if err := j.stop(); err != nil {
-			return err
-		}
-		if _, err := s.Raw(c); err != nil {
-			return fmt.Errorf("building the tree: %w", err)
-		}
-	}
-	if _, err := s.RawTimeout("build_tree", 10*time.Minute); err != nil {
-		return fmt.Errorf("building the tree: %w", err)
-	}
-	// The tree PioSOLVER built must be the planned one.
-	if lines, err := s.RawTimeout("show_all_lines", 5*time.Minute); err == nil {
-		if w := compareLines(p.NodeIDs, lines); w != "" {
-			j.update(func(v *JobView) { v.Warnings = append(v.Warnings, w) })
-		}
-	} else if !isSolverErr(err) {
-		return err
-	}
+	return cmds
+}
 
+func accuracyCommand(p *solve.Plan) string {
+	return fmt.Sprintf("set_accuracy %s", strconv.FormatFloat(p.AccChips, 'f', -1, 64))
+}
+
+// solveSlices solves the built tree until the accuracy or the time limit.
+func (a *App) solveSlices(s *Session, j *Job, p *solve.Plan) error {
 	j.update(func(v *JobView) { v.Phase = "solving" })
-	if _, err := s.Raw(fmt.Sprintf("set_accuracy %s", strconv.FormatFloat(p.AccChips, 'f', -1, 64))); err != nil {
+	if _, err := s.Raw(accuracyCommand(p)); err != nil {
 		return err
 	}
 	budget := time.Duration(p.Spec.MaxMin) * time.Minute
@@ -418,13 +685,6 @@ func (a *App) solveIn(s *Session, j *Job, p *solve.Plan, abs string) error {
 			break
 		}
 	}
-
-	j.update(func(v *JobView) { v.Phase = "saving" })
-	s.Status("Saving " + p.Spec.Name)
-	if _, err := s.RawTimeout(`dump_tree "`+abs+`" full`, 15*time.Minute); err != nil {
-		return fmt.Errorf("saving: %w", err)
-	}
-	s.Adopt(abs, j.snapshot().File, boardCards)
 	return nil
 }
 

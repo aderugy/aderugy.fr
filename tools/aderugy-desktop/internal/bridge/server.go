@@ -64,6 +64,7 @@ func (a *App) Handler() http.Handler {
 	// browser — a site can't start minutes of solving on this PC.
 	mux.HandleFunc("POST /jobs/plan", a.noOrigin(a.jobPlan))
 	mux.HandleFunc("POST /jobs/solve", a.noOrigin(a.jobStart))
+	mux.HandleFunc("POST /jobs/script", a.noOrigin(a.jobScript))
 	mux.HandleFunc("GET /jobs", a.noOrigin(a.jobList))
 	mux.HandleFunc("GET /jobs/{id}", a.noOrigin(a.jobGet))
 	mux.HandleFunc("POST /jobs/{id}/cancel", a.noOrigin(a.jobCancel))

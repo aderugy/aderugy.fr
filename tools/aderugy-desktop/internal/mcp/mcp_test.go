@@ -136,10 +136,10 @@ func TestProtocol(t *testing.T) {
 
 	s.send(`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
 	tools := s.recv()["result"].(map[string]any)["tools"].([]any)
-	if len(tools) != 11 {
+	if len(tools) != 14 {
 		t.Fatalf("%d tools", len(tools))
 	}
-	writes := map[string]bool{"pio_solve_start": true, "pio_job_cancel": true}
+	writes := map[string]bool{"pio_solve_start": true, "pio_job_cancel": true, "pio_tree_build": true, "pio_solve_queue": true, "pio_solve_script": true}
 	for _, x := range tools {
 		tool := x.(map[string]any)
 		ro := tool["annotations"].(map[string]any)["readOnlyHint"] == true
