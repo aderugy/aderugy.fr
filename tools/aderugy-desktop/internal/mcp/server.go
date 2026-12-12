@@ -34,7 +34,7 @@ var ProtocolVersions = []string{"2025-11-25", "2025-06-18", "2025-03-26", "2024-
 
 const instructions = `Interface to the user's PioSOLVER and PokerTracker 4 database, through the aderugy-desktop app running on their Windows PC: read saves, and run new solves.
 
-- Start with pio_status, then pio_list_files to find saves (.cfr). A file is a path relative to the solves folder, with forward slashes, e.g. "BB vs BTN/Second souffle/8h5d3d.cfr".
+- Start with pio_status (if it reports mcpOutdated, tell the user to restart Claude Desktop before solving), then pio_list_files to find saves (.cfr). A file is a path relative to the solves folder, with forward slashes, e.g. "BB vs BTN/Second souffle/8h5d3d.cfr".
 - Node ids are PioSOLVER's: "r" is the root, "r:0" the first decision, then one token per step: c (check/call), f (fold), bNNN (bet or raise; NNN = chips that player has put in during the WHOLE hand), or a card (e.g. "As") where one is dealt. Example: r:0:c:b45.
 - Amounts are in chips, as the solver gives them; pot = oop + ip + start.
 - pio_decision_summary gives the strategy of a decision summarised: frequency and EV of each action over the range, range equity and EV, and per-hand detail on request. Use it rather than asking for raw data.

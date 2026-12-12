@@ -18,8 +18,9 @@ import (
 // Tools are the MCP tools, each a GET on the running aderugy-desktop's API
 // (bridge.Handler), summarised.
 type Tools struct {
-	Base   string // http://127.0.0.1:7878
-	Client *http.Client
+	Base    string // http://127.0.0.1:7878
+	Client  *http.Client
+	Version string // this MCP server's build, compared with the running app's
 
 	mu        sync.Mutex
 	handOrder []string
@@ -316,6 +317,10 @@ func (t *Tools) status(ctx context.Context, _ map[string]any) (any, error) {
 	}
 	if h.Status.Message != "" {
 		out["message"] = h.Status.Message
+	}
+	if t.Version != "" && h.Version != "" && t.Version != h.Version {
+		out["mcpOutdated"] = fmt.Sprintf("This MCP server is version %s but the app is %s: the tools Claude sees may lack new fields. "+
+			"Tell the user to quit and restart Claude Desktop (it keeps running the old aderugy-desktop.exe --mcp after an update).", t.Version, h.Version)
 	}
 	if h.Status.File != "" {
 		out["loaded"] = map[string]any{"file": h.Status.File, "board": strings.Join(h.Status.Board, " ")}

@@ -1,7 +1,6 @@
 package bridge
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -155,10 +154,13 @@ func (s *jobStore) all() []JobView {
 /* ------------------------------------------------------------- endpoints */
 
 func readSpec(w http.ResponseWriter, r *http.Request) (*solve.Plan, bool) {
-	var spec solve.Spec
-	dec := json.NewDecoder(io.LimitReader(r.Body, 1<<20))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&spec); err != nil {
+	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "bad_spec", "Spec: "+err.Error())
+		return nil, false
+	}
+	spec, err := solve.DecodeSpec(body)
+	if err != nil {
 		writeErr(w, http.StatusBadRequest, "bad_spec", "Spec: "+err.Error())
 		return nil, false
 	}
