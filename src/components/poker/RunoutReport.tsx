@@ -215,7 +215,7 @@ export function RunoutReportView({
   }
 
   return (
-    <div className="space-y-3">
+    <div className="@container space-y-3">
       <div className="flex flex-wrap items-center gap-2">
         <div className="inline-flex flex-wrap rounded-lg border border-line bg-surface p-0.5">
           {tabs.map((t) => (
@@ -268,7 +268,7 @@ export function RunoutReportView({
       {/* The grid: suits × ranks, like Pio's report */}
       <div className="overflow-x-auto">
         <div
-          className="grid min-w-[330px] select-none gap-px rounded-md border border-line bg-line text-xs tabular-nums sm:text-sm"
+          className="grid min-w-[330px] select-none gap-px rounded-md border border-line bg-line text-xs tabular-nums @xl:text-sm"
           style={{ gridTemplateColumns: `minmax(1.8rem, 3rem) repeat(${REPORT_RANKS.length}, minmax(0, 1fr))` }}
           onPointerLeave={() => setHovered(null)}
         >
@@ -280,7 +280,7 @@ export function RunoutReportView({
             )}
           </div>
           {REPORT_RANKS.map((r) => (
-            <div key={r} className="flex items-center justify-center bg-background py-1.5 text-base font-semibold sm:text-lg">
+            <div key={r} className="flex items-center justify-center bg-background py-1.5 text-base font-semibold @xl:text-lg">
               {r}
             </div>
           ))}
@@ -303,7 +303,7 @@ export function RunoutReportView({
                     onPointerEnter={() => setHovered(card)}
                     title={row ? `${card}${g ? ` · ${g.name}` : ""}` : `${card}: not dealt here`}
                     className={[
-                      "relative flex min-h-9 items-center justify-center overflow-hidden text-black sm:min-h-11",
+                      "relative flex min-h-9 items-center justify-center overflow-hidden text-black @xl:min-h-11",
                       row ? "cursor-pointer" : "bg-background",
                       hovered === card ? "outline outline-2 -outline-offset-2 outline-accent" : "",
                       brushGroup && row ? "cursor-cell" : "",
@@ -314,15 +314,15 @@ export function RunoutReportView({
                         frequency in colour scale and the mix along the bottom. */}
                     {strat && action == null && <MixBars actions={report.actions} strategy={strat} />}
                     {strat && action != null && (
-                      <span className="absolute inset-x-0 bottom-0 flex h-1.5 sm:h-2">
+                      <span className="absolute inset-x-0 bottom-0 flex h-1.5 @xl:h-2">
                         {report.actions.map((a, i) =>
                           (strat[i] ?? 0) > 0 ? <span key={a.label} style={{ width: `${strat[i]}%`, backgroundColor: a.color }} /> : null,
                         )}
                       </span>
                     )}
                     {g && <span className="absolute inset-x-0 top-0 h-1.5" style={{ backgroundColor: g.color }} />}
-                    <span className="relative hidden sm:inline">{fmtMetric(v, metric)}</span>
-                    <span className="relative sm:hidden">{fmtShort(v, metric)}</span>
+                    <span className="relative hidden @xl:inline">{fmtMetric(v, metric)}</span>
+                    <span className="relative @xl:hidden">{fmtShort(v, metric)}</span>
                     {g?.study === card && <span className="absolute left-0.5 top-1 text-[10px] leading-none">★</span>}
                     {inTree.has(card) && <span className="absolute right-0.5 top-2 size-1.5 rounded-full bg-black/60" title="In the tree" />}
                   </button>
@@ -355,14 +355,14 @@ export function RunoutReportView({
 
       {/* Groups of runouts */}
       <div className="overflow-hidden rounded-lg border border-line text-xs">
-        <div className="grid grid-cols-[minmax(0,1fr)_repeat(4,3.2rem)] items-center gap-2 bg-foreground/[0.03] px-3 py-1 text-[10px] font-medium uppercase tracking-wide text-muted sm:grid-cols-[minmax(0,1fr)_repeat(4,3.6rem)_6rem_9rem]">
+        <div className="grid grid-cols-[minmax(0,1fr)_repeat(4,3.2rem)] items-center gap-2 bg-foreground/[0.03] px-3 py-1 text-[10px] font-medium uppercase tracking-wide text-muted @xl:grid-cols-[minmax(0,1fr)_repeat(4,3.6rem)_6rem_9rem]">
           <span>Group</span>
           <span className="text-right">Eq {seats.OOP}</span>
           <span className="text-right">Eq {seats.IP}</span>
           <span className="text-right">EV {seats.OOP}</span>
           <span className="text-right">EV {seats.IP}</span>
-          <span className="hidden sm:block">{actor ? seats[actor] : ""}</span>
-          <span className="hidden sm:block">Study</span>
+          <span className="hidden @xl:block">{actor ? seats[actor] : ""}</span>
+          <span className="hidden @xl:block">Study</span>
         </div>
         <GroupRow name={`All ${street}s`} color="#d6d3ce" summary={all} actions={report.actions} />
         {groups.map((g) => {
@@ -485,7 +485,7 @@ function MixBars({ actions, strategy }: { actions: RunoutReport["actions"]; stra
 function Row({ suit, children }: { suit: Suit; children: React.ReactNode }) {
   return (
     <>
-      <div className="flex items-center justify-center bg-background text-lg sm:text-2xl" style={{ color: `var(--suit-${suit})` }}>
+      <div className="flex items-center justify-center bg-background text-lg @xl:text-2xl" style={{ color: `var(--suit-${suit})` }}>
         {SUIT_SYMBOLS[suit]}
       </div>
       {children}
@@ -518,7 +518,7 @@ function GroupRow({
   return (
     <div
       className={[
-        "grid grid-cols-[minmax(0,1fr)_repeat(4,3.2rem)] items-center gap-2 border-t border-line px-3 py-1.5 tabular-nums sm:grid-cols-[minmax(0,1fr)_repeat(4,3.6rem)_6rem_9rem]",
+        "grid grid-cols-[minmax(0,1fr)_repeat(4,3.2rem)] items-center gap-2 border-t border-line px-3 py-1.5 tabular-nums @xl:grid-cols-[minmax(0,1fr)_repeat(4,3.6rem)_6rem_9rem]",
         active ? "bg-foreground/[0.06]" : "",
         onClick ? "cursor-pointer hover:bg-foreground/5" : "",
       ].join(" ")}
@@ -551,7 +551,7 @@ function GroupRow({
       <span className="text-right">{f(summary.equity.IP)}</span>
       <span className="text-right">{f(summary.ev.OOP, true)}</span>
       <span className="text-right">{f(summary.ev.IP, true)}</span>
-      <span className="hidden sm:block">
+      <span className="hidden @xl:block">
         {summary.strategy ? (
           <span
             className="flex h-3.5 overflow-hidden rounded-sm"
@@ -563,7 +563,7 @@ function GroupRow({
           </span>
         ) : null}
       </span>
-      <span className="col-span-full sm:col-span-1" onClick={(e) => e.stopPropagation()}>
+      <span className="col-span-full @xl:col-span-1" onClick={(e) => e.stopPropagation()}>
         {study}
       </span>
     </div>
