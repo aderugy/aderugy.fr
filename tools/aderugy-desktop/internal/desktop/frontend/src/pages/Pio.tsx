@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { RunoutReportView } from "@/components/poker/RunoutReport";
+import { RunoutReportCompact, RunoutReportView } from "@/components/poker/RunoutReport";
 import { curvePoints } from "@/components/poker/StatsGraph";
 import { formatFrequency } from "@/components/poker/format";
 import {
@@ -925,8 +925,10 @@ function RunoutsPanel({
   inTree,
   onOpen,
   lineLabel,
+  compact,
 }: {
   runouts: Runouts;
+  /** Groups of cards; left out in the compact view (the Turns side tab). */
   groups: RunoutGroup[];
   onGroups: (next: RunoutGroup[]) => void;
   seats: Seats;
@@ -934,6 +936,8 @@ function RunoutsPanel({
   inTree: Set<string>;
   onOpen: (card: string) => void;
   lineLabel?: string;
+  /** Narrow column: the table on its side, an info box instead of tooltips, no groups. */
+  compact?: boolean;
 }) {
   const { report, busy, error, unsolved } = runouts;
   if (!report) {
@@ -973,18 +977,30 @@ function RunoutsPanel({
           </button>
         </p>
       )}
-      <RunoutReportView
-        report={report}
-        groups={groups}
-        seats={{ OOP: seats?.OOP ?? "OOP", IP: seats?.IP ?? "IP" }}
-        street={street}
-        inTree={inTree}
-        busy={busy}
-        lineLabel={lineLabel}
-        onCompute={() => runouts.load(false)}
-        onGroups={onGroups}
-        onOpen={onOpen}
-      />
+      {compact ? (
+        <RunoutReportCompact
+          report={report}
+          seats={{ OOP: seats?.OOP ?? "OOP", IP: seats?.IP ?? "IP" }}
+          street={street}
+          inTree={inTree}
+          busy={busy}
+          onCompute={() => runouts.load(false)}
+          onOpen={onOpen}
+        />
+      ) : (
+        <RunoutReportView
+          report={report}
+          groups={groups}
+          seats={{ OOP: seats?.OOP ?? "OOP", IP: seats?.IP ?? "IP" }}
+          street={street}
+          inTree={inTree}
+          busy={busy}
+          lineLabel={lineLabel}
+          onCompute={() => runouts.load(false)}
+          onGroups={onGroups}
+          onOpen={onOpen}
+        />
+      )}
     </div>
   );
 }
@@ -1312,7 +1328,6 @@ function Decision({ ctx, node, pending = false }: { ctx: Ctx; node: PioNode; pen
           : `${picked1.label} range · the other range vs the whole range`,
     };
   }, [view, gi, picked1, childStats, childIsDecision]);
-  const [groups, setGroups] = useLocal<RunoutGroup[]>(STORE.groups(file, splitId), [], asRunoutGroups);
 
   if (error) {
     return (
@@ -1475,8 +1490,9 @@ function Decision({ ctx, node, pending = false }: { ctx: Ctx; node: PioNode; pen
           {shownSide === "reports" && street && (
             <RunoutsPanel
               runouts={lineRunouts}
-              groups={groups}
-              onGroups={setGroups}
+              groups={[]}
+              onGroups={() => {}}
+              compact
               seats={seats}
               street={street}
               inTree={new Set(lineRunouts.report?.rows.map((r) => r.card) ?? [])}
