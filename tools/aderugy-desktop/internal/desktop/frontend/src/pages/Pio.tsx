@@ -1052,7 +1052,7 @@ function CardDeal({ ctx, data }: { ctx: Ctx; data: NodeData }) {
 
 /* ============================================================ decision */
 
-type Tab = "strategy" | "ranges" | "breakdown" | "reports";
+type Tab = "strategy" | "ranges" | "breakdown";
 type GridMode = "strategy" | "strategyEv" | "strategyEq" | "ev" | "eq" | "eqr";
 const GRID_MODES: { id: GridMode; label: string }[] = [
   { id: "strategy", label: "Strategy" },
@@ -1069,7 +1069,7 @@ const MODE_METRIC: Partial<Record<GridMode | "range", Metric>> = { strategyEv: "
 function eqrOf(ev: number | null, eq: number | null, potBb: number): number | null {
   return ev != null && eq != null && eq > 0 && potBb > 0 ? (ev / ((eq / 100) * potBb)) * 100 : null;
 }
-type SideTab = "hands" | "summary" | "filters" | "notes";
+type SideTab = "hands" | "summary" | "filters" | "notes" | "reports";
 
 type View = {
   pa: PioAction[];
@@ -1211,8 +1211,10 @@ function Decision({ ctx, node }: { ctx: Ctx; node: PioNode }) {
   const street: "turn" | "river" | null = cardAt < 0 ? null : node.board.length >= 5 ? "river" : "turn";
   const splitId = cardAt < 0 ? "" : parts.slice(0, cardAt).join(":");
   const after = cardAt < 0 ? "" : parts.slice(cardAt + 1).join(":");
-  const shownTab: Tab = tab === "reports" && !street ? "strategy" : tab;
-  const lineRunouts = useRunouts(ctx, splitId, after, shownTab === "reports");
+  // Older saves may still hold "reports" as the grid tab: it now lives in the side column.
+  const shownTab: Tab = (tab as string) === "reports" ? "strategy" : tab;
+  const shownSide: SideTab = sideTab === "reports" && !street ? "hands" : sideTab;
+  const lineRunouts = useRunouts(ctx, splitId, after, shownSide === "reports");
 
   // An action picked (isolated): the graph shows the range taking it against
   // the other player's range as it stands — the solver's numbers at the child
@@ -1293,7 +1295,13 @@ function Decision({ ctx, node }: { ctx: Ctx; node: PioNode }) {
     { id: "ranges", label: "Ranges" },
     { id: "breakdown", label: "Breakdown" },
   ];
-  if (street) tabs.push({ id: "reports", label: street === "turn" ? "Turns" : "Rivers" });
+  const sideTabs: { id: SideTab; label: string }[] = [
+    { id: "hands", label: "Hands" },
+    { id: "summary", label: "Summary" },
+    { id: "filters", label: filtered ? "Filters •" : "Filters" },
+  ];
+  if (street) sideTabs.push({ id: "reports", label: street === "turn" ? "Turns" : "Rivers" });
+  sideTabs.push({ id: "notes", label: "Notes" });
   const focus = pinned ?? hover;
 
   return (
@@ -1383,7 +1391,36 @@ function Decision({ ctx, node }: { ctx: Ctx; node: PioNode }) {
             />
           )}
           {shownTab === "breakdown" && <Breakdown view={view} sections={sections} picked={picked} onPick={setPicked} name={name} />}
-          {shownTab === "reports" && street && (
+        </div>
+      </section>
+
+      {/* ------------------------------------------------ right: actions + tabs */}
+      <aside className="flex w-[400px] shrink-0 flex-col border-l border-line xl:w-[440px]">
+        <SpotInfo ctx={ctx} node={node} actor={actor} view={view} />
+        <Actions view={view} actor={actor} name={name} isolate={isolate} onIsolate={setIsolate} onPick={pick} />
+        <div className="flex h-9 shrink-0 items-end gap-1 border-y border-line px-3">
+          {sideTabs.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setSideTab(t.id)}
+              className={cx(
+                "relative px-2 pb-2 text-xs",
+                shownSide === t.id ? "font-semibold text-foreground" : "text-muted hover:text-foreground",
+              )}
+            >
+              {t.label}
+              {shownSide === t.id && <span className="absolute inset-x-1 bottom-0 h-0.5 rounded-full bg-accent" />}
+            </button>
+          ))}
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto p-3">
+          {shownSide === "hands" && <HandsTab view={view} hand={focus} agg={agg} pinned={!!pinned} />}
+          {shownSide === "summary" && <SummaryTab view={view} pass={pass} />}
+          {shownSide === "filters" && (
+            <FiltersTab view={view} sections={sections} picked={picked} onPick={setPicked} suits={suits} onSuits={setSuits} />
+          )}
+          {shownSide === "reports" && street && (
             <RunoutsPanel
               runouts={lineRunouts}
               groups={groups}
@@ -1395,36 +1432,7 @@ function Decision({ ctx, node }: { ctx: Ctx; node: PioNode }) {
               lineLabel="this line"
             />
           )}
-        </div>
-      </section>
-
-      {/* ------------------------------------------------ right: actions + tabs */}
-      <aside className="flex w-[400px] shrink-0 flex-col border-l border-line xl:w-[440px]">
-        <SpotInfo ctx={ctx} node={node} actor={actor} view={view} />
-        <Actions view={view} actor={actor} name={name} isolate={isolate} onIsolate={setIsolate} onPick={pick} />
-        <div className="flex h-9 shrink-0 items-end gap-1 border-y border-line px-3">
-          {(["hands", "summary", "filters", "notes"] as SideTab[]).map((t) => (
-            <button
-              key={t}
-              type="button"
-              onClick={() => setSideTab(t)}
-              className={cx(
-                "relative px-2 pb-2 text-xs capitalize",
-                sideTab === t ? "font-semibold text-foreground" : "text-muted hover:text-foreground",
-              )}
-            >
-              {t === "filters" && filtered ? "Filters •" : t}
-              {sideTab === t && <span className="absolute inset-x-1 bottom-0 h-0.5 rounded-full bg-accent" />}
-            </button>
-          ))}
-        </div>
-        <div className="min-h-0 flex-1 overflow-y-auto p-3">
-          {sideTab === "hands" && <HandsTab view={view} hand={focus} agg={agg} pinned={!!pinned} />}
-          {sideTab === "summary" && <SummaryTab view={view} pass={pass} />}
-          {sideTab === "filters" && (
-            <FiltersTab view={view} sections={sections} picked={picked} onPick={setPicked} suits={suits} onSuits={setSuits} />
-          )}
-          {sideTab === "notes" && <Notes key={node.id} file={file} id={node.id} />}
+          {shownSide === "notes" && <Notes key={node.id} file={file} id={node.id} />}
         </div>
       </aside>
     </div>
