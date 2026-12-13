@@ -118,7 +118,10 @@ export function RunoutReportView({
   onGroups,
   onOpen,
   lineLabel,
+  current,
 }: {
+  /** The card of the line being studied, outlined. */
+  current?: string;
   /** Set when the report is about a later node of the street ("this line"), not the card's first decision. */
   lineLabel?: string;
   report: RunoutReport | null;
@@ -301,11 +304,15 @@ export function RunoutReportView({
                     disabled={!row}
                     onClick={() => click(card)}
                     onPointerEnter={() => setHovered(card)}
-                    title={row ? `${card}${g ? ` · ${g.name}` : ""}` : `${card}: not dealt here`}
+                    title={row ? `${card}${g ? ` · ${g.name}` : ""}${current === card ? " · current line" : ""}` : `${card}: not dealt here`}
                     className={[
                       "relative flex min-h-9 items-center justify-center overflow-hidden text-black @xl:min-h-11",
                       row ? "cursor-pointer" : "bg-background",
-                      hovered === card ? "outline outline-2 -outline-offset-2 outline-accent" : "",
+                      hovered === card
+                        ? "outline outline-2 -outline-offset-2 outline-accent"
+                        : current === card
+                          ? "outline outline-[3px] -outline-offset-[3px] outline-foreground"
+                          : "",
                       brushGroup && row ? "cursor-cell" : "",
                     ].join(" ")}
                     style={row && v != null ? { backgroundColor: heat(t) } : undefined}
