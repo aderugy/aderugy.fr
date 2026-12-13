@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { SUIT_SYMBOLS, cardRank, cardSuit, type Suit } from "@/lib/solver/cards";
 import { CATEGORY_COLORS } from "@/lib/solver/categories";
 import { fmtBb } from "@/lib/solver/gameState";
@@ -468,12 +468,12 @@ export function RunoutReportView({
 }
 
 /** The options' frequencies side by side over the whole cell. */
-function MixBars({ actions, strategy }: { actions: RunoutReport["actions"]; strategy: number[] }) {
+function MixBars({ actions, strategy, plain }: { actions: RunoutReport["actions"]; strategy: number[]; plain?: boolean }) {
   const total = strategy.reduce((a, b) => a + (b ?? 0), 0) || 1;
   return (
     <span
       className="absolute inset-0 flex"
-      title={actions.map((a, i) => `${a.label} ${formatFrequency(strategy[i] ?? 0)}`).join(" · ")}
+      title={plain ? undefined : actions.map((a, i) => `${a.label} ${formatFrequency(strategy[i] ?? 0)}`).join(" · ")}
     >
       {actions.map((a, i) =>
         (strategy[i] ?? 0) > 0 ? <span key={a.label} style={{ width: `${((strategy[i] ?? 0) / total) * 100}%`, backgroundColor: a.color }} /> : null,
@@ -615,3 +615,252 @@ function StudyPicker({
   );
 }
 
+type Kind = "eq" | "ev" | "eqr" | "strategy";
+
+/**
+ * The same report for a narrow column (the desktop app's Turns tab): the
+ * table on its side (ranks down, suits across), no groups, and no tooltips —
+ * the card under the pointer, or the average of every card, is detailed in an
+ * info box under the table.
+ */
+export function RunoutReportCompact({
+  report,
+  seats,
+  street,
+  inTree,
+  busy,
+  onCompute,
+  onOpen,
+}: {
+  report: RunoutReport;
+  seats: { OOP: string; IP: string };
+  street: "turn" | "river";
+  inTree: Set<string>;
+  busy: boolean;
+  onCompute: () => void;
+  onOpen: (card: string) => void;
+}) {
+  const [kind, setKind] = useState<Kind>("eq");
+  const [seat, setSeat] = useState<"OOP" | "IP">("OOP");
+  const [action, setAction] = useState<number | null>(null);
+  const [hovered, setHovered] = useState<string | null>(null);
+
+  const rows = useMemo(() => new Map(report.rows.map((r) => [r.card, r])), [report]);
+  const nActions = report.actions.length;
+  const all = useMemo(() => summarizeRunouts(report.rows, nActions), [report, nActions]);
+  const actor = report.actor;
+  const shownKind: Kind = kind === "strategy" && !(actor && nActions) ? "eq" : kind;
+  const metric: Metric = shownKind === "strategy" ? "strategy" : (`${shownKind}-${seat}` as Metric);
+
+  const gaps = [...rows.values()].map((r) => gapToFair(r, metric, action)).filter((v): v is number => v != null);
+  const spread = metric === "strategy" ? 0 : Math.max(MIN_GAP[metric], ...gaps.map(Math.abs));
+  const strategyHi = metric === "strategy" && gaps.length ? Math.max(...gaps) : 1;
+  const tone = (g: number) => (metric === "strategy" ? (strategyHi > 0 ? g / strategyHi : 0.5) : 0.5 + g / (2 * spread));
+
+  const kinds: { id: Kind; label: string }[] = [
+    { id: "eq", label: "Eq" },
+    { id: "ev", label: "EV" },
+    { id: "eqr", label: "EQR" },
+  ];
+  if (actor && nActions) kinds.push({ id: "strategy", label: "Strategy" });
+  const hoveredRow = hovered ? rows.get(hovered) : undefined;
+  const seg = (on: boolean) =>
+    ["rounded px-2 py-0.5 text-[11px] transition-colors", on ? "bg-accent font-medium text-white" : "text-muted hover:text-foreground"].join(" ");
+
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <div className="inline-flex rounded-md border border-line bg-surface p-0.5">
+          {kinds.map((k) => (
+            <button key={k.id} type="button" aria-pressed={shownKind === k.id} onClick={() => setKind(k.id)} className={seg(shownKind === k.id)}>
+              {k.label}
+            </button>
+          ))}
+        </div>
+        {shownKind !== "strategy" ? (
+          <div className="inline-flex rounded-md border border-line bg-surface p-0.5">
+            {(["OOP", "IP"] as const).map((p) => (
+              <button key={p} type="button" aria-pressed={seat === p} onClick={() => setSeat(p)} className={seg(seat === p)}>
+                {seats[p]}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <span className="text-[11px] font-medium">{actor ? seats[actor] : ""}</span>
+        )}
+        <span className="ml-auto flex items-center gap-2 text-[11px] text-muted">
+          {report.rows.length}
+          {report.missing.length ? `/${report.rows.length + report.missing.length}` : ""}
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onCompute}
+            aria-label="Refresh"
+            className="text-sm leading-none hover:text-foreground disabled:animate-spin disabled:opacity-50"
+          >
+            ↻
+          </button>
+        </span>
+      </div>
+
+      {shownKind === "strategy" && (
+        <div className="flex flex-wrap items-center gap-1">
+          {report.actions.map((a, i) => (
+            <button
+              key={a.label}
+              type="button"
+              aria-pressed={action === i}
+              onClick={() => setAction(action === i ? null : i)}
+              className={[
+                "flex items-center gap-1 rounded border px-1.5 py-0.5 text-[11px]",
+                action === i ? "border-foreground/50 bg-foreground/[0.06]" : "border-line",
+              ].join(" ")}
+            >
+              <span className="size-2 rounded-sm" style={{ backgroundColor: a.color }} />
+              {a.label}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Ranks down, suits across */}
+      <div
+        className="grid select-none grid-cols-[1.75rem_repeat(4,minmax(0,1fr))] gap-px rounded-md border border-line bg-line text-xs tabular-nums"
+        onPointerLeave={() => setHovered(null)}
+      >
+        <div className="relative flex items-center justify-center overflow-hidden bg-amber-200 text-[10px] font-semibold text-black">
+          {metric === "strategy" && action == null && all.strategy ? (
+            <MixBars actions={report.actions} strategy={all.strategy} />
+          ) : (
+            fmtShort(metricValue(all, metric, action), metric)
+          )}
+        </div>
+        {REPORT_SUITS.map((s) => (
+          <div key={s} className="flex items-center justify-center bg-background py-0.5 text-base leading-none" style={{ color: `var(--suit-${s})` }}>
+            {SUIT_SYMBOLS[s]}
+          </div>
+        ))}
+        {REPORT_RANKS.map((r) => (
+          <CompactRow key={r} rank={r}>
+            {REPORT_SUITS.map((s) => {
+              const card = `${r}${s}`;
+              const row = rows.get(card);
+              const v = row ? metricValue(row, metric, action) : null;
+              const gap = row ? gapToFair(row, metric, action) : null;
+              const strat = metric === "strategy" && row?.strategy;
+              return (
+                <button
+                  key={card}
+                  type="button"
+                  disabled={!row}
+                  onClick={() => row && onOpen(card)}
+                  onPointerEnter={() => setHovered(card)}
+                  className={[
+                    "relative flex h-7 items-center justify-center overflow-hidden text-black",
+                    row ? "cursor-pointer" : "bg-background",
+                    hovered === card ? "outline outline-2 -outline-offset-2 outline-accent" : "",
+                  ].join(" ")}
+                  style={row && v != null ? { backgroundColor: heat(gap == null ? 0.5 : tone(gap)) } : undefined}
+                >
+                  {strat && action == null && <MixBars actions={report.actions} strategy={strat} plain />}
+                  {strat && action != null && (
+                    <span className="absolute inset-x-0 bottom-0 flex h-1">
+                      {report.actions.map((a, i) =>
+                        (strat[i] ?? 0) > 0 ? <span key={a.label} style={{ width: `${strat[i]}%`, backgroundColor: a.color }} /> : null,
+                      )}
+                    </span>
+                  )}
+                  <span className="relative">{fmtMetric(v, metric)}</span>
+                  {inTree.has(card) && <span className="absolute right-1 top-1 size-1.5 rounded-full bg-black/60" />}
+                </button>
+              );
+            })}
+          </CompactRow>
+        ))}
+      </div>
+
+      <InfoBox
+        title={hoveredRow ? <CardLabel card={hoveredRow.card} /> : <span className="font-semibold">Average · {all.cards} {street}s</span>}
+        tag={hoveredRow && inTree.has(hoveredRow.card) ? "in the tree" : null}
+        data={hoveredRow ?? all}
+        seats={seats}
+        actions={report.actions}
+        actor={actor}
+        hint={hoveredRow ? null : "Click a card to open it · ● in the tree"}
+      />
+    </div>
+  );
+}
+
+function CompactRow({ rank, children }: { rank: string; children: React.ReactNode }) {
+  return (
+    <>
+      <div className="flex items-center justify-center bg-background text-sm font-semibold">{rank}</div>
+      {children}
+    </>
+  );
+}
+
+/** Every figure of one card (or of the average), always laid out the same so the box doesn't jump. */
+function InfoBox({
+  title,
+  tag,
+  data,
+  seats,
+  actions,
+  actor,
+  hint,
+}: {
+  title: React.ReactNode;
+  tag: string | null;
+  data: RunoutRow | RunoutSummary;
+  seats: { OOP: string; IP: string };
+  actions: RunoutReport["actions"];
+  actor: RunoutReport["actor"];
+  hint: string | null;
+}) {
+  const strat = data.strategy;
+  const cell = (m: Metric, unit = "") => {
+    const v = metricValue(data, m, null);
+    return v == null ? "—" : `${fmtMetric(v, m)}${unit}`;
+  };
+  return (
+    <div className="rounded-md border border-line bg-surface px-2.5 py-2 text-[11px] tabular-nums">
+      <div className="flex items-center gap-2 text-xs">
+        {title}
+        {tag && <span className="text-muted">{tag}</span>}
+      </div>
+      <div className="mt-1.5 grid grid-cols-[auto_repeat(3,minmax(0,1fr))] gap-x-3 gap-y-0.5">
+        <span />
+        <span className="text-right text-muted">Eq</span>
+        <span className="text-right text-muted">EV</span>
+        <span className="text-right text-muted">EQR</span>
+        {(["OOP", "IP"] as const).map((p) => (
+          <Fragment key={p}>
+            <span className="font-medium">{seats[p]}</span>
+            <span className="text-right">{cell(`eq-${p}`, "%")}</span>
+            <span className="text-right">{cell(`ev-${p}`, " bb")}</span>
+            <span className="text-right">{cell(`eqr-${p}`, "%")}</span>
+          </Fragment>
+        ))}
+      </div>
+      {actor && actions.length > 0 && (
+        <div className="mt-1.5 space-y-1">
+          <span className="flex h-2 overflow-hidden rounded-sm bg-line">
+            {strat && actions.map((a, i) => ((strat[i] ?? 0) > 0 ? <span key={a.label} style={{ width: `${strat[i]}%`, backgroundColor: a.color }} /> : null))}
+          </span>
+          <div className="flex flex-wrap gap-x-2.5 gap-y-0.5">
+            <span className="font-medium">{seats[actor]}</span>
+            {actions.map((a, i) => (
+              <span key={a.label} className="flex items-center gap-1">
+                <span className="size-2 rounded-sm" style={{ backgroundColor: a.color }} />
+                {a.label} {strat ? formatFrequency(strat[i] ?? 0) : "—"}
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+      {hint && <p className="mt-1.5 text-muted">{hint}</p>}
+    </div>
+  );
+}
