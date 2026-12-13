@@ -35,7 +35,10 @@ The poker desktop app for Windows, and the local bridge between aderugy.fr and P
     the options as large blocks (frequency, combos, EV; hover isolates, click or 1–9 follows, Backspace goes back),
     then Hands (the combos of the hand hovered or pinned), Summary (every combo, sortable), Filters (suits, hand
     classes, equity and EV bands, applied to the grid) and Notes. The saves folder (with a search) is a drawer opened
-    from the bar. Runout groups and reports, and notes on any node, stay on this computer (localStorage, per save and node).
+    from the bar. **Groups** (in the Turns / Rivers tab, and on a card to deal) opens a second window: the full report on
+    every turn / river of the line, with groups of cards. It follows the main window (another node, another card) and
+    drives it: a card opens that line in the main window, Backspace and 1–9 act there too. It is a WebView2 popup
+    (`window.open`, rendered through a React portal, `popout.tsx`): one React tree, so both windows share their state. Runout groups and reports, and notes on any node, stay on this computer (localStorage, per save and node).
   - **Converter**: range text between PioSOLVER (`AA,AKs:0.8`) and Flopzilla (`AA,[80.0000]AKs,AcQc[/80.0000]`, as it exports): two boxes, type
     or paste in either and the other follows; the range on the grid underneath (`rangeFormat.ts`). Hands, ranges and
     combos are written the same in both; Pio gets plain hands (99-66 → 99,88,77,66).
