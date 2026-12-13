@@ -57,6 +57,9 @@ const STORE = {
   notes: (file: string, id: string) => `aderugy-desktop.pio.notes:${file}:${id}`,
   tab: "aderugy-desktop.pio.tab",
   gridMode: "aderugy-desktop.pio.gridMode",
+  sideTab: "aderugy-desktop.pio.sideTab",
+  summarySort: "aderugy-desktop.pio.summarySort",
+  curveKind: "aderugy-desktop.pio.curveKind",
 };
 
 type Step = { id: string };
@@ -274,7 +277,13 @@ type Ctx = {
   back: () => void;
   /** The same line with another card at the last card dealt. */
   onCard: (card: string) => void;
+  /** What the study is looking at (pinned hand, filters): kept from node to node of the save. */
+  focus: Focus;
+  setFocus: (f: (prev: Focus) => Focus) => void;
 };
+
+type Focus = { pinned: string | null; picked: Set<string>; suits: SuitFilter };
+const NO_FOCUS: Focus = { pinned: null, picked: new Set(), suits: NO_SUITS };
 
 function lastCardAt(id: string): number {
   const parts = id.split(":");
@@ -322,6 +331,7 @@ function SaveView({ file, active, side, onSide }: { file: string; active: boolea
   // The path walked, and how much of it is the line studied: stepping back
   // keeps the rest as a ghost, to step forward again along it.
   const [nav, setNav] = useState<{ path: Step[]; depth: number }>({ path: [], depth: 0 });
+  const [focus, setFocus] = useState<Focus>(NO_FOCUS);
   const line = useMemo(() => nav.path.slice(0, nav.depth), [nav]);
   const ghost = useMemo(() => nav.path.slice(nav.depth), [nav]);
   /** Makes `next` the line, keeping the ghost when `next` follows the path. */
@@ -416,6 +426,7 @@ function SaveView({ file, active, side, onSide }: { file: string; active: boolea
   }, [file]);
   const name = useCallback((p: PioPlayer | undefined) => (p ? (seats?.[p] ?? p) : ""), [seats]);
   const { nodes, errors: nodeErrors, retry: retryNodes } = useNodes(file, nav.path.map((s) => s.id));
+  const lastDecision = useRef<NodeData | null>(null);
 
   const tail = line[line.length - 1];
   const tailData = tail ? nodes.get(tail.id) : undefined;
@@ -432,8 +443,14 @@ function SaveView({ file, active, side, onSide }: { file: string; active: boolea
   if (!tree || !line.length) return <p className="p-5 text-sm text-muted">Loading…</p>;
 
   const current = line[line.length - 1];
-  const ctx: Ctx = { file, tree, seats, active, name, go, back, onCard };
+  const ctx: Ctx = { file, tree, seats, active, name, go, back, onCard, focus, setFocus };
   const cur = nodes.get(current.id);
+  // While the next node loads, the decision studied stays on screen (same
+  // component: its tabs, scroll and report stay as they are).
+  const isDecision = (d: NodeData | undefined) => !!d && d.node.type !== "END_NODE" && d.children.length > 0 && d.node.type !== "SPLIT_NODE";
+  if (isDecision(cur)) lastDecision.current = cur!;
+  else if (cur) lastDecision.current = null;
+  const shownDecision = isDecision(cur) ? cur! : !cur && !nodeErrors.has(current.id) ? lastDecision.current : null;
   return (
     <>
       <TreeBar
@@ -448,7 +465,10 @@ function SaveView({ file, active, side, onSide }: { file: string; active: boolea
         onReplaceCard={replaceCard}
       />
       <div className="min-h-0 flex-1">
-        {!cur && nodeErrors.has(current.id) ? (
+        {shownDecision ? (
+          // No key: moving from one decision to the next keeps the component.
+          <Decision ctx={ctx} node={shownDecision.node} pending={shownDecision !== cur} />
+        ) : !cur && nodeErrors.has(current.id) ? (
           <div className="space-y-2 p-5 text-sm">
             <p className="text-red-500">{nodeErrors.get(current.id)}</p>
             <button type="button" onClick={retryNodes} className="rounded-md border border-line px-3 py-1.5 hover:bg-inset">
@@ -459,10 +479,8 @@ function SaveView({ file, active, side, onSide }: { file: string; active: boolea
           <p className="p-5 text-sm text-muted">Loading…</p>
         ) : cur.node.type === "END_NODE" || cur.children.length === 0 ? (
           <p className="p-5 text-sm text-muted">Hand over</p>
-        ) : cur.node.type === "SPLIT_NODE" ? (
-          <CardDeal key={current.id} ctx={ctx} data={cur} />
         ) : (
-          <Decision key={current.id} ctx={ctx} node={cur.node} />
+          <CardDeal key={current.id} ctx={ctx} data={cur} />
         )}
       </div>
     </>
@@ -852,39 +870,49 @@ type Runouts = { report: RunoutReport | null; busy: boolean; error: string | nul
 /** The report on every card below `splitId`, loaded as soon as it is shown (kept until the save changes). */
 function useRunouts(ctx: Ctx, splitId: string, after: string, enabled: boolean): Runouts {
   const key = STORE.runouts(ctx.file, splitId, after);
-  const [report, setReport] = useState<RunoutReport | null>(() => keptReport(load(key, null), ctx.tree.modified));
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const { file, tree } = ctx;
+  // Per key: a Decision outlives its node, so another line has its own report.
+  const [state, setState] = useState<{ key: string; report: RunoutReport | null; busy: boolean; error: string | null }>(() => ({
+    key,
+    report: keptReport(load(key, null), tree.modified),
+    busy: false,
+    error: null,
+  }));
+  const cur = state.key === key ? state : { key, report: keptReport(load(key, null), tree.modified), busy: false, error: null };
+  const { report, busy, error } = cur;
+  const tried = useRef(new Set<string>());
+  const solved = useRef(new Set<string>());
   const loadIt = useCallback(
     (resolve: boolean) => {
-      setBusy(true);
-      setError(null);
+      // Answers for a key no longer shown are stored, not displayed.
+      const patch = (p: Partial<{ report: RunoutReport | null; busy: boolean; error: string | null }>) =>
+        setState((s) => {
+          const base = s.key === key ? s : { key, report: keptReport(load(key, null), tree.modified), busy: false, error: null };
+          return s.key === key || p.busy ? { ...base, ...p } : s;
+        });
+      patch({ busy: true, error: null });
       desktopApp
         .runouts(file, splitId, after || undefined, resolve)
         .then((r) => {
           const rep = runoutReport(r, tree.effectiveStack, new Date().toISOString(), after);
-          setReport(rep);
           store(key, keepReport(rep, tree.modified));
+          patch({ report: rep, busy: false });
         })
-        .catch((e) => setError(errText(e)))
-        .finally(() => setBusy(false));
+        .catch((e) => patch({ error: errText(e), busy: false }));
     },
     [file, splitId, after, tree.effectiveStack, tree.modified, key],
   );
-  const tried = useRef(false);
-  const solved = useRef(false);
   useEffect(() => {
     if (!enabled || !splitId || busy) return;
-    if (!tried.current && !report) {
-      tried.current = true;
+    if (!tried.current.has(key) && !report) {
+      tried.current.add(key);
       loadIt(false);
-    } else if (!solved.current && report && report.missing.length > 0) {
+    } else if (!solved.current.has(key) && report && report.missing.length > 0) {
       // Cards the save doesn't hold: solved on the fly, once.
-      solved.current = true;
+      solved.current.add(key);
       loadIt(true);
     }
-  }, [enabled, splitId, report, busy, loadIt]);
+  }, [enabled, splitId, key, report, busy, loadIt]);
   return { report: report && report.rows.length ? report : null, busy, error, unsolved: report?.missing.length ?? 0, load: loadIt };
 }
 
@@ -1070,6 +1098,8 @@ function eqrOf(ev: number | null, eq: number | null, potBb: number): number | nu
   return ev != null && eq != null && eq > 0 && potBb > 0 ? (ev / ((eq / 100) * potBb)) * 100 : null;
 }
 type SideTab = "hands" | "summary" | "filters" | "notes" | "reports";
+const SIDE_TABS: SideTab[] = ["hands", "summary", "filters", "notes", "reports"];
+const asSideTab = (v: unknown): SideTab => (SIDE_TABS.includes(v as SideTab) ? (v as SideTab) : "hands");
 
 type View = {
   pa: PioAction[];
@@ -1120,13 +1150,26 @@ function aggregate(view: View, pass: ((c: RangeCombo) => boolean) | null): Map<s
   return out;
 }
 
-function Decision({ ctx, node }: { ctx: Ctx; node: PioNode }) {
+/** A value that belongs to one node: back to `initial` when the node changes. */
+function useNodeState<T>(id: string, initial: T): [T, (v: T) => void] {
+  const [s, set] = useState<{ id: string; v: T }>({ id, v: initial });
+  return [s.id === id ? s.v : initial, useCallback((v: T) => set({ id, v }), [id])];
+}
+
+/**
+ * One decision. It outlives its node (no key): moving to another decision
+ * keeps the tabs, filters, pinned hand and scroll, and the last strategy stays
+ * on screen until the next one is read. Only what belongs to the node (the
+ * action picked, errors) starts over.
+ */
+function Decision({ ctx, node, pending = false }: { ctx: Ctx; node: PioNode; pending?: boolean }) {
   const { file, tree, seats, name } = ctx;
-  const [data, setData] = useState<{ d: PioDecision; start: PioNode; hands: string[] } | null>(null);
-  const [error, setError] = useState<{ code: string; message: string } | null>(null);
-  const [resolve, setResolve] = useState(false);
+  const [data, setData] = useState<{ id: string; d: PioDecision; start: PioNode; hands: string[] } | null>(null);
+  const [error, setError] = useNodeState<{ code: string; message: string } | null>(node.id, null);
+  const [resolve, setResolve] = useNodeState(node.id, false);
   const [attempt, setAttempt] = useState(0);
-  const [isolate, setIsolate] = useState<number | null>(null);
+  // The action picked, by its label: kept on a node offering the same action (another card).
+  const [isolated, setIsolated] = useState<{ i: number; label: string } | null>(null);
   const [tab, setTabState] = useState<Tab>(() => load(STORE.tab, "strategy"));
   const [gridMode, setGridModeState] = useState<GridMode>(() => load(STORE.gridMode, "strategyEv"));
   const [modeMenu, setModeMenu] = useState(false);
@@ -1140,11 +1183,13 @@ function Decision({ ctx, node }: { ctx: Ctx; node: PioNode }) {
     setTabState(t);
     store(STORE.tab, t);
   };
-  const [sideTab, setSideTab] = useState<SideTab>("hands");
+  const [sideTab, setSideTab] = useLocal<SideTab>(STORE.sideTab, "hands", asSideTab);
   const [hover, setHover] = useState<string | null>(null);
-  const [pinned, setPinned] = useState<string | null>(null);
-  const [picked, setPicked] = useState<Set<string>>(new Set());
-  const [suits, setSuits] = useState<SuitFilter>(NO_SUITS);
+  const { pinned, picked, suits } = ctx.focus;
+  const { setFocus } = ctx;
+  const setPinned = (h: string | null) => setFocus((f) => ({ ...f, pinned: h }));
+  const setPicked = (p: Set<string>) => setFocus((f) => ({ ...f, picked: p }));
+  const setSuits = (x: SuitFilter) => setFocus((f) => ({ ...f, suits: x }));
 
   useEffect(() => {
     let stop = false;
@@ -1154,7 +1199,7 @@ function Decision({ ctx, node }: { ctx: Ctx; node: PioNode }) {
       startId === node.id ? Promise.resolve(null) : desktopApp.node(file, startId),
       desktopApp.handOrder(),
     ])
-      .then(([d, start, hands]) => !stop && setData({ d, start: start?.node ?? d.node, hands }))
+      .then(([d, start, hands]) => !stop && setData({ id: node.id, d, start: start?.node ?? d.node, hands }))
       .catch((e) => {
         if (stop) return;
         // Not in the save (a turn or river it doesn't store): solve it on the fly.
@@ -1177,9 +1222,15 @@ function Decision({ ctx, node }: { ctx: Ctx; node: PioNode }) {
     const stats = pioStats(d, hands, { seats, importedAt: "" });
     const freqs = globalFrequencies(weights, actions.length, dead) ?? [];
     const range = rangeCombos(weights, actions.length, dead);
-    const potBb = (node.pot.oop + node.pot.ip + node.pot.start) / CHIPS_PER_BB;
+    const pot = d.node.pot;
+    const potBb = (pot.oop + pot.ip + pot.start) / CHIPS_PER_BB;
     return { pa, colors: actions.map((a) => a.color), freqs, stats, range, board, dead, potBb, len: actions.length };
-  }, [data, tree.effectiveStack, seats, node.pot]);
+  }, [data, tree.effectiveStack, seats]);
+  // The node on screen: the last one read, until the next one is.
+  const shown = data?.d.node ?? node;
+  const isolate = isolated && view?.pa[isolated.i]?.label === isolated.label ? isolated.i : null;
+  const setIsolate = (i: number | null) => setIsolated(i != null && view?.pa[i] ? { i, label: view.pa[i].label } : null);
+  const loading = pending || (!!data && data.id !== node.id);
 
   const sections = useMemo(() => (view ? quickSections(view.range, view.board, view.stats, view.potBb) : []), [view]);
   const pass = useMemo(() => bothFilters(groupFilter(sections, picked), suitFilter(suits)), [sections, picked, suits]);
@@ -1206,13 +1257,14 @@ function Decision({ ctx, node }: { ctx: Ctx; node: PioNode }) {
   }, [ctx.active, pick]);
 
   // Below a turn / river: the same line on every card, loaded when its tab opens.
-  const cardAt = lastCardAt(node.id);
-  const parts = node.id.split(":");
-  const street: "turn" | "river" | null = cardAt < 0 ? null : node.board.length >= 5 ? "river" : "turn";
+  const cardAt = lastCardAt(shown.id);
+  const parts = shown.id.split(":");
+  const street: "turn" | "river" | null = cardAt < 0 ? null : shown.board.length >= 5 ? "river" : "turn";
   const splitId = cardAt < 0 ? "" : parts.slice(0, cardAt).join(":");
   const after = cardAt < 0 ? "" : parts.slice(cardAt + 1).join(":");
   // Older saves may still hold "reports" as the grid tab: it now lives in the side column.
   const shownTab: Tab = (tab as string) === "reports" ? "strategy" : tab;
+  // Turns / Rivers exists only below a card: Hands meanwhile, back to it on the next card.
   const shownSide: SideTab = sideTab === "reports" && !street ? "hands" : sideTab;
   const lineRunouts = useRunouts(ctx, splitId, after, shownSide === "reports");
 
@@ -1355,12 +1407,12 @@ function Decision({ ctx, node }: { ctx: Ctx; node: PioNode }) {
             </div>
           ))}
           <div className="ml-auto flex items-center gap-2">
+            {loading && <span className="h-3 w-3 animate-spin rounded-full border-2 border-muted border-t-transparent" title="Loading…" />}
             {filtered && (
               <button
                 type="button"
                 onClick={() => {
-                  setPicked(new Set());
-                  setSuits(NO_SUITS);
+                  setFocus((f) => ({ ...f, picked: new Set(), suits: NO_SUITS }));
                 }}
                 className="rounded-md bg-accent/15 px-2 py-0.5 text-[11px] font-medium text-accent hover:bg-accent/25"
               >
@@ -1396,7 +1448,7 @@ function Decision({ ctx, node }: { ctx: Ctx; node: PioNode }) {
 
       {/* ------------------------------------------------ right: actions + tabs */}
       <aside className="flex w-[400px] shrink-0 flex-col border-l border-line xl:w-[440px]">
-        <SpotInfo ctx={ctx} node={node} actor={actor} view={view} />
+        <SpotInfo ctx={ctx} node={shown} actor={actor} view={view} />
         <Actions view={view} actor={actor} name={name} isolate={isolate} onIsolate={setIsolate} onPick={pick} />
         <div className="flex h-9 shrink-0 items-end gap-1 border-y border-line px-3">
           {sideTabs.map((t) => (
@@ -1432,7 +1484,7 @@ function Decision({ ctx, node }: { ctx: Ctx; node: PioNode }) {
               lineLabel="this line"
             />
           )}
-          {shownSide === "notes" && <Notes key={node.id} file={file} id={node.id} />}
+          {shownSide === "notes" && <Notes key={shown.id} file={file} id={shown.id} />}
         </div>
       </aside>
     </div>
@@ -1720,9 +1772,14 @@ function HandsTab({ view, hand, agg, pinned }: { view: View; hand: string | null
 /* -------------------------------------------------------------- summary */
 
 type SortKey = "hand" | "range" | "ev" | "eq" | "eqr";
+const SORT_KEYS: SortKey[] = ["hand", "range", "ev", "eq", "eqr"];
+function asSort(v: unknown): { key: SortKey; desc: boolean } {
+  const o = v as { key?: unknown; desc?: unknown } | null;
+  return o && SORT_KEYS.includes(o.key as SortKey) ? { key: o.key as SortKey, desc: !!o.desc } : { key: "ev", desc: true };
+}
 
 function SummaryTab({ view, pass }: { view: View; pass: ((c: RangeCombo) => boolean) | null }) {
-  const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: "ev", desc: true });
+  const [sort, setSort] = useLocal<{ key: SortKey; desc: boolean }>(STORE.summarySort, { key: "ev", desc: true }, asSort);
   const actor = view.stats?.players[view.stats.actor];
   const rows = useMemo(() => {
     const list = view.range
@@ -2147,7 +2204,7 @@ function RangeCurves({
   note?: string | null;
   cols: string;
 }) {
-  const [kind, setKind] = useState<"equity" | "ev">("equity");
+  const [kind, setKind] = useLocal<"equity" | "ev">(STORE.curveKind, "equity", (v) => (v === "ev" ? "ev" : "equity"));
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [hoverX, setHoverX] = useState<number | null>(null);
   const box = useRef<HTMLDivElement>(null);
