@@ -4,6 +4,7 @@ import { addDaysISO, dayEnd, dayStart, reviewDay } from "@/lib/flashcards/day";
 import { deckPath, deckTree, findDeck, flatten, pathNames, subtreeIds } from "@/lib/flashcards/decks";
 import { cardOrds, cleanNote, cleanTags, duplicateKey, type NoteInput } from "@/lib/flashcards/notes";
 import { buildQueue, LEARN_AHEAD_MS, type Queue } from "@/lib/flashcards/queue";
+import { DEFAULT_CRAM, selectCram, type CramOptions } from "@/lib/flashcards/cram";
 import { schedule } from "@/lib/flashcards/scheduler";
 import {
   CARD_COLUMNS,
@@ -776,11 +777,14 @@ export async function loadSession(
   };
 }
 
-/** A cram session: every card of the selection that is not suspended, due first. */
+/**
+ * A cram session: the cards of the selection that are not suspended, narrowed
+ * and ordered by the cram options (see lib/flashcards/cram.ts).
+ */
 export async function loadCram(
   db: SupabaseClient,
   userId: string,
-  opts: { deckId?: string | null; tag?: string | null; now?: Date },
+  opts: { deckId?: string | null; tag?: string | null; cram?: CramOptions; now?: Date },
 ): Promise<Session> {
   const now = opts.now ?? new Date();
   const [settings, decks] = await Promise.all([loadSettings(db, userId), loadDecks(db, userId)]);
@@ -801,12 +805,13 @@ export async function loadCram(
     2000,
   );
   const paths = new Map(flatten(deckTree(decks)).map((d) => [d.id, d.path]));
-  const items: QueueItem[] = rows.map((c) => {
+  const all: QueueItem[] = rows.map((c) => {
     const { fc_notes, created_at, ...card } = c;
     void created_at;
     const note = one(fc_notes as QueueItem["note"] | QueueItem["note"][] | null)!;
     return { card: card as Card, note, deckPath: paths.get(note.deck_id) ?? "?" };
   });
+  const items = selectCram(all, opts.cram ?? DEFAULT_CRAM, now);
   const label = [opts.deckId ? paths.get(opts.deckId) : null, opts.tag ? `#${opts.tag}` : null].filter(Boolean).join(" · ");
   return {
     settings,
