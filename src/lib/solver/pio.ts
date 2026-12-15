@@ -84,6 +84,8 @@ export type PioRunouts = {
     children: PioNode[];
     /** Average frequency of each child over the actor's range (0–1). */
     strategy?: PioVector;
+    /** With `combos`: each child's frequency per combo (solver order) and the actor's range. */
+    combos?: { strategy: PioVector[]; range: PioVector };
     /** Solver equity totals (0–1) and range EVs (chips), by player. */
     equity: Partial<Record<PioPlayer, number | null>>;
     ev: Partial<Record<PioPlayer, number | null>>;

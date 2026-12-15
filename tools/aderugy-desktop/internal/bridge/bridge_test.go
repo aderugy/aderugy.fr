@@ -681,3 +681,51 @@ func TestEVFromTheDecision(t *testing.T) {
 	}
 	t.Error("no 2c in the report")
 }
+
+// combos=1: every card carries each option's frequency per combo and the
+// actor's range, consistent with the card's average strategy.
+func TestRunoutsCombos(t *testing.T) {
+	a := newTestApp(t, "REPLAY_SYNTH", "1")
+	rec, body := get(t, a, "/api/runouts?"+q(saveRel, "r:0:c:c", "combos", "1"))
+	if rec.Code != 200 {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+	}
+	cards := body["cards"].([]any)
+	if len(cards) != 49 {
+		t.Fatalf("%d cards", len(cards))
+	}
+	for _, x := range cards {
+		c := x.(map[string]any)
+		cc, ok := c["combos"].(map[string]any)
+		if !ok {
+			t.Fatalf("%v: no combos", c["card"])
+		}
+		rows := cc["strategy"].([]any)
+		if len(rows) != len(c["children"].([]any)) {
+			t.Fatalf("%v: %d rows for %d children", c["card"], len(rows), len(c["children"].([]any)))
+		}
+		rng := floats(t, cc["range"])
+		if len(rng) != 1326 {
+			t.Fatalf("%v: range of %d", c["card"], len(rng))
+		}
+		avg := floats(t, c["strategy"])
+		for i, r := range rows {
+			v := floats(t, r)
+			sum, w := 0.0, 0.0
+			for h, f := range v {
+				if rng[h] > 0 && !math.IsNaN(f) && !math.IsNaN(rng[h]) {
+					sum += f * rng[h]
+					w += rng[h]
+				}
+			}
+			if w > 0 && math.Abs(sum/w-avg[i]) > 2e-3 {
+				t.Fatalf("%v child %d: per-combo mean %f, card's strategy %f", c["card"], i, sum/w, avg[i])
+			}
+		}
+	}
+	// Without combos=1, nothing more is sent.
+	_, body = get(t, a, "/api/runouts?"+q(saveRel, "r:0:c:c"))
+	if body["cards"].([]any)[0].(map[string]any)["combos"] != nil {
+		t.Error("combos sent without combos=1")
+	}
+}

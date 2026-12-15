@@ -65,9 +65,16 @@ export const desktopApp = {
    * Every card of a split node summed up (loads the whole save once: a few
    * seconds). With `after`, the same line below every card instead (e.g. "c").
    * `resolve`: cards the save doesn't hold are re-solved on the fly (~1 s each).
+   * `combos`: also every combo's strategy on every card (a few MB).
    */
-  runouts: (file: string, id: string, after?: string, resolve = false) =>
-    call<PioRunouts>("/api/runouts", { file, id, after: after || undefined, resolve: resolve ? "1" : undefined }),
+  runouts: (file: string, id: string, after?: string, resolve = false, combos = false) =>
+    call<PioRunouts>("/api/runouts", {
+      file,
+      id,
+      after: after || undefined,
+      resolve: resolve ? "1" : undefined,
+      combos: combos ? "1" : undefined,
+    }),
   /** The 1326 combos in solver order; fetched once per page. */
   handOrder: () => {
     handOrder ??= call<{ hands: string[] }>("/api/hand-order")
