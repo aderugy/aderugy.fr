@@ -38,7 +38,15 @@ The poker desktop app for Windows, and the local bridge between aderugy.fr and P
     from the bar. **Groups** (in the Turns / Rivers tab, and on a card to deal) opens a second window: the full report on
     every turn / river of the line, with groups of cards. It follows the main window (another node, another card) and
     drives it: a card opens that line in the main window, Backspace and 1–9 act there too. It is a WebView2 popup
-    (`window.open`, rendered through a React portal, `popout.tsx`): one React tree, so both windows share their state. Runout groups and reports, and notes on any node, stay on this computer (localStorage, per save and node).
+    (`window.open`, rendered through a React portal, `popout.tsx`): one React tree, so both windows share their state. **σ Spread** (top right of the grid) opens another
+    window on the decision shown: each hand's average strategy over every turn / river of the line (`/api/runouts?combos=1`:
+    every combo on every card, one call) and how much it moves — σ, σ between cards, σ between combos, % of the cards
+    where the action is played, mix — as two grids, a scatter, a sortable table and a hand's detail card by card and combo
+    by combo. On the flop only the combos differ. The same for any set of combos: filters (suits, made hands and draws on
+    each card or on the street before), hands or combos Ctrl-clicked, groups of your own (kept on this computer), and the
+    Groups view with every class and group as one row. Similarity: how alike the range (or the selection) plays on two
+    cards, combo by combo, as a card × card matrix, clusters (→ Groups writes them as the runout groups) and the closest
+    cards to one (`spread.ts`, `pages/PioSpread.tsx`). Runout groups and reports, and notes on any node, stay on this computer (localStorage, per save and node).
   - **Converter**: range text between PioSOLVER (`AA,AKs:0.8`) and Flopzilla (`AA,[80.0000]AKs,AcQc[/80.0000]`, as it exports): two boxes, type
     or paste in either and the other follows; the range on the grid underneath (`rangeFormat.ts`). Hands, ranges and
     combos are written the same in both; Pio gets plain hands (99-66 → 99,88,77,66).

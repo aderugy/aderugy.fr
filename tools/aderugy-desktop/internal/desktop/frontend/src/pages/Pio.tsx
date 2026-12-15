@@ -8,10 +8,7 @@ import {
   SUITS,
   SUIT_COLORS,
   SUIT_SYMBOLS,
-  cardRank,
-  cardSuit,
   comboBlocked,
-  comboCards,
   liveCombos,
   type Suit,
 } from "@/lib/solver/cards";
@@ -49,11 +46,13 @@ import { CHIPS_PER_BB } from "@/lib/solver/csvImport";
 import type { StrategyStats } from "@/lib/solver/types";
 import { load, store } from "../api";
 import { Popout } from "../popout";
+import { Card, Combo, cx, runoutGroupsKey, typing, useLocal } from "./pioShared";
+import { SpreadWindow } from "./PioSpread";
 
 const STORE = {
   dir: "aderugy-desktop.pio.dir",
   file: "aderugy-desktop.pio.file",
-  groups: (file: string, splitId: string) => `aderugy-desktop.pio.groups:${file}:${splitId}`,
+  groups: runoutGroupsKey,
   runouts: (file: string, splitId: string, after: string) => `aderugy-desktop.pio.runouts:${file}:${splitId}:${after}`,
   notes: (file: string, id: string) => `aderugy-desktop.pio.notes:${file}:${id}`,
   tab: "aderugy-desktop.pio.tab",
@@ -68,69 +67,7 @@ type Seats = { OOP: Seat; IP: Seat } | null;
 type NodeData = { node: PioNode; children: PioNode[] };
 
 const errText = (e: unknown) => (e instanceof DesktopAppError || e instanceof Error ? e.message : String(e));
-const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
 const bb = (chips: number) => fmtBb(chips / CHIPS_PER_BB);
-
-function typing(e: KeyboardEvent): boolean {
-  const t = e.target as HTMLElement | null;
-  return !!t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable);
-}
-
-/** Sent when a useLocal value changes, so that every view of its key follows. */
-const LOCAL_EVENT = "pio-local";
-
-function useLocal<T>(key: string, fallback: T, parse: (raw: unknown) => T): [T, (next: T) => void] {
-  const [state, setState] = useState<{ key: string; value: T }>(() => ({ key, value: parse(load(key, fallback)) }));
-  const value = state.key === key ? state.value : parse(load(key, fallback));
-  const set = useCallback(
-    (next: T) => {
-      setState({ key, value: next });
-      store(key, next);
-      window.dispatchEvent(new CustomEvent(LOCAL_EVENT, { detail: { key, value: next } }));
-    },
-    [key],
-  );
-  // Other views of the same key (the Groups window and the deal) follow.
-  useEffect(() => {
-    const on = (e: Event) => {
-      const d = (e as CustomEvent<{ key: string; value: T }>).detail;
-      if (d.key === key) setState((s) => (s.key === key && s.value === d.value ? s : { key, value: d.value }));
-    };
-    window.addEventListener(LOCAL_EVENT, on);
-    return () => window.removeEventListener(LOCAL_EVENT, on);
-  }, [key]);
-  return [value, set];
-}
-
-/** A small inline card: rank + suit symbol in the 4-colour deck. */
-function Card({ card, big = false }: { card: string; big?: boolean }) {
-  const s = cardSuit(card) as Suit;
-  return (
-    <span
-      className={cx(
-        "inline-flex items-center justify-center rounded-[4px] font-bold leading-none text-white shadow-sm",
-        big ? "h-8 w-6 text-sm" : "h-5 w-4 text-[11px]",
-      )}
-      style={{ backgroundColor: SUIT_COLORS[s] === "#1a1a19" ? "#3f3f46" : SUIT_COLORS[s] }}
-    >
-      {cardRank(card)}
-    </span>
-  );
-}
-
-function Combo({ combo }: { combo: string }) {
-  const [a, b] = comboCards(combo);
-  return (
-    <span className="inline-flex gap-px font-semibold tabular-nums">
-      {[a, b].map((c) => (
-        <span key={c} style={{ color: `var(--suit-${cardSuit(c)})` }}>
-          {cardRank(c)}
-          {SUIT_SYMBOLS[cardSuit(c) as Suit]}
-        </span>
-      ))}
-    </span>
-  );
-}
 
 /* ================================================================ page */
 
@@ -297,6 +234,8 @@ type Ctx = {
   /** Opens the Groups window (or brings it to the front). */
   openGroups: () => void;
   groupsOpen: boolean;
+  /** Opens the Spread window (or brings it to the front). */
+  openSpread: () => void;
 };
 
 type Focus = { pinned: string | null; picked: Set<string>; suits: SuitFilter };
@@ -353,6 +292,10 @@ function SaveView({ file, active, side, onSide }: { file: string; active: boolea
   const [groupsWin, setGroupsWin] = useState<{ open: boolean; raise: number }>({ open: false, raise: 0 });
   const openGroups = useCallback(() => setGroupsWin((g) => ({ open: true, raise: g.open ? g.raise + 1 : g.raise })), []);
   const closeGroups = useCallback(() => setGroupsWin((g) => ({ ...g, open: false })), []);
+  // The Spread window, the same way.
+  const [spreadWin, setSpreadWin] = useState<{ open: boolean; raise: number }>({ open: false, raise: 0 });
+  const openSpread = useCallback(() => setSpreadWin((g) => ({ open: true, raise: g.open ? g.raise + 1 : g.raise })), []);
+  const closeSpread = useCallback(() => setSpreadWin((g) => ({ ...g, open: false })), []);
   const line = useMemo(() => nav.path.slice(0, nav.depth), [nav]);
   const ghost = useMemo(() => nav.path.slice(nav.depth), [nav]);
   /** Makes `next` the line, keeping the ghost when `next` follows the path. */
@@ -465,7 +408,7 @@ function SaveView({ file, active, side, onSide }: { file: string; active: boolea
   if (!tree || !line.length) return <p className="p-5 text-sm text-muted">Loading…</p>;
 
   const current = line[line.length - 1];
-  const ctx: Ctx = { file, tree, seats, active, name, go, back, onCard, focus, setFocus, openGroups, groupsOpen: groupsWin.open };
+  const ctx: Ctx = { file, tree, seats, active, name, go, back, onCard, focus, setFocus, openGroups, groupsOpen: groupsWin.open, openSpread };
   const cur = nodes.get(current.id);
   // While the next node loads, the decision studied stays on screen (same
   // component: its tabs, scroll and report stay as they are).
@@ -519,6 +462,23 @@ function SaveView({ file, active, side, onSide }: { file: string; active: boolea
           }}
         >
           <GroupsWindow ctx={ctx} id={current.id} data={cur} />
+        </Popout>
+      )}
+      {spreadWin.open && (
+        <Popout
+          name="aderugy-desktop-spread"
+          title={`Spread · ${file.split(/[\\/]/).pop() ?? file}`}
+          width={1360}
+          height={900}
+          raise={spreadWin.raise}
+          onClose={closeSpread}
+          onKey={(e) => {
+            const fwd = new KeyboardEvent("keydown", { key: e.key, code: e.code, altKey: e.altKey, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, metaKey: e.metaKey, cancelable: true });
+            window.dispatchEvent(fwd);
+            if (fwd.defaultPrevented) e.preventDefault();
+          }}
+        >
+          <SpreadWindow file={file} stack={tree.effectiveStack} name={name} id={current.id} node={cur?.node} />
         </Popout>
       )}
     </>
@@ -1602,6 +1562,22 @@ function Decision({ ctx, node, pending = false }: { ctx: Ctx; node: PioNode; pen
           ))}
           <div className="ml-auto flex items-center gap-2">
             {loading && <span className="h-3 w-3 animate-spin rounded-full border-2 border-muted border-t-transparent" title="Loading…" />}
+            <button
+              type="button"
+              onClick={ctx.openSpread}
+              title={
+                street
+                  ? `Spread: each hand's average strategy over every ${street} of this line, and how much it moves (between ${street}s, between combos), for hands, filters and groups; ${street}s similarity. In a second window that follows this one.`
+                  : "Spread: each hand's average strategy and how much its combos differ, for hands, filters and groups. In a second window that follows this one."
+              }
+              className="flex items-center gap-1 rounded-md border border-line px-2 py-0.5 text-xs text-muted hover:border-accent hover:text-foreground"
+            >
+              <span className="font-serif italic">σ</span>
+              Spread
+              <svg viewBox="0 0 16 16" className="size-3" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden>
+                <path d="M9 2.5h4.5V7M13.5 2.5 7.5 8.5M12 9.5v4H2.5V4h4" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </button>
             {filtered && (
               <button
                 type="button"

@@ -599,11 +599,20 @@ type runoutCard struct {
 	Children []NodeInfo `json:"children"`
 	// Average frequency of each child (option) over the actor's range.
 	Strategy Floats `json:"strategy,omitempty"`
+	// With combos=1: each child's frequency for every combo (one row of 1326
+	// per child, solver hand order) and the actor's range there — the spread
+	// of a hand's strategy over the cards. 4 significant digits.
+	Combos *runoutCombos `json:"combos,omitempty"`
 	// Solver's equity total (0–1) and EV averaged with calc_ev's weights
 	// (chips), by player: "OOP", "IP".
 	Equity map[string]*float64 `json:"equity"`
 	EV     map[string]*float64 `json:"ev"`
 	Notes  []string            `json:"notes"`
+}
+
+type runoutCombos struct {
+	Strategy []Floats4 `json:"strategy"`
+	Range    Floats4   `json:"range"`
 }
 
 type runoutsResp struct {
@@ -651,6 +660,7 @@ func (a *App) runouts(w http.ResponseWriter, r *http.Request) {
 	// read anyway — the solver re-solves each one on the fly (about 1 s each),
 	// as PioViewer does.
 	allowResolve := r.URL.Query().Get("resolve") == "1"
+	withCombos := r.URL.Query().Get("combos") == "1"
 	if after != "" && !ValidNodeID("r:"+after) {
 		writeError(w, &apiError{http.StatusBadRequest, "bad_node_id", "Invalid line after the card: " + after})
 		return
@@ -741,6 +751,13 @@ func (a *App) runouts(w http.ResponseWriter, r *http.Request) {
 					if f := mean(strat[i], rng); f != nil {
 						c.Strategy[i] = *f
 					}
+				}
+				if withCombos {
+					cc := &runoutCombos{Strategy: make([]Floats4, len(c.Children)), Range: Floats4(rng)}
+					for i := range c.Children {
+						cc.Strategy[i] = Floats4(strat[i])
+					}
+					c.Combos = cc
 				}
 			}
 			resp.Cards = append(resp.Cards, c)
