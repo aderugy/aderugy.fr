@@ -379,7 +379,7 @@ export function Reviewer({
               {shown.length} rating{shown.length > 1 ? "s" : ""}
               {cram && round.n > 1 ? ` this round, ${history.length} in all,` : ""} in {minutes < 1 ? "under a minute" : `${minutes} min`}
               {deckName ? ` · ${deckName}` : ""}
-              {cram ? ` · cram (${CRAM_FOCUS_LABELS[cramOptions?.focus ?? "all"].toLowerCase()}), nothing rescheduled` : ""}
+              {cram ? ` · mode Mobutu (${CRAM_FOCUS_LABELS[cramOptions?.focus ?? "all"].toLowerCase()}), nothing rescheduled` : ""}
             </p>
             <div className="mt-6 grid grid-cols-4 gap-2">
               {RATINGS.map((r) => (
@@ -392,7 +392,7 @@ export function Reviewer({
           </>
         ) : extra.review.length + extra.fresh.length > 0 && !cram ? null : (
           <p className="mt-2 text-muted">
-            {cram ? "This selection has no cards to cram." : "No card is due in this deck right now."}
+            {cram ? "This selection has no cards for the Mobutu mode." : "No card is due in this deck right now."}
           </p>
         )}
         {cram && history.length > 0 && (
@@ -532,7 +532,7 @@ export function Reviewer({
           <span className={current.from === "review" ? "font-semibold text-emerald-600 underline underline-offset-4 dark:text-emerald-400" : "text-emerald-600 dark:text-emerald-400"}>{remaining.review}</span>
         </span>
         <span className="min-w-0 truncate">
-          {cram ? `Cram${round.n > 1 ? ` · round ${round.n}` : ""} · ` : ""}
+          {cram ? `Mobutu${round.n > 1 ? ` · round ${round.n}` : ""} · ` : ""}
           {item.deckPath}
         </span>
         {card.flagged && <span title="Flagged">⚑</span>}

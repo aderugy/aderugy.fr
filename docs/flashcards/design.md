@@ -60,7 +60,7 @@ by note age, within the daily limits, and one new-or-review card per note per
 day (siblings). The client (`components/flashcards/Reviewer.tsx`) shows the
 next card at once after a rating and saves in the background, one save after
 another; cards still in steps come back into its queue. Undo waits for saves
-in flight. Cram (`?cram=1`, by deck and/or tag) journals ratings as `cram`
+in flight. The Mobutu mode (cram in the code: `?cram=1`, by deck and/or tag) journals ratings as `cram`
 and reschedules nothing: FSRS never sees a cram rating, so intensive
 cramming before an exam does not inflate intervals. `lib/flashcards/cram.ts`
 picks the cards (`&focus=all|hard|seen|new`; hard = lapsed, difficulty ≥ 7,

@@ -2,7 +2,8 @@ import { recallNow } from "./scheduler";
 import type { Card, Rating } from "./types";
 
 /**
- * Cram: study a selection as hard as you like, outside the schedule. Nothing
+ * The Mobutu mode (internally "cram"): study a selection as hard as you
+ * like, outside the schedule. Nothing
  * here moves a due date: ratings are journaled as `cram` and FSRS never sees
  * them. Pure functions: the server selects and orders, the client re-queues.
  */

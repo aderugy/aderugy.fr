@@ -195,7 +195,7 @@ export function Browser({
       {(filters.deckId || filters.tag) && !filters.trash && (
         <div className="mt-3">
           <CramForm deckId={filters.deckId ?? null} tag={filters.tag ?? null} compact />
-          <p className="mt-1 text-xs text-muted">Cram this {filters.tag ? "tag" : "deck"}: no limit, nothing rescheduled.</p>
+          <p className="mt-1 text-xs text-muted">Mobutu mode on this {filters.tag ? "tag" : "deck"}: no limit, nothing rescheduled.</p>
         </div>
       )}
 

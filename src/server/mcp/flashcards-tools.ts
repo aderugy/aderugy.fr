@@ -309,7 +309,7 @@ export function registerFlashcardsTools(server: McpServer) {
         for (const h of history.slice(0, 60)) {
           const c = note.cards.find((x) => x.id === h.card_id);
           lines.push(
-            `- ${fmtWhen(h.reviewed_at, settings.timeZone)} · ${c ? cardLabel(note.kind, c.ord) : "?"} · ${RATING_LABELS[h.rating]}${h.kind === "cram" ? " (cram)" : ""} · ${h.state_before} → ${h.state_after} · ${Math.round(h.duration_ms / 1000)} s`,
+            `- ${fmtWhen(h.reviewed_at, settings.timeZone)} · ${c ? cardLabel(note.kind, c.ord) : "?"} · ${RATING_LABELS[h.rating]}${h.kind === "cram" ? " (Mobutu mode)" : ""} · ${h.state_before} → ${h.state_after} · ${Math.round(h.duration_ms / 1000)} s`,
           );
         }
       }

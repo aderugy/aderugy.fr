@@ -34,7 +34,7 @@ export function CramForm({ deckId = null, tag = null, compact = false }: { deckI
   const field = "rounded-md border border-line bg-surface px-2 py-1.5";
   return (
     <form onSubmit={start} className={`flex flex-wrap items-center gap-2 text-sm ${compact ? "" : "rounded-lg border border-line bg-surface p-3"}`}>
-      {!compact && <span className="w-full font-medium">Cram</span>}
+      {!compact && <span className="w-full font-medium">Mode Mobutu</span>}
       <select aria-label="Cards" value={focus} onChange={(e) => setFocus(e.target.value as CramFocus)} className={field}>
         {CRAM_FOCUS.map((f) => (
           <option key={f} value={f}>
@@ -60,7 +60,7 @@ export function CramForm({ deckId = null, tag = null, compact = false }: { deckI
         className={`${field} w-20`}
       />
       <button type="submit" className="rounded-md bg-accent px-3 py-1.5 text-white">
-        Cram
+        Mobutu
       </button>
       {!compact && <p className="w-full text-xs text-muted">No limit, nothing rescheduled. Missed cards come back a few cards later until you know them.</p>}
     </form>

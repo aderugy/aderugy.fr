@@ -70,7 +70,7 @@ export function DeckList({
             ) : past > 0 ? (
               "Today’s limits are reached"
             ) : decks.length ? (
-              "Nothing due. Come back tomorrow, or cram below."
+              "Nothing due. Come back tomorrow, or go Mobutu below."
             ) : (
               "Create a deck, then add notes to it."
             )}
@@ -106,7 +106,7 @@ export function DeckList({
 
       {decks.length > 0 && (
         <details className="mt-4 text-sm">
-          <summary className="cursor-pointer text-muted hover:text-foreground">Cram all decks: any cards, no limit, nothing rescheduled</summary>
+          <summary className="cursor-pointer text-muted hover:text-foreground">Mode Mobutu on all decks: any cards, no limit, nothing rescheduled</summary>
           <div className="mt-2">
             <CramForm />
           </div>

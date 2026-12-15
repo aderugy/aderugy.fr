@@ -110,7 +110,7 @@ export function NoteCards({
                       <td className="py-1 pr-2 whitespace-nowrap">{fmtWhen(h.reviewed_at, timeZone)}</td>
                       <td className="py-1 pr-2">
                         {RATING_LABELS[h.rating]}
-                        {h.kind === "cram" && <span className="text-muted"> (cram)</span>}
+                        {h.kind === "cram" && <span className="text-muted"> (Mobutu)</span>}
                       </td>
                       <td className="py-1 pr-2 text-muted">
                         {h.state_before} → {h.state_after}
