@@ -1,7 +1,7 @@
 "use client";
 
 import { Fragment, useMemo, useState } from "react";
-import { SUIT_SYMBOLS, cardRank, cardSuit, type Suit } from "@/lib/solver/cards";
+import { RANKS, SUIT_SYMBOLS, cardRank, cardSuit, type Suit } from "@/lib/solver/cards";
 import { CATEGORY_COLORS } from "@/lib/solver/categories";
 import { fmtBb } from "@/lib/solver/gameState";
 import {
@@ -626,7 +626,7 @@ type Kind = "eq" | "ev" | "eqr" | "strategy";
 
 /**
  * The same report for a narrow column (the desktop app's Turns tab): the
- * table on its side (ranks down, suits across), no groups, and no tooltips —
+ * table on its side (ranks down from A to 2, suits across), no groups, and no tooltips —
  * the card under the pointer, or the average of every card, is detailed in an
  * info box under the table.
  */
@@ -730,7 +730,7 @@ export function RunoutReportCompact({
         </div>
       )}
 
-      {/* Ranks down, suits across */}
+      {/* Ranks down (A at the top, 2 at the bottom), suits across */}
       <div
         className="grid select-none grid-cols-[1.75rem_repeat(4,minmax(0,1fr))] gap-px rounded-md border border-line bg-line text-xs tabular-nums"
         onPointerLeave={() => setHovered(null)}
@@ -747,7 +747,7 @@ export function RunoutReportCompact({
             {SUIT_SYMBOLS[s]}
           </div>
         ))}
-        {REPORT_RANKS.map((r) => (
+        {RANKS.map((r) => (
           <CompactRow key={r} rank={r}>
             {REPORT_SUITS.map((s) => {
               const card = `${r}${s}`;
