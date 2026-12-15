@@ -6,6 +6,7 @@ import { Sheet } from "@/components/ui/Sheet";
 import { useAction } from "@/components/jobs/controls";
 import { createDeck, deleteDeck, updateDeck } from "@/server/actions/flashcards";
 import type { DeckCounts, DeckWithCounts } from "@/server/flashcards/data";
+import { CramForm } from "./CramForm";
 
 /**
  * The deck tree with today's counts — new, in steps, due — rolled up over
@@ -69,7 +70,7 @@ export function DeckList({
             ) : past > 0 ? (
               "Today’s limits are reached"
             ) : decks.length ? (
-              "Nothing due. Come back tomorrow, or cram a deck."
+              "Nothing due. Come back tomorrow, or go Mobutu below."
             ) : (
               "Create a deck, then add notes to it."
             )}
@@ -102,6 +103,15 @@ export function DeckList({
           + Note
         </Link>
       </div>
+
+      {decks.length > 0 && (
+        <details className="mt-4 text-sm">
+          <summary className="cursor-pointer text-muted hover:text-foreground">Mode Mobutu on all decks: any cards, no limit, nothing rescheduled</summary>
+          <div className="mt-2">
+            <CramForm />
+          </div>
+        </details>
+      )}
 
       <div className="mt-8 overflow-hidden rounded-lg border border-line bg-surface">
         <div className="flex items-center border-b border-line px-3 py-2 text-xs text-muted">
@@ -328,9 +338,6 @@ function DeckSheet({
           <Link href={`/flashcards/review?deck=${deck.id}`} className="rounded-md border border-line bg-surface px-3 py-2 text-center hover:border-accent">
             Study
           </Link>
-          <Link href={`/flashcards/review?deck=${deck.id}&cram=1`} className="rounded-md border border-line bg-surface px-3 py-2 text-center hover:border-accent">
-            Cram
-          </Link>
           <Link href={`/flashcards/notes/new?deck=${deck.id}`} className="rounded-md border border-line bg-surface px-3 py-2 text-center hover:border-accent">
             Add note
           </Link>
@@ -344,6 +351,8 @@ function DeckSheet({
             Export CSV
           </a>
         </div>
+
+        <CramForm deckId={deck.id} />
 
         <div className="space-y-3 border-t border-line pt-4">
           <label className="block">

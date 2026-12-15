@@ -9,6 +9,7 @@ import { dueTomorrow, rateCard, undoReview, updateCard } from "@/server/actions/
 import { diffAnswer } from "@/lib/flashcards/text";
 import { sameAnswer, sidesOf } from "@/lib/flashcards/notes";
 import { nextCard } from "@/lib/flashcards/queue";
+import { CRAM_FOCUS_LABELS, CRAM_GAPS, missedIn, requeue, shuffle, type CramOptions } from "@/lib/flashcards/cram";
 import { formatDelay, preview } from "@/lib/flashcards/scheduler";
 import { RATING_LABELS, RATINGS, memoryOf, type Rating, type Settings } from "@/lib/flashcards/types";
 import type { QueueItem } from "@/server/flashcards/data";
@@ -22,6 +23,10 @@ import type { QueueItem } from "@/server/flashcards/data";
  *
  * The daily limits are soft: what they held back comes with the session, and
  * once its own cards are done it offers them, with a word on what it costs.
+ *
+ * Cram sessions reschedule nothing. A card rated Again comes back 3 cards
+ * later, Hard 8 later, until it is rated Good or Easy; at the end of a round
+ * the session offers to drill the cards missed in it, or to go again.
  *
  * Keys: Space/Enter reveal · 1–4 rate · E edit · Z undo.
  * Touch: tap reveals · hold opens the card menu · swipe left Again, right Good.
@@ -55,7 +60,7 @@ function without(lists: Lists, cardId: string): Lists {
 export function Reviewer({
   initial,
   settings,
-  cram,
+  cram: cramOptions,
   deckId,
   deckName,
   heldBack,
@@ -65,7 +70,8 @@ export function Reviewer({
 }: {
   initial: Lists;
   settings: Settings;
-  cram: boolean;
+  /** A cram session's options, or null for a scheduled session. */
+  cram: (CramOptions & { tag: string | null }) | null;
   deckId: string | null;
   deckName: string | null;
   heldBack: { review: number; fresh: number };
@@ -91,6 +97,9 @@ export function Reviewer({
   const [tomorrow, setTomorrow] = useState<number | null>(null);
   const [clock, setClock] = useState(() => Date.now());
   const [extra, setExtra] = useState(extraInitial);
+  const cram = cramOptions !== null;
+  /** Cram rounds: where the current one starts in the history, and its number. */
+  const [round, setRound] = useState({ n: 1, start: 0 });
 
   const shownAt = useRef(0);
   const chain = useRef<Promise<void>>(Promise.resolve());
@@ -131,6 +140,17 @@ export function Reviewer({
     [extra, lists, advance],
   );
 
+  /** Cram: start another round, over `items`. */
+  const newRound = useCallback(
+    (items: QueueItem[]) => {
+      if (!items.length) return;
+      setRound((r) => ({ n: r.n + 1, start: history.length }));
+      setNotice(null);
+      advance({ learning: [], review: items, fresh: [] });
+    },
+    [history.length, advance],
+  );
+
   // While waiting for a card still in its steps, tick so it appears when due.
   const waitingFor = !current ? lists.learning.map((i) => Date.parse(i.card.due)).sort((a, b) => a - b)[0] : undefined;
   useEffect(() => {
@@ -168,7 +188,8 @@ export function Reviewer({
       let next = lists;
 
       if (cram) {
-        if (rating === 1) next = { ...next, review: [...next.review, item] };
+        // Missed cards come back a few cards later, until rated Good or Easy.
+        next = { ...next, review: requeue(next.review, item, rating) };
       } else {
         const local = preview(memoryOf(item.card), new Date(), settings)[rating];
         const m = local.memory;
@@ -344,17 +365,21 @@ export function Reviewer({
   /* --------------------------------------------------------------- views */
 
   if (finished) {
-    const by = (r: Rating) => history.filter((d) => d.rating === r).length;
+    // A cram round counts on its own; the time is the whole session's.
+    const shown = cram ? history.slice(round.start) : history;
+    const by = (r: Rating) => shown.filter((d) => d.rating === r).length;
     const minutes = Math.round(elapsedMs / 60_000);
+    const missed = cram ? missedIn(shown) : [];
     return (
       <main className="mx-auto w-full max-w-lg px-5 py-14 text-sm">
-        <h1 className="text-xl font-semibold tracking-tight">{history.length ? "Session done" : extra.review.length + extra.fresh.length > 0 && !cram ? "Today’s limits are reached" : "Nothing to study"}</h1>
+        <h1 className="text-xl font-semibold tracking-tight">{cram && history.length ? (missed.length ? `Round ${round.n} done` : "All cards known") : history.length ? "Session done" : extra.review.length + extra.fresh.length > 0 && !cram ? "Today’s limits are reached" : "Nothing to study"}</h1>
         {history.length > 0 ? (
           <>
             <p className="mt-2 text-muted">
-              {history.length} card{history.length > 1 ? "s" : ""} in {minutes < 1 ? "under a minute" : `${minutes} min`}
+              {shown.length} rating{shown.length > 1 ? "s" : ""}
+              {cram && round.n > 1 ? ` this round, ${history.length} in all,` : ""} in {minutes < 1 ? "under a minute" : `${minutes} min`}
               {deckName ? ` · ${deckName}` : ""}
-              {cram ? " · cram, nothing rescheduled" : ""}
+              {cram ? ` · mode Mobutu (${CRAM_FOCUS_LABELS[cramOptions?.focus ?? "all"].toLowerCase()}), nothing rescheduled` : ""}
             </p>
             <div className="mt-6 grid grid-cols-4 gap-2">
               {RATINGS.map((r) => (
@@ -367,8 +392,24 @@ export function Reviewer({
           </>
         ) : extra.review.length + extra.fresh.length > 0 && !cram ? null : (
           <p className="mt-2 text-muted">
-            {cram ? "This selection has no cards to cram." : "No card is due in this deck right now."}
+            {cram ? "This selection has no cards for the Mobutu mode." : "No card is due in this deck right now."}
           </p>
+        )}
+        {cram && history.length > 0 && (
+          <div className="mt-6 flex flex-wrap gap-2">
+            {missed.length > 0 && (
+              <button type="button" onClick={() => newRound(shuffle(missed))} className="rounded-md bg-accent px-3 py-1.5 text-white">
+                Drill the {missed.length} missed
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => newRound(cramOptions?.order === "shuffle" ? shuffle(initial.review) : initial.review)}
+              className="rounded-md border border-line bg-surface px-3 py-1.5 hover:border-accent"
+            >
+              Go again ({initial.review.length})
+            </button>
+          </div>
         )}
         {!cram && tomorrow !== null && tomorrow >= 0 && (
           <p className="mt-6 text-muted">
@@ -491,7 +532,7 @@ export function Reviewer({
           <span className={current.from === "review" ? "font-semibold text-emerald-600 underline underline-offset-4 dark:text-emerald-400" : "text-emerald-600 dark:text-emerald-400"}>{remaining.review}</span>
         </span>
         <span className="min-w-0 truncate">
-          {cram ? "Cram · " : ""}
+          {cram ? `Mobutu${round.n > 1 ? ` · round ${round.n}` : ""} · ` : ""}
           {item.deckPath}
         </span>
         {card.flagged && <span title="Flagged">⚑</span>}
@@ -616,7 +657,7 @@ export function Reviewer({
               >
                 <span className="block font-medium">{RATING_LABELS[r]}</span>
                 <span className="block text-xs opacity-80">
-                  {outcomes ? formatDelay(outcomes[r].inMs) : cram ? (r === 1 ? "again" : "ok") : ""}
+                  {outcomes ? formatDelay(outcomes[r].inMs) : cram ? (CRAM_GAPS[r] === null ? "done" : `in ${CRAM_GAPS[r]} cards`) : ""}
                   <span className="ml-1 hidden opacity-60 sm:inline">{r}</span>
                 </span>
               </button>

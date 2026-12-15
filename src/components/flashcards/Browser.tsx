@@ -9,6 +9,7 @@ import { formatDelay } from "@/lib/flashcards/scheduler";
 import { KIND_LABELS, NOTE_KINDS, STATE_LABELS, type Card } from "@/lib/flashcards/types";
 import type { NoteRow, SearchFilters } from "@/server/flashcards/data";
 import { DeckSelect } from "./DeckList";
+import { CramForm } from "./CramForm";
 
 const STATE_FILTERS = [
   ["new", "New"],
@@ -192,15 +193,10 @@ export function Browser({
       </div>
 
       {(filters.deckId || filters.tag) && !filters.trash && (
-        <p className="mt-3 text-xs text-muted">
-          <Link
-            href={`/flashcards/review?cram=1${filters.deckId ? `&deck=${filters.deckId}` : ""}${filters.tag ? `&tag=${encodeURIComponent(filters.tag)}` : ""}`}
-            className="text-accent hover:underline"
-          >
-            Cram this {filters.tag ? "tag" : "deck"}
-          </Link>{" "}
-          — every card, nothing rescheduled.
-        </p>
+        <div className="mt-3">
+          <CramForm deckId={filters.deckId ?? null} tag={filters.tag ?? null} compact />
+          <p className="mt-1 text-xs text-muted">Mobutu mode on this {filters.tag ? "tag" : "deck"}: no limit, nothing rescheduled.</p>
+        </div>
       )}
 
       {selected.size > 0 && (

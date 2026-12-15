@@ -268,7 +268,7 @@ export function StatsView({ stats, deckId, decks }: { stats: Stats; deckId: stri
         <Panel title="Due in the next 30 days" note={`${forecast.get(today) ?? 0} today (overdue included) · ${forecast.get(addDaysISO(today, 1)) ?? 0} tomorrow`}>
           <Bars data={next30.map((d) => ({ day: d, value: forecast.get(d) ?? 0, tip: `${short(d)}: ${forecast.get(d) ?? 0} due` }))} unit="cards due" />
         </Panel>
-        <Panel title="Time per day" note="Minutes spent reviewing, last 30 days (cram included).">
+        <Panel title="Time per day" note="Minutes spent reviewing, last 30 days (Mobutu mode included).">
           <Bars
             data={last30.map((d) => {
               const m = Math.round((days.find((x) => x.day === d)?.ms ?? 0) / 60_000);
