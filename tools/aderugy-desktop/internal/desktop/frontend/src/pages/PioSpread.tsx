@@ -222,13 +222,19 @@ function Spread({ file, stack, name, id, node }: { file: string; stack: number; 
   }, [data, classesOn, hasCards]);
   const inClass = (gid: string, o: Obs) => classes.member[classes.member.length > 1 ? o.t : 0]?.get(gid)?.has(o.combo) ?? false;
 
-  /* ---- the filter: suits, and the classes picked (OR within a section, AND across) */
+  /* ---- the filter: suits, the classes picked (OR within a section, AND across), and the
+   * user's groups picked (one more section: in any of them). Everything follows it: both
+   * grids, the scatter, the table, the detail. */
   const pass = useMemo(() => {
     const sf = suitFilter(suits);
     const active = classes.sections.map((s) => s.groups.filter((g) => picked.has(g.id)).map((g) => g.id)).filter((l) => l.length > 0);
-    if (!sf && active.length === 0) return null;
-    return (o: Obs) => (!sf || sf({ combo: o.combo, hand: o.hand, reach: 1, strategy: [] })) && active.every((ids) => ids.some((g) => inClass(g, o)));
-  }, [suits, picked, classes]); // eslint-disable-line react-hooks/exhaustive-deps
+    const mine = groups.filter((g) => picked.has(GROUP_FILTER + g.id)).map((g) => new Set(g.items));
+    if (!sf && active.length === 0 && mine.length === 0) return null;
+    return (o: Obs) =>
+      (!sf || sf({ combo: o.combo, hand: o.hand, reach: 1, strategy: [] })) &&
+      active.every((ids) => ids.some((g) => inClass(g, o))) &&
+      (mine.length === 0 || mine.some((set) => inItems(set, o.combo, o.hand)));
+  }, [suits, picked, classes, groups]); // eslint-disable-line react-hooks/exhaustive-deps
   const filtered = !!pass;
   const passed = useMemo(() => (data ? (pass ? data.obs.filter(pass) : data.obs) : []), [data, pass]);
   const byHand = useMemo(() => (data ? spreadByHand(data, pass) : new Map<string, SpreadStats>()), [data, pass]);
@@ -475,7 +481,7 @@ function Spread({ file, stack, name, id, node }: { file: string; stack: number; 
                 onClassesOn={hasCards ? setClassesOn : null}
                 street={line.street}
                 groups={groups}
-                onGroup={(g) => {
+                onShowGroup={(g) => {
                   setSel({ kind: "group", id: g.id });
                   setTab("detail");
                 }}
@@ -844,6 +850,9 @@ function IconButton({ onClick, title, children }: { onClick: () => void; title: 
 
 /* ------------------------------------------------------------- filters */
 
+/** Ids of the user's groups in the filter's picked set (beside class ids). */
+const GROUP_FILTER = "group:";
+
 function Filters({
   sections,
   picked,
@@ -854,7 +863,7 @@ function Filters({
   onClassesOn,
   street,
   groups,
-  onGroup,
+  onShowGroup,
 }: {
   sections: { id: string; label: string; groups: { id: string; label: string }[] }[];
   picked: Set<string>;
@@ -865,8 +874,14 @@ function Filters({
   onClassesOn: ((v: "card" | "base") => void) | null;
   street: string;
   groups: SpreadGroup[];
-  onGroup: (g: SpreadGroup) => void;
+  onShowGroup: (g: SpreadGroup) => void;
 }) {
+  const toggle = (id: string) => {
+    const next = new Set(picked);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    onPick(next);
+  };
   const suitRow = (which: "high" | "low", label: string) => (
     <div className="flex items-center gap-1.5">
       <span className="w-9 text-[11px] text-muted">{label}</span>
@@ -927,12 +942,7 @@ function Filters({
                 <button
                   key={g.id}
                   type="button"
-                  onClick={() => {
-                    const next = new Set(picked);
-                    if (on) next.delete(g.id);
-                    else next.add(g.id);
-                    onPick(next);
-                  }}
+                  onClick={() => toggle(g.id)}
                   className={cx("mb-0.5 block w-full truncate rounded px-1.5 py-0.5 text-left text-[11px]", on ? "bg-accent/15 font-semibold" : "hover:bg-inset")}
                 >
                   {g.label}
@@ -948,11 +958,19 @@ function Filters({
           <p className="text-[11px] text-muted">Ctrl-click hands or combos, then ＋ Group in Detail.</p>
         ) : (
           <div className="flex flex-wrap gap-1">
-            {groups.map((g) => (
-              <button key={g.id} type="button" onClick={() => onGroup(g)} className="rounded-md border border-line px-1.5 py-0.5 text-[11px] hover:border-accent" title={g.items.join(", ")}>
-                {g.name}
-              </button>
-            ))}
+            {groups.map((g) => {
+              const on = picked.has(GROUP_FILTER + g.id);
+              return (
+                <span key={g.id} className={cx("flex items-center overflow-hidden rounded-md border text-[11px]", on ? "border-accent bg-accent/15 font-semibold" : "border-line")}>
+                  <button type="button" onClick={() => toggle(GROUP_FILTER + g.id)} className="px-1.5 py-0.5 hover:bg-inset" title={`Filter: ${g.items.join(", ")}`}>
+                    {g.name}
+                  </button>
+                  <button type="button" onClick={() => onShowGroup(g)} className="border-l border-line px-1 py-0.5 text-muted hover:bg-inset hover:text-foreground" title="Detail">
+                    ⓘ
+                  </button>
+                </span>
+              );
+            })}
           </div>
         )}
       </div>
