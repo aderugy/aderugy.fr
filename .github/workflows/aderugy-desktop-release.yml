@@ -108,6 +108,8 @@ jobs:
         with:
           name: exe
           path: tools/aderugy-desktop/dist
+      - name: The exe starts (MCP mode, empty stdin, must exit 0)
+        run: ./scripts/smoke-windows.ps1 dist/aderugy-desktop.exe
       - name: Inno Setup
         run: |
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"

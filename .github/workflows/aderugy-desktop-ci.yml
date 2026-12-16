@@ -65,3 +65,31 @@ jobs:
           name: aderugy-desktop-exe
           path: tools/aderugy-desktop/dist/aderugy-desktop.exe
           if-no-files-found: error
+
+  # The exe is cross-built on Linux, so only Windows sees a crash at start
+  # (v1.0.42 panicked during package init, before writing any log).
+  windows:
+    name: Starts on Windows
+    needs: build
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: tools/aderugy-desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: aderugy-desktop-exe
+          path: tools/aderugy-desktop/dist
+      - name: The exe starts (MCP mode, empty stdin, must exit 0)
+        run: ./scripts/smoke-windows.ps1 dist/aderugy-desktop.exe
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: tools/aderugy-desktop/go.mod
+          cache-dependency-path: tools/aderugy-desktop/go.sum
+      - name: Window package tests on Windows (init, popout callbacks)
+        run: |
+          New-Item -ItemType Directory -Force internal/desktop/frontend/dist | Out-Null
+          [IO.File]::WriteAllText("$PWD/internal/desktop/frontend/dist/index.html", "")
+          go test -tags desktop,production ./internal/desktop/
