@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { restrictCards, spreadByHand, spreadFromRunouts, statsOf, BETS } from "./spread";
+import { groupDistances, restrictCards, spreadByHand, spreadFromRunouts, statsOf, BETS } from "./spread";
 import type { PioNode, PioRunouts } from "@/lib/solver/pio";
 
 // Three combos, two turns. OOP checks or bets 2 sizes.
@@ -113,4 +113,32 @@ test("cards switched off: the stats count the others only", () => {
   assert.equal(AKs.combos, 2);
   // Every card off: left whole.
   assert.equal(restrictCards(d, new Set(["2c", "3c"])), d);
+});
+
+test("similarity by groups: other combos, same split and play → alike", () => {
+  const f = (bet: number) => new Float64Array([1 - bet, bet]);
+  const d = {
+    actions: [
+      { label: "Check", kind: "check", color: "#0f0" },
+      { label: "Bet 50%", kind: "bet", color: "#f00" },
+    ],
+    cards: ["2c", "3c", "4c"],
+    boards: [
+      ["Ad", "Ts", "5h", "2c"],
+      ["Ad", "Ts", "5h", "3c"],
+      ["Ad", "Ts", "5h", "4c"],
+    ],
+    obs: [
+      // 2c: AhKh (top pair) bets. 3c: AsKs (top pair) bets. 4c: AsKs checks.
+      { t: 0, combo: "AhKh", hand: "AKs", w: 1, f: f(1) },
+      { t: 1, combo: "AsKs", hand: "AKs", w: 1, f: f(1) },
+      { t: 2, combo: "AsKs", hand: "AKs", w: 1, f: f(0) },
+    ],
+    missing: [],
+  } as unknown as Parameters<typeof groupDistances>[0];
+  const g = groupDistances(d, d.obs, "made");
+  assert.equal(g[0][1], 0);
+  assert.equal(g[1][2], 1);
+  // Combo by combo, 2c and 3c share no combo.
+  assert.ok(Number.isNaN(groupDistances(d, d.obs, "combo")[0][1]));
 });

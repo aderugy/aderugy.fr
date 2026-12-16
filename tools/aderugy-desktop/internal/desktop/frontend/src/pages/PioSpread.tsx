@@ -19,8 +19,8 @@ import { asRunoutGroups, type RunoutGroup } from "@/lib/solver/runouts";
 import {
   BETS,
   asSpreadGroups,
-  cardDistances,
   clusterCards,
+  groupDistances,
   inItems,
   restrictCards,
   spreadByHand,
@@ -31,6 +31,7 @@ import {
   type SpreadData,
   type SpreadGroup,
   type SpreadStats,
+  type SimilarityBy,
 } from "../spread";
 import { load, store } from "../api";
 import { Card, Combo, cx, runoutGroupsKey, useLocal } from "./pioShared";
@@ -41,7 +42,18 @@ const KEYS = {
   sort: "aderugy-desktop.pio.spread.sort",
   rows: "aderugy-desktop.pio.spread.rows",
   tab: "aderugy-desktop.pio.spread.tab",
+  simBy: "aderugy-desktop.pio.spread.simBy",
 };
+
+const SIM_BY: { id: SimilarityBy; label: string; hint: string }[] = [
+  {
+    id: "made",
+    label: "Made hands",
+    hint: "On each card: share of the range in each made-hand class × that class's frequency of each action. Distance = half the sum of the gaps between the two cards' tables. Same split and same play = 100%, whatever the combos.",
+  },
+  { id: "madeDraw", label: "+ Draws", hint: "Same, with the range cut into made hand × draw (finer: draws count)." },
+  { id: "combo", label: "Combos", hint: "For each combo in range on both cards: half the gap between its two strategies, averaged with the combo's weight." },
+];
 
 const errText = (e: unknown) => (e instanceof DesktopAppError || e instanceof Error ? e.message : String(e));
 const pct = (x: number) => {
@@ -1206,7 +1218,9 @@ function Similarity({
   const [focus, setFocus] = useState<number | null>(null);
   const [runoutGroups, setRunoutGroups] = useLocal<RunoutGroup[]>(runoutGroupsKey(file, splitId), [], asRunoutGroups);
   const [done, setDone] = useState(false);
-  const dist = useMemo(() => cardDistances(data, obs), [data, obs]);
+  const [by, setBy] = useLocal<SimilarityBy>(KEYS.simBy, "made", (v) => (v === "madeDraw" || v === "combo" ? v : "made"));
+  const how = SIM_BY.find((x) => x.id === by) ?? SIM_BY[0];
+  const dist = useMemo(() => groupDistances(data, obs, by), [data, obs, by]);
   const { clusters, order } = useMemo(() => clusterCards(dist, k), [dist, k]);
   const T = data.cards.length;
   const clusterOf = new Map<number, number>();
@@ -1251,9 +1265,20 @@ function Similarity({
   const cell = Math.max(5, Math.min(7, Math.floor(330 / T)));
   return (
     <div className="space-y-3 text-xs">
-      <p className="text-[11px] text-muted" title="For each combo in range on both cards: half the gap between its two strategies; averaged with the combo's weight. 100% = played the same.">
-        How alike <b className="text-foreground">{label}</b> plays on two {street}s, combo by combo ⓘ
-      </p>
+      <div className="flex items-center gap-2">
+        <p className="min-w-0 truncate text-[11px] text-muted" title={how.hint}>
+          How alike <b className="text-foreground">{label}</b> plays on two {street}s ⓘ
+        </p>
+        <span className="ml-auto">
+          <Seg>
+            {SIM_BY.map((x) => (
+              <SegButton key={x.id} on={x.id === by} onClick={() => setBy(x.id)} title={x.hint}>
+                {x.label}
+              </SegButton>
+            ))}
+          </Seg>
+        </span>
+      </div>
       <div className="flex gap-1">
         <div className="relative" style={{ width: cell * T, height: cell * T }}>
           {order.map((i, r) =>
