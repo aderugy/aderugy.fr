@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { spreadByHand, spreadFromRunouts, statsOf, BETS } from "./spread";
+import { restrictCards, spreadByHand, spreadFromRunouts, statsOf, BETS } from "./spread";
 import type { PioNode, PioRunouts } from "@/lib/solver/pio";
 
 // Three combos, two turns. OOP checks or bets 2 sizes.
@@ -99,4 +99,18 @@ test("similarity between cards, clusters", async () => {
   const c = clusterCards(four, 2);
   assert.deepEqual(c.clusters.map((x) => [...x].sort()).sort(), [[0, 1], [2, 3]]);
   assert.equal(c.order.length, 4);
+});
+
+test("cards switched off: the stats count the others only", () => {
+  const d = spreadFromRunouts(r, order, 10000);
+  const only2c = restrictCards(d, new Set(["3c"]));
+  assert.deepEqual(only2c.cards, ["2c"]);
+  assert.ok(only2c.obs.every((o) => o.t === 0));
+  const AKs = spreadByHand(only2c, null).get("AKs")!;
+  // On 2c AhKh checks, AsKs doesn't: check 1/2, no spread between cards.
+  assert.ok(Math.abs(AKs.mu[0] - 0.5) < 1e-9);
+  assert.ok(Math.abs(AKs.sdT[0]) < 1e-9);
+  assert.equal(AKs.combos, 2);
+  // Every card off: left whole.
+  assert.equal(restrictCards(d, new Set(["2c", "3c"])), d);
 });
