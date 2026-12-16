@@ -105,9 +105,6 @@ func Run(app *bridge.App, background bool) error {
 			ctx = c
 			close(ready)
 		},
-		// Second windows (Groups, Spread) in a plain window of ours, without
-		// WebView2's popup address bar (popout_windows.go).
-		OnDomReady: func(c context.Context) { installPopouts(c, app.Logf) },
 		// Closing the window hides it in the tray; Quit (tray menu) really quits.
 		OnBeforeClose: func(c context.Context) bool {
 			if quitting.Load() {
