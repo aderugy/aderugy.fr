@@ -38,7 +38,9 @@ The poker desktop app for Windows, and the local bridge between aderugy.fr and P
     from the bar. **Groups** (in the Turns / Rivers tab, and on a card to deal) opens a second window: the full report on
     every turn / river of the line, with groups of cards. It follows the main window (another node, another card) and
     drives it: a card opens that line in the main window, Backspace and 1–9 act there too. It is a WebView2 popup
-    (`window.open`, rendered through a React portal, `popout.tsx`): one React tree, so both windows share their state. **σ Spread** (top right of the grid) opens another
+    (`window.open`, rendered through a React portal, `popout.tsx`): one React tree, so both windows share their state. The Go
+    side handles WebView2's NewWindowRequested and gives these windows a plain window of its own (app icon, dark title bar
+    in dark mode), without WebView2's popup address bar (`popout_windows.go`, COM calls by vtable slot in `popout_com_windows.go`: never import go-webview2's `pkg/webview2`, it panics at init; it falls back to WebView2's popup if anything fails). CI starts the Windows exe (`scripts/smoke-windows.ps1`) so a crash at start fails the PR and blocks a release. **σ Spread** (top right of the grid) opens another
     window on the decision shown: each hand's average strategy over every turn / river of the line (`/api/runouts?combos=1`:
     every combo on every card, one call) and how much it moves — σ, σ between cards, σ between combos, % of the cards
     where the action is played, mix — as two grids, a scatter, a sortable table and a hand's detail card by card and combo
