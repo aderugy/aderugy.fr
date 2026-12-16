@@ -4,10 +4,9 @@
  * page. State, handlers and data are the page's own, both windows always agree,
  * and nothing goes through Go.
  *
- * Wails v2 has a single window: the Go side handles WebView2's
- * NewWindowRequested (internal/desktop/popout_windows.go) and gives the popup
- * a plain window of its own, without WebView2's address bar (if that fails,
- * WebView2's own popup window, in the same profile). The popup is about:blank (same origin as the page); it can't load
+ * Wails v2 has a single window, but leaves WebView2's NewWindowRequested
+ * unhandled: window.open gets WebView2's own popup window, in the same
+ * profile. The popup is about:blank (same origin as the page); it can't load
  * the app's files (the asset server answers the main webview only), so the
  * page's stylesheets are copied in as text, and the theme (data-theme on
  * <html>) is mirrored.
@@ -110,9 +109,7 @@ export function Popout({
     // (unmount): no report.
     let closing = false;
     const onUnload = () => {
-      if (closing) return;
-      closing = true;
-      closeRef.current();
+      if (!closing) closeRef.current();
     };
     w.addEventListener("pagehide", onUnload);
     const onKeyDown = (e: KeyboardEvent) => {
@@ -121,16 +118,11 @@ export function Popout({
       keyRef.current?.(e);
     };
     w.addEventListener("keydown", onKeyDown);
-    // Closed some other way (the window torn down without pagehide): noticed.
-    const poll = window.setInterval(() => {
-      if (w.closed) onUnload();
-    }, 500);
     // The page going away (reload, quit) takes its window with it.
     const onPageUnload = () => w.close();
     window.addEventListener("pagehide", onPageUnload);
     return () => {
       closing = true;
-      window.clearInterval(poll);
       themeObs.disconnect();
       styleObs.disconnect();
       w.removeEventListener("pagehide", onUnload);
