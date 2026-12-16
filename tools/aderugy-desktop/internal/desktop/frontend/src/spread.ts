@@ -9,6 +9,7 @@
 
 import { comboToHand } from "@/lib/solver/cards";
 import { normalizeCombo } from "@/lib/solver/csvImport";
+import { drawClass, madeClass } from "@/lib/solver/handClass";
 import { pioActions, toStrategyActions, type PioAction, type PioDecision, type PioRunouts, type PioVector } from "@/lib/solver/pio";
 import type { ActionKind } from "@/lib/solver/types";
 
@@ -227,6 +228,58 @@ export function inItems(items: Set<string>, combo: string, hand: string): boolea
 }
 
 /* ------------------------------------------------------------- similarity */
+
+/** What a card's range is cut into to compare two cards: made hand, made hand × draw, or each combo. */
+export type SimilarityBy = "made" | "madeDraw" | "combo";
+
+/**
+ * How differently the range plays on two cards, group by group: on each card,
+ * the share of the range in each group (made hand on that card's board, or
+ * made hand × draw) times the group's average frequency of each action gives
+ * a table "group × action" that sums to 1. The distance is half the sum of
+ * the gaps between the two tables (total variation: 0 = the same, 1 =
+ * nothing in common). Two cards where the range splits alike and each group
+ * plays alike are close, even when the combos in each group differ. Real
+ * actions only. "combo" keeps the combo-by-combo distance (cardDistances).
+ */
+export function groupDistances(data: SpreadData, obs: Obs[], by: SimilarityBy): number[][] {
+  if (by === "combo") return cardDistances(data, obs);
+  const T = data.cards.length;
+  const real = data.actions.filter((a) => !a.virtual).length;
+  const tables = Array.from({ length: T }, () => new Map<string, Float64Array>());
+  const total = new Float64Array(T);
+  const keyCache = Array.from({ length: T }, () => new Map<string, string>());
+  for (const o of obs) {
+    if (!(o.w > 0)) continue;
+    let k = keyCache[o.t].get(o.combo);
+    if (k == null) {
+      const b = data.boards[o.t];
+      k = by === "made" ? madeClass(o.combo, b) : `${madeClass(o.combo, b)}|${b.length < 5 ? drawClass(o.combo, b) : ""}`;
+      keyCache[o.t].set(o.combo, k);
+    }
+    let row = tables[o.t].get(k);
+    if (!row) tables[o.t].set(k, (row = new Float64Array(real)));
+    for (let a = 0; a < real; a++) row[a] += o.w * o.f[a];
+    total[o.t] += o.w;
+  }
+  const out = Array.from({ length: T }, () => new Array<number>(T).fill(NaN));
+  for (let i = 0; i < T; i++) {
+    if (!(total[i] > 0)) continue;
+    out[i][i] = 0;
+    for (let j = i + 1; j < T; j++) {
+      if (!(total[j] > 0)) continue;
+      let d = 0;
+      const keys = new Set([...tables[i].keys(), ...tables[j].keys()]);
+      for (const k of keys) {
+        const ri = tables[i].get(k);
+        const rj = tables[j].get(k);
+        for (let a = 0; a < real; a++) d += Math.abs((ri ? ri[a] / total[i] : 0) - (rj ? rj[a] / total[j] : 0));
+      }
+      out[i][j] = out[j][i] = d / 2;
+    }
+  }
+  return out;
+}
 
 /**
  * How differently the range plays on two cards: for each combo in range on
