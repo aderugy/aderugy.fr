@@ -84,6 +84,8 @@ export function PioPage({ active }: { active: boolean }) {
   const [dir, setDir] = useState(() => load(STORE.dir, ""));
   const [file, setFile] = useState<string | null>(() => load(STORE.file, null));
   const [side, setSide] = useState(false);
+  // Why the last save could not be opened (shown above the saves list).
+  const [lost, setLost] = useState<string | null>(null);
   const openDir = useCallback((d: string) => {
     setDir(d);
     store(STORE.dir, d);
@@ -92,6 +94,14 @@ export function PioPage({ active }: { active: boolean }) {
     setFile(f);
     store(STORE.file, f);
     setSide(false);
+    setLost(null);
+  }, []);
+  // The save is gone (moved, renamed, deleted) or no longer allowed: forget
+  // it, so the page opens on the saves list instead of the error.
+  const dropFile = useCallback((f: string, why: string) => {
+    setFile((cur) => (cur === f ? null : cur));
+    if (load<string | null>(STORE.file, null) === f) store(STORE.file, null);
+    setLost(`${f.replace(/\.cfr$/i, "")}: ${why}`);
   }, []);
   const toggleSide = () => setSide(!side);
 
@@ -112,9 +122,16 @@ export function PioPage({ active }: { active: boolean }) {
       )}
       <main className="flex min-h-0 min-w-0 flex-1 flex-col">
         {file ? (
-          <SaveView key={file} file={file} active={active} side={side} onSide={toggleSide} />
+          <SaveView key={file} file={file} active={active} side={side} onSide={toggleSide} onGone={dropFile} />
         ) : (
-          <p className="p-5 text-sm text-muted">Pick a save on the left.</p>
+          <div className="p-5 text-sm">
+            {lost && (
+              <p className="mb-3 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2" title="It was moved, renamed or deleted">
+                Couldn't open {lost}
+              </p>
+            )}
+            <p className="text-muted">Pick a save on the left.</p>
+          </div>
         )}
       </main>
     </div>
@@ -281,9 +298,25 @@ function useNodes(file: string, ids: string[]): { nodes: Map<string, NodeData>; 
   return { nodes: cache.current, errors: errors.current, retry };
 }
 
-function SaveView({ file, active, side, onSide }: { file: string; active: boolean; side: boolean; onSide: () => void }) {
+/** Errors that mean the save itself can't be opened any more (not a solver hiccup). */
+const GONE = new Set(["not_found", "forbidden_path", "not_cfr"]);
+
+function SaveView({
+  file,
+  active,
+  side,
+  onSide,
+  onGone,
+}: {
+  file: string;
+  active: boolean;
+  side: boolean;
+  onSide: () => void;
+  onGone: (file: string, why: string) => void;
+}) {
   const [tree, setTree] = useState<PioTree | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   // The path walked, and how much of it is the line studied: stepping back
   // keeps the rest as a ghost, to step forward again along it.
   const [nav, setNav] = useState<{ path: Step[]; depth: number }>({ path: [], depth: 0 });
@@ -309,6 +342,7 @@ function SaveView({ file, active, side, onSide }: { file: string; active: boolea
 
   useEffect(() => {
     let stop = false;
+    setError(null);
     desktopApp
       .tree(file)
       .then((t) => {
@@ -317,11 +351,15 @@ function SaveView({ file, active, side, onSide }: { file: string; active: boolea
         setTree(t);
         setNav({ path: [{ id: t.first.id }], depth: 1 });
       })
-      .catch((e) => !stop && setError(errText(e)));
+      .catch((e) => {
+        if (stop) return;
+        if (e instanceof DesktopAppError && GONE.has(e.code)) onGone(file, errText(e));
+        else setError(errText(e));
+      });
     return () => {
       stop = true;
     };
-  }, [file]);
+  }, [file, attempt, onGone]);
 
   // Stepping forward into a turn / river asks for the card, unless the step
   // follows the ghost path (its card is dealt again).
@@ -404,7 +442,18 @@ function SaveView({ file, active, side, onSide }: { file: string; active: boolea
     if (ghostNext && tailData.children.some((c) => c.id === ghostNext)) setNav((n) => ({ ...n, depth: n.depth + 1 }));
   }, [line, tailData, ghostNext]);
 
-  if (error) return <p className="m-5 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm">{error}</p>;
+  if (error)
+    return (
+      <div className="m-5 flex flex-wrap items-center gap-3 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm">
+        <span className="min-w-0 flex-1">{error}</span>
+        <button type="button" onClick={() => setAttempt((a) => a + 1)} className="rounded-md border border-line px-2 py-0.5 text-xs hover:bg-inset">
+          Retry
+        </button>
+        <button type="button" onClick={onSide} className="rounded-md border border-line px-2 py-0.5 text-xs hover:bg-inset">
+          Saves
+        </button>
+      </div>
+    );
   if (!tree || !line.length) return <p className="p-5 text-sm text-muted">Loading…</p>;
 
   const current = line[line.length - 1];
