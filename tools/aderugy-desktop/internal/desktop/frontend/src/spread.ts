@@ -192,6 +192,23 @@ export function spreadByHand(data: SpreadData, pass: ((o: Obs) => boolean) | nul
   return out;
 }
 
+/**
+ * The data on some of its cards only (the others switched off): every
+ * statistic, the classes and the similarity then count those cards alone.
+ * Keeps at least one card: with every card off, the data is left whole.
+ */
+export function restrictCards(data: SpreadData, off: Set<string>): SpreadData {
+  const keep = data.cards.map((c, t) => (off.has(c) ? -1 : t)).filter((t) => t >= 0);
+  if (keep.length === data.cards.length || keep.length === 0) return data;
+  const to = new Map(keep.map((t, i) => [t, i]));
+  return {
+    ...data,
+    cards: keep.map((t) => data.cards[t]),
+    boards: keep.map((t) => data.boards[t]),
+    obs: data.obs.filter((o) => to.has(o.t)).map((o) => ({ ...o, t: to.get(o.t)! })),
+  };
+}
+
 /* ----------------------------------------------------------------- groups */
 
 /** A group of the user's own: hands ("AKs") and combos ("AhKh"). */
