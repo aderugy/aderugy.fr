@@ -443,7 +443,7 @@ function Spread({ file, stack, name, id, node }: { file: string; stack: number; 
             {(
               [
                 ["detail", "Detail"],
-                ["filters", filtered || cardsOff > 0 ? "Filters •" : "Filters"],
+                ["filters", filtered ? "Filters •" : "Filters"],
                 ...(hasCards ? [["similar", "Similarity"]] : []),
               ] as [typeof tab, string][]
             ).map(([k, l]) => (
@@ -483,6 +483,9 @@ function Spread({ file, stack, name, id, node }: { file: string; stack: number; 
                   setGroups(groups.filter((g) => g.id !== sel.id));
                   setSel({ kind: "none" });
                 }}
+                allCards={full ? full.cards : data.cards}
+                off={off}
+                onOff={setOff}
               />
             )}
             {tab === "filters" && (
@@ -500,9 +503,6 @@ function Spread({ file, stack, name, id, node }: { file: string; stack: number; 
                   setSel({ kind: "group", id: g.id });
                   setTab("detail");
                 }}
-                cards={full && full.cards.length > 1 ? full.cards : []}
-                off={off}
-                onOff={setOff}
               />
             )}
             {tab === "similar" && hasCards && (
@@ -668,7 +668,14 @@ function Detail({
   onSave,
   onRename,
   onDelete,
+  allCards,
+  off,
+  onOff,
 }: {
+  /** Every card of the street (data has those on only), those off, and a way to switch them. */
+  allCards: string[];
+  off: Set<string>;
+  onOff: (s: Set<string>) => void;
   data: SpreadData;
   stats: SpreadStats | null;
   obs: Obs[];
@@ -691,7 +698,13 @@ function Detail({
     return [...by].sort((x, y) => y[1].mu[actIdx] - x[1].mu[actIdx]);
   }, [data, obs, actIdx]);
   if (!stats) return <p className="text-xs text-muted">Nothing in range here{sel.kind !== "none" ? " (check the filters)" : ""}.</p>;
-  const order = data.cards.map((c, t) => ({ c, t })).sort((x, y) => byCardOrder(x.c, y.c));
+  const order = allCards.map((c) => ({ c, t: data.cards.indexOf(c) })).sort((x, y) => byCardOrder(x.c, y.c));
+  const toggle = (c: string) => {
+    const next = new Set([...off].filter((x) => allCards.includes(x)));
+    if (next.has(c)) next.delete(c);
+    else next.add(c);
+    if (next.size < allCards.length) onOff(next);
+  };
   const save = () => {
     if (naming?.trim()) (sel.kind === "group" ? onRename : onSave)(naming.trim());
     setNaming(null);
@@ -772,20 +785,34 @@ function Detail({
         </tbody>
       </table>
 
-      {hasCards && (
+      {allCards.length > 1 && (
         <div>
-          <p className="mb-1 flex justify-between text-[11px] font-semibold text-muted">
+          <p className="mb-1 flex items-center gap-2 text-[11px] font-semibold text-muted">
             <span className="capitalize">By {street}</span>
-            <span className="font-normal">number = {a.label}</span>
+            <span className="font-normal">
+              {data.cards.length}/{allCards.length} on
+            </span>
+            {off.size > 0 && (
+              <button type="button" onClick={() => onOff(new Set())} className="rounded px-1 font-normal hover:bg-inset hover:text-foreground">
+                All
+              </button>
+            )}
+            <button type="button" onClick={() => off.size > 0 && onOff(new Set(allCards.filter((c) => !off.has(c))))} disabled={off.size === 0} className="rounded px-1 font-normal hover:bg-inset hover:text-foreground disabled:opacity-40">
+              Invert
+            </button>
+            <span className="ml-auto font-normal">number = {a.label}</span>
           </p>
-          <div className="grid grid-cols-8 gap-0.5">
+          <div className="grid grid-cols-8 gap-0.5" title={`Click a ${street}: switch it off / on`}>
             {order.map(({ c, t }) => {
-              const pc = stats.perCard[t];
+              const isOff = t < 0;
+              const pc = isOff ? undefined : stats.perCard[t];
               return (
-                <div
+                <button
+                  type="button"
                   key={c}
-                  className={cx("relative h-8 overflow-hidden rounded-sm bg-inset", !pc && "opacity-30")}
-                  title={pc ? `${c} · ${data.actions.map((x, i) => `${x.label} ${pct(pc.f[i])}%`).join(" · ")}` : `${c}: not in range`}
+                  onClick={() => toggle(c)}
+                  className={cx("relative h-8 overflow-hidden rounded-sm bg-inset text-left", isOff ? "opacity-20 grayscale" : !pc && "opacity-30", "hover:outline hover:outline-1 hover:outline-muted")}
+                  title={isOff ? `${c}: off (click: on)` : pc ? `${c} · ${data.actions.map((x, i) => `${x.label} ${pct(pc.f[i])}%`).join(" · ")} (click: off)` : `${c}: not in range (click: off)`}
                 >
                   {pc && (
                     <span className="absolute inset-0 flex flex-col-reverse">
@@ -799,7 +826,7 @@ function Detail({
                     <span style={{ color: `var(--suit-${cardSuit(c)})` }}>{SUIT_SYMBOLS[cardSuit(c) as Suit]}</span>
                   </span>
                   {pc && <span className="absolute bottom-0 right-0.5 text-[9px] text-white [text-shadow:0_1px_2px_rgb(0_0_0/0.8)]">{pct(pc.f[actIdx])}</span>}
-                </div>
+                </button>
               );
             })}
           </div>
@@ -882,9 +909,6 @@ function Filters({
   street,
   groups,
   onShowGroup,
-  cards,
-  off,
-  onOff,
 }: {
   sections: { id: string; label: string; groups: { id: string; label: string }[] }[];
   picked: Set<string>;
@@ -896,10 +920,6 @@ function Filters({
   street: string;
   groups: SpreadGroup[];
   onShowGroup: (g: SpreadGroup) => void;
-  /** The street's cards (none on the flop), and those switched off. */
-  cards: string[];
-  off: Set<string>;
-  onOff: (s: Set<string>) => void;
 }) {
   const toggle = (id: string) => {
     const next = new Set(picked);
@@ -977,7 +997,6 @@ function Filters({
           </div>
         ))}
       </div>
-      {cards.length > 0 && <CardToggles cards={cards} off={off} onOff={onOff} street={street} />}
       <div>
         <p className="mb-1 text-[11px] font-semibold text-muted">My groups</p>
         {groups.length === 0 ? (
@@ -999,67 +1018,6 @@ function Filters({
             })}
           </div>
         )}
-      </div>
-    </div>
-  );
-}
-
-/**
- * The street's cards, on or off: click a card, a rank (its row) or a suit (its
- * column). At least one card stays on.
- */
-function CardToggles({ cards, off, onOff, street }: { cards: string[]; off: Set<string>; onOff: (s: Set<string>) => void; street: string }) {
-  const have = new Set(cards);
-  const on = cards.filter((c) => !off.has(c)).length;
-  const set = (list: string[], value: boolean) => {
-    const next = new Set([...off].filter((c) => have.has(c)));
-    for (const c of list) {
-      if (value) next.delete(c);
-      else next.add(c);
-    }
-    if (next.size < cards.length) onOff(next);
-  };
-  // A row / column: all on → all off, else all on.
-  const flip = (list: string[]) => set(list, list.some((c) => off.has(c)));
-  const suits: Suit[] = ["s", "h", "d", "c"];
-  const ranks = [...RANKS].reverse().filter((r) => suits.some((s) => have.has(r + s)));
-  return (
-    <div>
-      <div className="mb-1 flex items-center gap-2">
-        <p className="text-[11px] font-semibold capitalize text-muted">
-          {street}s · {on}/{cards.length}
-        </p>
-        <button type="button" onClick={() => set(cards, true)} className="ml-auto rounded px-1.5 text-[11px] text-muted hover:bg-inset hover:text-foreground">
-          All
-        </button>
-        <button type="button" onClick={() => onOff(new Set(cards.filter((c) => !off.has(c))))} disabled={on === cards.length} className="rounded px-1.5 text-[11px] text-muted hover:bg-inset hover:text-foreground disabled:opacity-40" title="Switch every card">
-          Invert
-        </button>
-      </div>
-      <div className="grid w-fit grid-cols-[auto_repeat(4,auto)] gap-0.5">
-        <span />
-        {suits.map((s) => (
-          <button key={s} type="button" onClick={() => flip(cards.filter((c) => cardSuit(c) === s))} className="rounded px-1 text-sm hover:bg-inset" style={{ color: `var(--suit-${s})` }} title={`Every ${SUIT_SYMBOLS[s]}`}>
-            {SUIT_SYMBOLS[s]}
-          </button>
-        ))}
-        {ranks.map((r) => (
-          <div key={r} className="contents">
-            <button type="button" onClick={() => flip(cards.filter((c) => cardRank(c) === r))} className="rounded px-1 text-left text-[11px] font-semibold text-muted hover:bg-inset hover:text-foreground" title={`Every ${r}`}>
-              {r}
-            </button>
-            {suits.map((s) => {
-              const c = r + s;
-              if (!have.has(c)) return <span key={c} />;
-              const isOn = !off.has(c);
-              return (
-                <button key={c} type="button" onClick={() => set([c], !isOn)} className={cx("rounded p-px", isOn ? "" : "opacity-25 grayscale")} title={`${c}: ${isOn ? "on (click: off)" : "off (click: on)"}`}>
-                  <Card card={c} />
-                </button>
-              );
-            })}
-          </div>
-        ))}
       </div>
     </div>
   );
