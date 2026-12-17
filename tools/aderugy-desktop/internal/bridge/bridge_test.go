@@ -279,6 +279,25 @@ func TestDecisionLabelsAndPots(t *testing.T) {
 	}
 }
 
+// Node-locked decisions carry the count of locked combos (none: no field).
+func TestNodeLocked(t *testing.T) {
+	a := newTestApp(t, "REPLAY_LOCKED", "r:0:b45:c:2c,r:0:b45:c:2c:b495")
+	rec, body := get(t, a, "/api/node?"+q(saveRel, "r:0:b45:c:2c"))
+	if rec.Code != 200 {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+	}
+	if n := body["node"].(map[string]any); n["locked"] != 1326.0 {
+		t.Errorf("node locked = %v", n["locked"])
+	}
+	for _, k := range body["children"].([]any) {
+		c := k.(map[string]any)
+		want := c["id"] == "r:0:b45:c:2c:b495"
+		if got := c["locked"] != nil; got != want {
+			t.Errorf("child %v locked = %v", c["id"], c["locked"])
+		}
+	}
+}
+
 func toStrings(v any) []string {
 	var out []string
 	for _, x := range v.([]any) {

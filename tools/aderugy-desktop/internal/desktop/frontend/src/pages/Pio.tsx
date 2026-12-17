@@ -233,6 +233,19 @@ function SearchIcon() {
   );
 }
 
+function LockIcon({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 16 16" className={cx("size-3 shrink-0", className)} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden>
+      <rect x="3" y="7" width="10" height="7" rx="1.5" fill="currentColor" fillOpacity="0.25" />
+      <path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" />
+    </svg>
+  );
+}
+
+/** Tooltip words for a node-locked decision ("" when not locked). */
+const lockNote = (n: PioNode | undefined) =>
+  !n?.locked ? "" : n.locked >= 1326 ? "node-locked" : `node-locked (${n.locked} combos)`;
+
 /* ================================================================ save */
 
 type Ctx = {
@@ -776,6 +789,7 @@ function TreeBar({
     }
     if (c.kind === "end") return <span key={c.i} className="shrink-0 px-1.5 text-xs text-muted">Hand over</span>;
     const n = c.data.node;
+    const kidOf = (o: PioAction) => c.data.children.find((ch) => ch.id === o.childId);
     const k = c.options.findIndex((o) => o.childId === c.chosen);
     const opt = k >= 0 ? c.options[k] : null;
     return (
@@ -784,13 +798,14 @@ function TreeBar({
           type="button"
           onClick={() => select(c.i)}
           data-node={n.id}
-          title={`${name(n.player)} · ${behind(n)}bb behind`}
+          title={[`${name(n.player)}`, `${behind(n)}bb behind`, lockNote(n)].filter(Boolean).join(" · ")}
           className={cx(
-            "flex h-7 items-center rounded-md px-1.5 text-xs",
+            "flex h-7 items-center gap-1 rounded-md px-1.5 text-xs",
             isLast ? "bg-accent/15 font-semibold text-foreground" : "text-muted hover:bg-inset hover:text-foreground",
           )}
         >
           {name(n.player)}
+          {n.locked ? <LockIcon className="text-amber-500" /> : null}
         </button>
         {opt && !isLast && (
           <>
@@ -820,7 +835,7 @@ function TreeBar({
                 type="button"
                 onClick={() => ctx.go(o.childId)}
                 data-node={o.childId}
-                title={`${j + 1}`}
+                title={[`${j + 1}`, lockNote(kidOf(o)) && `next decision ${lockNote(kidOf(o))}`].filter(Boolean).join(" · ")}
                 className={cx(
                   "flex h-6 items-center gap-1 rounded px-1.5 text-xs font-semibold text-white [text-shadow:0_1px_2px_rgb(0_0_0/0.45)] hover:opacity-100",
                   o.childId === c.chosen ? "opacity-100 ring-2 ring-foreground/60" : "opacity-75",
@@ -829,6 +844,7 @@ function TreeBar({
               >
                 {o.label}
                 {sizeOf(o) && <span className="tabular-nums opacity-70">{sizeOf(o)}</span>}
+                {kidOf(o)?.locked ? <LockIcon className="opacity-80" /> : null}
               </button>
             ))}
           </span>
@@ -848,6 +864,7 @@ function TreeBar({
               >
                 <span className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ backgroundColor: c.colors[j] }} />
                 <span className="flex-1">{o.label}</span>
+                {kidOf(o)?.locked ? <LockIcon className="text-amber-500" /> : null}
                 {sizeOf(o) && <span className="tabular-nums text-muted">{sizeOf(o)}</span>}
               </button>
             ))}

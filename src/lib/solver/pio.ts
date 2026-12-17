@@ -40,6 +40,8 @@ export type PioNode = {
   flags: string[];
   /** False for nodes the save does not hold (rivers of a no_rivers save). */
   solved: boolean;
+  /** Combos node-locked at this decision (1326: the whole node); absent when not locked. */
+  locked?: number;
 };
 
 /** A vector from the bridge: null where the solver has no value. */

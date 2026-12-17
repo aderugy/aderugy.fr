@@ -170,6 +170,10 @@ for raw in sys.stdin:
         end = cmd.split(" ", 1)[1]; out("set_end_string ok!"); done(); continue
     if name in ("load_tree", "free_tree", "set_threads", "is_ready") or (name == "load_all_nodes" and cmd not in answers):
         out(name + " ok!"); done(); continue
+    if name == "show_locked_combos":
+        # REPLAY_LOCKED: node ids (comma-separated) node-locked in the fake.
+        locked = os.environ.get("REPLAY_LOCKED", "").split(",")
+        out(" ".join(["1" if cmd.split(" ", 1)[1] in locked else "0"] * 1326)); done(); continue
     if cmd in answers:
         out(*answers[cmd])
     elif synth and (a := synth_answer(cmd)) is not None:
