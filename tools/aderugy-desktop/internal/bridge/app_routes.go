@@ -29,6 +29,8 @@ import (
 //	POST /app/login         start signing in: opens the browser (or returns {url})
 //	POST /app/logout        sign out
 //	GET  /app/ranges        the user's ranges (poker_ranges rows, from aderugy.fr)
+//	GET  /app/prefs         the user's settings kept on the aderugy.fr account {palette}
+//	POST /app/prefs         {palette}: save them there
 func (a *App) AppHandler() http.Handler {
 	mux := http.NewServeMux()
 	a.apiRoutes(mux)
@@ -42,6 +44,8 @@ func (a *App) AppHandler() http.Handler {
 	mux.HandleFunc("POST /app/login", a.appLogin)
 	mux.HandleFunc("POST /app/logout", a.appLogout)
 	mux.HandleFunc("GET /app/ranges", a.appRanges)
+	mux.HandleFunc("GET /app/prefs", a.appPrefs)
+	mux.HandleFunc("POST /app/prefs", a.appSavePrefs)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t0 := time.Now()
 		sw := &statusWriter{ResponseWriter: w, status: 200}
@@ -252,6 +256,53 @@ func (a *App) appRanges(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	_, _ = w.Write(raw)
+}
+
+// Palettes for bets and raises (src/lib/solver/colors.ts ACTION_PALETTES).
+var actionPalettes = map[string]bool{"pio": true, "pastel": true, "vivid": true}
+
+// prefsBody: the account's settings the window uses, from user_metadata.
+type prefsBody struct {
+	Palette string `json:"palette,omitempty"`
+}
+
+func prefsOf(meta map[string]any) prefsBody {
+	p, _ := meta["poker_palette"].(string)
+	if !actionPalettes[p] {
+		p = ""
+	}
+	return prefsBody{Palette: p}
+}
+
+func (a *App) prefsErr(w http.ResponseWriter, err error) {
+	if errors.Is(err, account.ErrSignedOut) {
+		writeErr(w, http.StatusUnauthorized, "signed_out", "Not signed in to aderugy.fr")
+		return
+	}
+	writeErr(w, http.StatusBadGateway, "prefs", err.Error())
+}
+
+func (a *App) appPrefs(w http.ResponseWriter, r *http.Request) {
+	meta, err := a.acct.Prefs(r.Context())
+	if err != nil {
+		a.prefsErr(w, err)
+		return
+	}
+	writeJSON(w, 200, prefsOf(meta))
+}
+
+func (a *App) appSavePrefs(w http.ResponseWriter, r *http.Request) {
+	var body prefsBody
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<10)).Decode(&body); err != nil || !actionPalettes[body.Palette] {
+		writeErr(w, http.StatusBadRequest, "bad_json", `Expected {"palette": "pio"|"pastel"|"vivid"}`)
+		return
+	}
+	meta, err := a.acct.SetPrefs(r.Context(), map[string]any{"poker_palette": body.Palette})
+	if err != nil {
+		a.prefsErr(w, err)
+		return
+	}
+	writeJSON(w, 200, prefsOf(meta))
 }
 
 func firstNonEmpty(s ...string) string {

@@ -60,6 +60,23 @@ func fakeSupabase(t *testing.T) (*httptest.Server, *string, *atomic.Int32) {
 		}
 		_, _ = w.Write([]byte(`[{"name":"BB vs SB"}]`))
 	})
+	meta := map[string]any{"full_name": "A"}
+	mux.HandleFunc("/auth/v1/user", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer a2" || r.Header.Get("apikey") != "key" {
+			w.WriteHeader(401)
+			return
+		}
+		if r.Method == "PUT" {
+			var body struct {
+				Data map[string]any `json:"data"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			for k, v := range body.Data {
+				meta[k] = v
+			}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": "u1", "user_metadata": meta})
+	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return srv, challenge, refreshes
@@ -73,6 +90,9 @@ func TestSignInAndRest(t *testing.T) {
 
 	if _, err := a.Rest(ctx, "poker_ranges"); err != ErrSignedOut {
 		t.Fatalf("signed out: %v", err)
+	}
+	if _, err := a.Prefs(ctx); err != ErrSignedOut {
+		t.Fatalf("prefs signed out: %v", err)
 	}
 	if err := a.Callback(ctx, "good"); err == nil {
 		t.Fatal("a callback without a sign-in started must fail")
@@ -98,6 +118,14 @@ func TestSignInAndRest(t *testing.T) {
 	raw, err := a.Rest(ctx, "poker_ranges")
 	if err != nil || string(raw) != `[{"name":"BB vs SB"}]` || refreshes.Load() != 1 {
 		t.Fatalf("rest: %s %v (refreshes %d)", raw, err, refreshes.Load())
+	}
+
+	// Settings live in user_metadata; saving merges, keeping other keys.
+	if _, err := a.SetPrefs(ctx, map[string]any{"poker_palette": "pastel"}); err != nil {
+		t.Fatal(err)
+	}
+	if m, err := a.Prefs(ctx); err != nil || m["poker_palette"] != "pastel" || m["full_name"] != "A" {
+		t.Fatalf("prefs: %v %v", m, err)
 	}
 
 	// The session survives a restart.

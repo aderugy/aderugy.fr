@@ -304,3 +304,56 @@ func firstNonEmpty(s ...string) string {
 	}
 	return ""
 }
+
+// Prefs returns the signed-in user's settings: Supabase Auth's user_metadata
+// ({} when there are none). They follow the account, not the machine.
+func (a *Account) Prefs(ctx context.Context) (map[string]any, error) {
+	return a.authUser(ctx, "GET", nil)
+}
+
+// SetPrefs merges these keys into the user's user_metadata and returns all of it.
+func (a *Account) SetPrefs(ctx context.Context, prefs map[string]any) (map[string]any, error) {
+	return a.authUser(ctx, "PUT", map[string]any{"data": prefs})
+}
+
+func (a *Account) authUser(ctx context.Context, method string, body any) (map[string]any, error) {
+	tok, err := a.accessToken(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var rd io.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		rd = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, a.URL+"/auth/v1/user", rd)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("apikey", a.Key)
+	req.Header.Set("Authorization", "Bearer "+tok)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	res, err := a.HTTP.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("cannot reach aderugy.fr: %w", err)
+	}
+	defer res.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+	if res.StatusCode == http.StatusUnauthorized {
+		return nil, ErrSignedOut
+	}
+	var u struct {
+		Meta map[string]any `json:"user_metadata"`
+		Msg  string         `json:"msg"`
+	}
+	_ = json.Unmarshal(raw, &u)
+	if res.StatusCode != 200 {
+		return nil, fmt.Errorf("aderugy.fr answered %d: %s", res.StatusCode, firstNonEmpty(u.Msg, string(raw)))
+	}
+	if u.Meta == nil {
+		u.Meta = map[string]any{}
+	}
+	return u.Meta, nil
+}
