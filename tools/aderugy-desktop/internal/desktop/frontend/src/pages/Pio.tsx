@@ -1372,8 +1372,11 @@ function Decision({ ctx, node, pending = false }: { ctx: Ctx; node: PioNode; pen
   const [error, setError] = useNodeState<{ code: string; message: string } | null>(node.id, null);
   const [resolve, setResolve] = useNodeState(node.id, false);
   const [attempt, setAttempt] = useState(0);
-  // The action picked, by its label: kept on a node offering the same action (another card).
+  // The action hovered, by its label: kept on a node offering the same action (another card).
   const [isolated, setIsolated] = useState<{ i: number; label: string } | null>(null);
+  // The action clicked (a sizing filter), by its label: it outlives the node, like the other
+  // filters, and lapses only where no action has that label.
+  const [chosen, setChosen] = useState<string | null>(null);
   const [tab, setTabState] = useState<Tab>(() => load(STORE.tab, "strategy"));
   const [gridMode, setGridModeState] = useState<GridMode>(() => load(STORE.gridMode, "strategyEv"));
   const [modeMenu, setModeMenu] = useState(false);
@@ -1432,7 +1435,16 @@ function Decision({ ctx, node, pending = false }: { ctx: Ctx; node: PioNode; pen
   }, [data, tree.effectiveStack, seats]);
   // The node on screen: the last one read, until the next one is.
   const shown = data?.d.node ?? node;
-  const isolate = isolated && view?.pa[isolated.i]?.label === isolated.label ? isolated.i : null;
+  const hovered = isolated && view?.pa[isolated.i]?.label === isolated.label ? isolated.i : null;
+  const chosenAt = chosen != null && view ? view.pa.findIndex((a) => a.label === chosen) : -1;
+  const pinnedAction = chosenAt >= 0 ? chosenAt : null;
+  // Hover previews an action; with none hovered, the clicked one holds.
+  const isolate = hovered ?? pinnedAction;
+  const hardIsolate = hovered == null && pinnedAction != null;
+  const toggleChosen = (i: number) => {
+    const l = view?.pa[i]?.label;
+    if (l != null) setChosen(chosen === l ? null : l);
+  };
   const setIsolate = (i: number | null) => setIsolated(i != null && view?.pa[i] ? { i, label: view.pa[i].label } : null);
   const loading = pending || (!!data && data.id !== node.id);
 
@@ -1627,6 +1639,17 @@ function Decision({ ctx, node, pending = false }: { ctx: Ctx; node: PioNode; pen
                 <path d="M9 2.5h4.5V7M13.5 2.5 7.5 8.5M12 9.5v4H2.5V4h4" strokeLinecap="round" strokeLinejoin="round" />
               </svg>
             </button>
+            {pinnedAction != null && view && (
+              <button
+                type="button"
+                onClick={() => setChosen(null)}
+                title="Clear the action filter"
+                className="flex items-center gap-1 rounded-md bg-accent/15 px-2 py-0.5 text-[11px] font-medium text-accent hover:bg-accent/25"
+              >
+                <span className="size-2 rounded-full" style={{ backgroundColor: view.colors[pinnedAction] }} />
+                {view.pa[pinnedAction].label} ✕
+              </button>
+            )}
             {filtered && (
               <button
                 type="button"
@@ -1642,7 +1665,7 @@ function Decision({ ctx, node, pending = false }: { ctx: Ctx; node: PioNode; pen
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto p-3">
           {shownTab === "strategy" && (
-            <HandGrid view={view} agg={agg} isolate={isolate} focus={focus} onHover={setHover} onPin={(h) => {
+            <HandGrid view={view} agg={agg} isolate={isolate} hard={hardIsolate} focus={focus} onHover={setHover} onPin={(h) => {
               setPinned(pinned === h ? null : h);
               setSideTab("hands");
             }} mode={gridMode} />
@@ -1656,6 +1679,7 @@ function Decision({ ctx, node, pending = false }: { ctx: Ctx; node: PioNode; pen
               pass={pass}
               agg={agg}
               isolate={isolate}
+              hard={hardIsolate}
               focus={focus}
               onHover={setHover}
               graph={graph}
@@ -1668,7 +1692,17 @@ function Decision({ ctx, node, pending = false }: { ctx: Ctx; node: PioNode; pen
       {/* ------------------------------------------------ right: actions + tabs */}
       <aside className="flex w-[400px] shrink-0 flex-col border-l border-line xl:w-[440px]">
         <SpotInfo ctx={ctx} node={shown} actor={actor} view={view} pass={pass} />
-        <Actions view={view} actor={actor} name={name} isolate={isolate} onIsolate={setIsolate} onPick={pick} pass={pass} />
+        <Actions
+          view={view}
+          actor={actor}
+          name={name}
+          isolate={isolate}
+          pinned={pinnedAction}
+          onIsolate={setIsolate}
+          onChoose={toggleChosen}
+          onPick={pick}
+          pass={pass}
+        />
         <div className="flex h-9 shrink-0 items-end gap-1 border-y border-line px-3">
           {sideTabs.map((t) => (
             <button
@@ -1816,6 +1850,7 @@ function HandGrid({
   view,
   agg,
   isolate,
+  hard = false,
   focus,
   onHover,
   onPin,
@@ -1825,6 +1860,8 @@ function HandGrid({
   view: View;
   agg: Map<string, HandAgg>;
   isolate: number | null;
+  /** The isolated action is a filter (clicked), not a hover preview: other actions hidden. */
+  hard?: boolean;
   focus: string | null;
   onHover: (h: string | null) => void;
   onPin?: (h: string) => void;
@@ -1885,7 +1922,8 @@ function HandGrid({
                       key={i}
                       className="h-full"
                       style={{
-                        width: `${f}%`,
+                        // Filtered on an action: only its share, from the left.
+                        width: `${hard && isolate !== i ? 0 : f}%`,
                         backgroundColor: view.colors[i],
                         opacity: isolate == null || isolate === i ? 1 : 0.12,
                       }}
@@ -1993,7 +2031,9 @@ function Actions({
   actor,
   name,
   isolate,
+  pinned,
   onIsolate,
+  onChoose,
   onPick,
   pass,
 }: {
@@ -2001,7 +2041,9 @@ function Actions({
   actor: PioPlayer;
   name: (p: PioPlayer) => string;
   isolate: number | null;
+  pinned: number | null;
   onIsolate: (i: number | null) => void;
+  onChoose: (i: number) => void;
   onPick: (i: number) => void;
   pass: ((c: RangeCombo) => boolean) | null;
 }) {
@@ -2016,12 +2058,15 @@ function Actions({
             <button
               key={a.childId}
               type="button"
-              onClick={() => onPick(i)}
+              title={pinned === i ? "Click: clear the filter · Double-click: play it" : "Click: filter on it · Double-click: play it"}
+              onClick={() => onChoose(i)}
+              onDoubleClick={() => onPick(i)}
               onPointerEnter={() => onIsolate(i)}
               onPointerLeave={() => onIsolate(null)}
               className={cx(
-                "relative flex min-h-[92px] flex-col justify-between overflow-hidden rounded-md p-2 text-left text-white transition-transform",
-                isolate === i && "ring-2 ring-foreground",
+                "relative flex min-h-[92px] select-none flex-col justify-between overflow-hidden rounded-md p-2 text-left text-white transition",
+                pinned === i ? "ring-2 ring-foreground ring-offset-2 ring-offset-surface" : isolate === i && "ring-2 ring-foreground/60",
+                pinned != null && pinned !== i && isolate !== i && "opacity-45",
               )}
               style={{ backgroundColor: view.colors[i] }}
             >
@@ -2360,6 +2405,7 @@ function RangesTab({
   pass,
   agg,
   isolate,
+  hard,
   focus,
   onHover,
   graph,
@@ -2371,6 +2417,7 @@ function RangesTab({
   pass: ((c: RangeCombo) => boolean) | null;
   agg: Map<string, HandAgg>;
   isolate: number | null;
+  hard?: boolean;
   focus: string | null;
   onHover: (h: string | null) => void;
   graph: { stats: StrategyStats | null; note: string | null };
@@ -2420,7 +2467,7 @@ function RangesTab({
         <p className="mb-1 text-xs font-semibold">
           {name(actor)}
         </p>
-        <HandGrid view={view} agg={agg} isolate={isolate} focus={focus} onHover={onHover} mode="strategy" compact />
+        <HandGrid view={view} agg={agg} isolate={isolate} hard={hard} focus={focus} onHover={onHover} mode="strategy" compact />
       </div>
       <div className="space-y-3 pt-6 text-[11px] tabular-nums">
         {pairs.map((p) => {
