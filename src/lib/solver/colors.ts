@@ -1,7 +1,9 @@
 /**
  * Action colours for strategies, matching the solver palette: fold is always
- * blue, check/call always green, and bets/raises run along a red ramp where
- * the bigger the sizing, the darker the colour. Pure functions only.
+ * blue, check/call always green, and bets/raises run along a warm ramp where
+ * the bigger the sizing, the darker the colour. The ramp moves in hue as well
+ * as lightness (wine → red → orange → sand) so neighbouring sizings stay easy
+ * to tell apart, even as small dots or thin bar segments. Pure functions only.
  */
 
 import type { ActionKind, StrategyAction } from "./types";
@@ -10,7 +12,7 @@ export const FOLD_COLOR = "#6da2c0";
 export const PASSIVE_COLOR = "#8fbc8b"; // check / call
 
 /** Bet ramp, largest (darkest) → smallest (lightest). */
-export const BET_RAMP = ["#a95041", "#c16d59", "#d6846b", "#e9967a"];
+export const BET_RAMP = ["#8e2443", "#d2453a", "#ec8a3c", "#ebbd5a"];
 
 /** Swatches offered by the manual colour pickers. */
 export const ACTION_SWATCHES = [...BET_RAMP, PASSIVE_COLOR, FOLD_COLOR];
