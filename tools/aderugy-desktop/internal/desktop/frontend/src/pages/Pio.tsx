@@ -1667,8 +1667,8 @@ function Decision({ ctx, node, pending = false }: { ctx: Ctx; node: PioNode; pen
 
       {/* ------------------------------------------------ right: actions + tabs */}
       <aside className="flex w-[400px] shrink-0 flex-col border-l border-line xl:w-[440px]">
-        <SpotInfo ctx={ctx} node={shown} actor={actor} view={view} />
-        <Actions view={view} actor={actor} name={name} isolate={isolate} onIsolate={setIsolate} onPick={pick} />
+        <SpotInfo ctx={ctx} node={shown} actor={actor} view={view} pass={pass} />
+        <Actions view={view} actor={actor} name={name} isolate={isolate} onIsolate={setIsolate} onPick={pick} pass={pass} />
         <div className="flex h-9 shrink-0 items-end gap-1 border-y border-line px-3">
           {sideTabs.map((t) => (
             <button
@@ -1711,6 +1711,103 @@ function Decision({ ctx, node, pending = false }: { ctx: Ctx; node: PioNode; pen
       </aside>
     </div>
   );
+}
+
+/* ------------------------------------------------- totals under a filter */
+
+type Side = { combos: number; eq: number | null; ev: number | null; buckets: number[] };
+
+/**
+ * One range cut by the filters (hand groups, suits): combos, mean equity and EV,
+ * equity buckets. With no filter the solver's own totals are kept; with one,
+ * means are weighted by reach.
+ */
+function rangeSide(
+  range: RangeCombo[],
+  ps: NonNullable<StrategyStats["players"][PioPlayer]> | undefined,
+  ev: Record<string, number> | undefined,
+  pass: ((c: RangeCombo) => boolean) | null,
+): Side {
+  const kept = pass ? range.filter(pass) : range;
+  let n = 0;
+  let eqS = 0;
+  let eqW = 0;
+  let evS = 0;
+  let evW = 0;
+  const buckets = [0, 0, 0, 0];
+  for (const c of kept) {
+    if (c.reach <= 0) continue;
+    n += c.reach;
+    const e = ps?.equity[c.combo];
+    if (e != null) {
+      eqS += e * c.reach;
+      eqW += c.reach;
+      buckets[e >= 75 ? 0 : e >= 50 ? 1 : e >= 25 ? 2 : 3] += c.reach;
+    }
+    const v = ev?.[c.combo];
+    if (v != null) {
+      evS += v * c.reach;
+      evW += c.reach;
+    }
+  }
+  return {
+    combos: n,
+    eq: !pass ? (ps?.equityTotal ?? null) : eqW > 0 ? eqS / eqW : null,
+    ev: !pass ? (ps?.evTotal ?? null) : evW > 0 ? evS / evW : null,
+    buckets: buckets.map((x) => (eqW > 0 ? (x / eqW) * 100 : 0)),
+  };
+}
+
+/** Both players' totals under the filters. */
+function rangeTotals(view: View, actor: PioPlayer, villain: PioPlayer, pass: ((c: RangeCombo) => boolean) | null) {
+  const as = view.stats?.players[actor];
+  const vs = view.stats?.players[villain];
+  return {
+    actor: rangeSide(view.range, as, as?.ev ?? view.stats?.ev?.node, pass),
+    villain: vs
+      ? rangeSide(
+          Object.entries(vs.range).map(([combo, reach]) => ({ combo, hand: comboToHandSafe(combo), reach, strategy: [100] })),
+          vs,
+          vs.ev,
+          pass,
+        )
+      : null,
+  };
+}
+
+/**
+ * The actions' global numbers for the combos that pass the filters: how often
+ * each is taken (% of the kept range, by reach), the combos taking it, and its
+ * mean EV over those combos. With no filter, the solver's own totals.
+ */
+function actionTotals(view: View, pass: ((c: RangeCombo) => boolean) | null) {
+  if (!pass) {
+    const total = view.range.reduce((a, c) => a + c.reach, 0);
+    return { freqs: view.freqs, total, evs: view.stats?.ev?.actionTotals ?? null };
+  }
+  const w = new Array(view.len).fill(0);
+  const evS = new Array(view.len).fill(0);
+  const evW = new Array(view.len).fill(0);
+  let total = 0;
+  for (const c of view.range) {
+    if (c.reach <= 0 || !pass(c)) continue;
+    total += c.reach;
+    const evs = view.stats?.ev?.actions[c.combo];
+    for (let i = 0; i < view.len; i++) {
+      const x = c.reach * ((c.strategy[i] ?? 0) / 100);
+      w[i] += x;
+      const e = evs?.[i];
+      if (e != null && x > 0) {
+        evS[i] += e * x;
+        evW[i] += x;
+      }
+    }
+  }
+  return {
+    freqs: w.map((x) => (total > 0 ? (x / total) * 100 : 0)),
+    total,
+    evs: view.stats?.ev ? evS.map((x, i) => (evW[i] > 0 ? x / evW[i] : null)) : null,
+  };
 }
 
 /* ---------------------------------------------------------------- grid */
@@ -1831,16 +1928,32 @@ function evHeat(t: number): string {
 
 /* ----------------------------------------------------------- spot info */
 
-function SpotInfo({ ctx, node, actor, view }: { ctx: Ctx; node: PioNode; actor: PioPlayer; view: View }) {
+function SpotInfo({
+  ctx,
+  node,
+  actor,
+  view,
+  pass,
+}: {
+  ctx: Ctx;
+  node: PioNode;
+  actor: PioPlayer;
+  view: View;
+  pass: ((c: RangeCombo) => boolean) | null;
+}) {
   const { tree, name } = ctx;
   const potBb = view.potBb;
   const mine = actor === "OOP" ? node.pot.oop : node.pot.ip;
   const theirs = actor === "OOP" ? node.pot.ip : node.pot.oop;
   const behind = (p: PioPlayer) => bb(tree.effectiveStack - (p === "OOP" ? node.pot.oop : node.pot.ip));
   const call = Math.max(0, theirs - mine) / CHIPS_PER_BB;
-  const st = view.stats;
-  const eq = (p: PioPlayer) => st?.players[p]?.equityTotal;
-  const ev = (p: PioPlayer) => st?.players[p]?.evTotal;
+  // Both ranges cut by the filters, like the Ranges tab's centre stats.
+  const totals = useMemo(() => {
+    const t = rangeTotals(view, actor, actor === "OOP" ? "IP" : "OOP", pass);
+    return { [actor]: t.actor, [actor === "OOP" ? "IP" : "OOP"]: t.villain } as Record<PioPlayer, Side | null>;
+  }, [view, actor, pass]);
+  const eq = (p: PioPlayer) => totals[p]?.eq;
+  const ev = (p: PioPlayer) => totals[p]?.ev;
   return (
     <div className="flex shrink-0 items-center gap-2 border-b border-line px-3 py-2">
       {(["OOP", "IP"] as PioPlayer[]).map((p) => (
@@ -1882,6 +1995,7 @@ function Actions({
   isolate,
   onIsolate,
   onPick,
+  pass,
 }: {
   view: View;
   actor: PioPlayer;
@@ -1889,14 +2003,15 @@ function Actions({
   isolate: number | null;
   onIsolate: (i: number | null) => void;
   onPick: (i: number) => void;
+  pass: ((c: RangeCombo) => boolean) | null;
 }) {
-  const total = view.range.reduce((a, c) => a + c.reach, 0);
-  const evs = view.stats?.ev?.actionTotals ?? null;
+  // Global frequencies, combos and EVs of the combos the filters keep.
+  const { freqs, total, evs } = useMemo(() => actionTotals(view, pass), [view, pass]);
   return (
     <div className="shrink-0 p-3">
       <div className="grid gap-1.5" style={{ gridTemplateColumns: `repeat(${Math.min(view.pa.length, 4)}, minmax(0, 1fr))` }}>
         {view.pa.map((a, i) => {
-          const f = view.freqs[i] ?? 0;
+          const f = freqs[i] ?? 0;
           return (
             <button
               key={a.childId}
@@ -1930,7 +2045,7 @@ function Actions({
       </div>
       <div className="mt-1.5 flex h-2 overflow-hidden rounded-full">
         {view.pa.map((a, i) => (
-          <span key={a.childId} style={{ width: `${view.freqs[i] ?? 0}%`, backgroundColor: view.colors[i] }} />
+          <span key={a.childId} style={{ width: `${freqs[i] ?? 0}%`, backgroundColor: view.colors[i] }} />
         ))}
       </div>
     </div>
@@ -2287,48 +2402,8 @@ function RangesTab({
     }
     return { agg: a };
   }, [view, villain, pass]);
-  // Centre stats: both ranges cut by the filters (hand groups, suits). With no
-  // filter the solver's own totals are kept; with one, means are weighted by reach.
-  const side = (range: RangeCombo[], ps: NonNullable<StrategyStats["players"][PioPlayer]> | undefined, ev: Record<string, number> | undefined) => {
-    const kept = pass ? range.filter(pass) : range;
-    let n = 0;
-    let eqS = 0;
-    let eqW = 0;
-    let evS = 0;
-    let evW = 0;
-    const buckets = [0, 0, 0, 0];
-    for (const c of kept) {
-      if (c.reach <= 0) continue;
-      n += c.reach;
-      const e = ps?.equity[c.combo];
-      if (e != null) {
-        eqS += e * c.reach;
-        eqW += c.reach;
-        buckets[e >= 75 ? 0 : e >= 50 ? 1 : e >= 25 ? 2 : 3] += c.reach;
-      }
-      const v = ev?.[c.combo];
-      if (v != null) {
-        evS += v * c.reach;
-        evW += c.reach;
-      }
-    }
-    return {
-      combos: n,
-      eq: !pass ? (ps?.equityTotal ?? null) : eqW > 0 ? eqS / eqW : null,
-      ev: !pass ? (ps?.evTotal ?? null) : evW > 0 ? evS / evW : null,
-      buckets: buckets.map((x) => (eqW > 0 ? (x / eqW) * 100 : 0)),
-    };
-  };
-  const as = view.stats?.players[actor];
-  const vs = view.stats?.players[villain];
-  const sa = side(view.range, as, as?.ev ?? view.stats?.ev?.node);
-  const sv = vs
-    ? side(
-        Object.entries(vs.range).map(([combo, reach]) => ({ combo, hand: comboToHandSafe(combo), reach, strategy: [100] })),
-        vs,
-        vs.ev,
-      )
-    : null;
+  // Centre stats: both ranges cut by the filters (hand groups, suits).
+  const { actor: sa, villain: sv } = rangeTotals(view, actor, villain, pass);
   const pairs: { label: string; a: number | null; b: number | null; fmt: (x: number) => string }[] = [
     { label: "Combos", a: sa.combos, b: sv?.combos ?? null, fmt: (x) => x.toFixed(1) },
     { label: "Equity", a: sa.eq, b: sv?.eq ?? null, fmt: (x) => `${x.toFixed(1)}%` },
