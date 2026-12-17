@@ -513,6 +513,9 @@ type NodeInfo struct {
 	// Solved is false for nodes the save does not hold (rivers of a no_rivers
 	// save): the solver would re-solve them on the fly.
 	Solved bool `json:"solved"`
+	// Locked: combos whose strategy is node-locked at this decision (1326 for
+	// a whole-node lock_node, fewer for combo_lock_node); 0 when not locked.
+	Locked int `json:"locked,omitempty"`
 }
 
 func nodeInfo(n upi.Node) NodeInfo {
@@ -561,7 +564,38 @@ func (s *Session) Node(id string) (NodeInfo, error) {
 		return NodeInfo{}, fmt.Errorf("unexpected show_node output: %q", lines)
 	}
 	ni := nodeInfo(n)
-	return ni, s.checkSolved(&ni)
+	if err := s.checkSolved(&ni); err != nil {
+		return ni, err
+	}
+	s.checkLocked(&ni)
+	return ni, nil
+}
+
+// checkLocked counts the node-locked combos of a decision. Best effort: a
+// node the solver can't answer for (one the save doesn't hold) reads as not
+// locked rather than failing the whole request.
+func (s *Session) checkLocked(ni *NodeInfo) {
+	if ni.Player == "" || !ni.Solved {
+		return
+	}
+	lines, err := s.Raw("show_locked_combos " + ni.ID)
+	if err != nil {
+		return
+	}
+	ni.Locked = countLocked(lines)
+}
+
+// countLocked reads show_locked_combos (1326 numbers, 1 = locked).
+func countLocked(lines []string) int {
+	n := 0
+	for _, l := range lines {
+		for _, f := range strings.Fields(l) {
+			if v, err := strconv.ParseFloat(f, 64); err == nil && v > 0 {
+				n++
+			}
+		}
+	}
+	return n
 }
 
 // checkSolved: a decision is "not in the save" exactly when the card above
@@ -621,6 +655,7 @@ func (s *Session) Children(id string) ([]NodeInfo, error) {
 		if err := s.checkSolved(&ni); err != nil {
 			return nil, err
 		}
+		s.checkLocked(&ni)
 		out = append(out, ni)
 	}
 	if out == nil {

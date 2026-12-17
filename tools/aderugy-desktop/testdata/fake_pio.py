@@ -5,6 +5,7 @@ import os, sys, random
 CRASH_ON = os.environ.get("FAKE_CRASH_ON", "")            # command that always kills the fake
 CRASH_FAST_ON = os.environ.get("FAKE_CRASH_FAST_ON", "")  # command that kills it on a fast-loaded tree
 loaded = ""
+locked = set()
 BOARD = ["8h", "5d", "3d"]
 DECK = [r + s for s in "cdhs" for r in "23456789TJQKA" if r + s not in BOARD]
 END = None
@@ -61,6 +62,9 @@ for raw in sys.stdin:
         a = analyse(arg)
         if not a["type"].endswith("_DEC") or a.get("flags"): out("ERROR: not a solved decision node")
         else: out(*[floats() for _ in a["kids"]])
+    elif cmd == "lock_node": locked.add(arg); out("lock_node ok!")
+    elif cmd == "unlock_node": locked.discard(arg); out("unlock_node ok!")
+    elif cmd == "show_locked_combos": out(" ".join(["1" if arg in locked else "0"] * 1326))
     elif cmd in ("show_range",): out(floats())
     elif cmd == "calc_ev": out(floats(), floats())
     elif cmd == "calc_eq_node": out(floats(), floats(), "0.5")
