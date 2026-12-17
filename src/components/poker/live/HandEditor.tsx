@@ -18,7 +18,7 @@ import {
   type PlayResult,
 } from "@/lib/live/hand";
 import { bestScore, categoryName, showdownWinners } from "@/lib/live/eval";
-import { BET_RAMP, colorForKind, FOLD_COLOR, PASSIVE_COLOR } from "@/lib/solver/colors";
+import { betRamp, colorForKind, FOLD_COLOR, PASSIVE_COLOR } from "@/lib/solver/colors";
 import {
   BOARD_SIZE,
   STREET_LABELS,
@@ -753,7 +753,7 @@ function ActionBar({
         >
           Call{o.canCall ? ` ${fmtChips(o.callAmount)}` : ""}
         </button>
-        <button type="button" onClick={allIn} className="h-12 rounded-lg border text-sm font-semibold" style={tint(BET_RAMP[0])}>
+        <button type="button" onClick={allIn} className="h-12 rounded-lg border text-sm font-semibold" style={tint(betRamp()[0])}>
           All-in{shoveTo !== null && o.aggressive ? ` ${fmtChips(shoveTo)}` : ""}
         </button>
       </div>

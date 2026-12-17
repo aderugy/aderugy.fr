@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ACTION_SWATCHES, recolorActions } from "@/lib/solver/colors";
+import { actionSwatches, recolorActions } from "@/lib/solver/colors";
 import { eventHitsElement } from "@/lib/dom";
 import { GRID_HANDS, RANKS, comboBlocked, handCombos } from "@/lib/solver/cards";
 import {
@@ -408,7 +408,7 @@ function ActionEditor({
       <div>
         <span className="text-xs text-muted">Colour</span>
         <div className="mt-1 flex flex-wrap gap-1">
-          {ACTION_SWATCHES.map((color) => (
+          {actionSwatches().map((color) => (
             <button
               key={color}
               type="button"

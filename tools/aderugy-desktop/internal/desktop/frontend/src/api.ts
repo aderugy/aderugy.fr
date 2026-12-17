@@ -74,6 +74,9 @@ export const api = {
   /** Opens the browser on the sign-in page; Settings polls account() after. */
   login: () => req<{ url: string; opened: boolean }>("POST", "/app/login"),
   logout: () => req<{ signedIn: boolean }>("POST", "/app/logout"),
+  /** Settings kept on the aderugy.fr account (throws when signed out). */
+  prefs: () => req<{ palette?: string }>("GET", "/app/prefs"),
+  savePrefs: (p: { palette: string }) => req<{ palette?: string }>("POST", "/app/prefs", p),
   /** PT4's hand tags. */
   handTags: () => req<{ tags: HandTag[] }>("GET", "/pt4/hand-tags"),
   /** PT4 cash hands with exactly these cards (PT4 numbers) within ±hours of at (wall time), nearest first. */

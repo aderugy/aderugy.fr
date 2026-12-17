@@ -18,7 +18,7 @@
  */
 
 import { GRID_HANDS, RANKS, handShape } from "@/lib/solver/cards";
-import { BET_RAMP, FOLD_COLOR, PASSIVE_COLOR } from "@/lib/solver/colors";
+import { betRamp, FOLD_COLOR, PASSIVE_COLOR } from "@/lib/solver/colors";
 
 export const POSITIONS = ["UTG", "UTG1", "UTG2", "LJ", "HJ", "CO", "BTN", "SB", "BB"] as const;
 
@@ -63,14 +63,11 @@ const DECISIONS: Record<string, { decision: string; action: string; order: numbe
  * The app-wide solver palette (lib/solver/colors): call green, fold blue, and
  * each raise level on the red ramp — the bigger the raise, the darker.
  */
-const COLORS: Record<string, string> = {
-  call: PASSIVE_COLOR,
-  raise: BET_RAMP[3],
-  "3bet": BET_RAMP[2],
-  "4bet": BET_RAMP[1],
-  "5bet": BET_RAMP[0],
-};
-const FALLBACK = BET_RAMP[1];
+function actionColor(action: string): string {
+  const ramp = betRamp();
+  const colors: Record<string, string> = { call: PASSIVE_COLOR, raise: ramp[3], "3bet": ramp[2], "4bet": ramp[1], "5bet": ramp[0] };
+  return colors[action] ?? ramp[1];
+}
 
 export const COMBOS: Record<string, number> = { pair: 6, suited: 4, offsuit: 12 };
 export const handCount = (hand: string) => COMBOS[handShape(hand)];
@@ -90,7 +87,7 @@ export function buildBook(rows: RangeRow[]): RangeBook {
     }
     c.actions.push({
       name: d.action,
-      color: COLORS[d.action] ?? FALLBACK,
+      color: actionColor(d.action),
       hands: parseRange(r.range),
     });
   }

@@ -1,6 +1,8 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { api, type AppConfig, type BridgeStatus, type Config } from "../api";
 import { STATE_COLORS, STATE_LABELS } from "../BridgeDot";
+import { ACTION_PALETTES, FOLD_COLOR, PASSIVE_COLOR, type ActionPaletteId } from "@/lib/solver/colors";
+import { choosePalette, currentPalette } from "../palette";
 
 const UPDATE_LABELS: Record<string, string> = {
   dev: "Local build — updates are off",
@@ -196,6 +198,11 @@ export function SettingsPage({ active }: { active: boolean }) {
                   </div>
                 )}
               </Card>
+
+              <PaletteCard
+                signedIn={!!account?.signedIn}
+                onError={(text) => setFlash({ ok: false, text: "Colours not saved: " + text })}
+              />
 
               <Card
                 title="PioSOLVER"
@@ -455,6 +462,55 @@ function Card({ title, right, children }: { title: string; right?: ReactNode; ch
       </div>
       <div className="p-4">{children}</div>
     </section>
+  );
+}
+
+/** Bet/raise colours: one row per palette, largest sizing on the left. */
+function PaletteCard({ signedIn, onError }: { signedIn: boolean; onError: (text: string) => void }) {
+  const [busy, setBusy] = useState<ActionPaletteId | null>(null);
+  const current = currentPalette();
+  const pick = async (id: ActionPaletteId) => {
+    if (id === current || busy) return;
+    setBusy(id);
+    const err = await choosePalette(id, signedIn);
+    if (err) {
+      setBusy(null);
+      onError(err);
+    }
+  };
+  return (
+    <Card
+      title="Action colours"
+      right={<span className="text-xs text-muted">{signedIn ? "Saved on your account" : "This computer only"}</span>}
+    >
+      <div className="grid gap-2 sm:grid-cols-3">
+        {(Object.keys(ACTION_PALETTES) as ActionPaletteId[]).map((id) => {
+          const p = ACTION_PALETTES[id];
+          const on = id === current;
+          return (
+            <button
+              key={id}
+              type="button"
+              onClick={() => pick(id)}
+              aria-pressed={on}
+              title={on ? "In use" : "Use these colours (the window reloads)"}
+              className={[
+                "rounded-lg border px-2.5 py-2 text-left text-sm",
+                on ? "border-accent ring-1 ring-accent" : "border-line hover:bg-inset",
+              ].join(" ")}
+            >
+              <span className="mb-1.5 flex h-4 overflow-hidden rounded-[3px]">
+                {[...p.ramp, PASSIVE_COLOR, FOLD_COLOR].map((c) => (
+                  <span key={c} className="flex-1" style={{ backgroundColor: c }} />
+                ))}
+              </span>
+              {p.label}
+              {busy === id && <span className="ml-1 text-xs text-muted">…</span>}
+            </button>
+          );
+        })}
+      </div>
+    </Card>
   );
 }
 

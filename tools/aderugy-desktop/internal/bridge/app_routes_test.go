@@ -71,6 +71,12 @@ func TestAppHandlerSignedOut(t *testing.T) {
 	if code, body = appDo(t, a, "GET", "/app/ranges", ""); code != 401 || body["error"] != "signed_out" {
 		t.Fatalf("ranges signed out: %d %v", code, body)
 	}
+	if code, body = appDo(t, a, "GET", "/app/prefs", ""); code != 401 || body["error"] != "signed_out" {
+		t.Fatalf("prefs signed out: %d %v", code, body)
+	}
+	if code, _ = appDo(t, a, "POST", "/app/prefs", `{"palette":"neon"}`); code != 400 {
+		t.Fatalf("unknown palette accepted: %d", code)
+	}
 	opened := ""
 	a.SetOpener(func(u string) error { opened = u; return nil })
 	code, body = appDo(t, a, "POST", "/app/login", "")
