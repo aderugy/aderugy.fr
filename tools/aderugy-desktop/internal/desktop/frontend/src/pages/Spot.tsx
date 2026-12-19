@@ -29,7 +29,8 @@ import {
   ROW_ORDER,
   rowLabel,
   rowOf,
-  sampleSpot,
+  emptySpot,
+  ready,
   splitFor,
   spotName,
   type Spot,
@@ -116,7 +117,7 @@ const suitKey = (combo: string) => {
 export function SpotPage({ active = true }: { active?: boolean }) {
   const [spot, setSpotRaw] = useState<Spot>(() => {
     const s = load<Spot | null>(KEY, null);
-    return s && s.nodes && s.root ? { ...s, id: s.id ?? newUuid() } : sampleSpot();
+    return s && s.nodes && s.root ? { ...s, id: s.id ?? newUuid() } : emptySpot();
   });
   const [path, setPath] = useState<string[]>([]);
   const [mode, setMode] = useState<"range" | "tree">("tree");
@@ -276,6 +277,8 @@ export function SpotPage({ active = true }: { active?: boolean }) {
         <div className="min-w-0 flex-1 overflow-hidden">
           {mode === "range" ? (
             <RangeScreen e={e} display={display} suits={suits} onSuits={setSuits} onRange={setRange} />
+          ) : !ready(spot) ? (
+            <Setup spot={spot} onBoard={setBoard} onHand={(hero) => setSpot({ ...spot, hero })} />
           ) : cur.node.type === "card" ? (
             <div className="p-4">
               <div className="mb-2 text-[13px] font-semibold">{STREET[cur.state.board.length + 1]}: pick the card</div>
@@ -300,6 +303,27 @@ export function SpotPage({ active = true }: { active?: boolean }) {
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+/** Before the tree: the flop and hero's hand, picked here (or from the line bar). */
+function Setup({ spot, onBoard, onHand }: { spot: Spot; onBoard: (cards: string[]) => void; onHand: (combo: string) => void }) {
+  const hero = [spot.hero.slice(0, 2), spot.hero.slice(2, 4)].filter(Boolean);
+  return (
+    <div className="flex flex-wrap gap-8 p-6">
+      {spot.board.length < 3 && (
+        <div>
+          <div className="mb-2 text-[13px] font-semibold">Flop</div>
+          <CardPicker count={3} value={spot.board} dead={hero} title="Pick 3 cards" onDone={onBoard} big />
+        </div>
+      )}
+      {!spot.hero && (
+        <div>
+          <div className="mb-2 text-[13px] font-semibold">Hero's hand</div>
+          <CardPicker count={2} value={hero} dead={spot.board} title="Pick 2 cards" onDone={(c) => onHand(c.join(""))} big />
+        </div>
+      )}
     </div>
   );
 }
@@ -368,42 +392,51 @@ function LineBar({
   const close = () => setMenu(null);
   const toggle = (id: string) => setMenu(menu === id ? null : id);
   const last = steps.length - 1;
-  const hero = [e.spot.hero.slice(0, 2), e.spot.hero.slice(2, 4)];
+  const hero = [e.spot.hero.slice(0, 2), e.spot.hero.slice(2, 4)].filter(Boolean);
   const rangeCombos = sum(Float64Array.from(e.combos, (c) => c.w));
   return (
     <div className="relative flex h-10 shrink-0 items-center gap-1 border-b border-line bg-surface px-3 text-[12px]">
       {saves}
       <span className="mx-1 h-5 w-px bg-line" />
-      <span className="relative">
-        <button type="button" onClick={() => toggle("board")} className="flex items-center gap-0.5 rounded-md px-1 py-1 hover:bg-inset" title="Flop: click to change">
-          {e.spot.board.map((c) => (
-            <Card key={c} card={c} />
-          ))}
-        </button>
-        <Pop open={menu === "board"} onClose={close} className="left-0">
-          <CardPicker count={3} value={e.spot.board} dead={hero} title="Flop" onDone={(cards) => (close(), onBoard(cards))} />
-        </Pop>
-      </span>
-      <span className="relative">
-        <button type="button" onClick={() => toggle("hand")} className="rounded-md px-1.5 py-1 hover:bg-inset" title="Hero's hand: click to change">
-          <Combo combo={e.spot.hero} />
-        </button>
-        <Pop open={menu === "hand"} onClose={close} className="left-0">
-          <CardPicker count={2} value={hero} dead={e.spot.board} title="Hero's hand" onDone={(cards) => (close(), onHand(cards.join("")))} />
-        </Pop>
-      </span>
       <button
         type="button"
         onClick={onRange}
-        className={cx("ml-1 flex items-center gap-1.5 rounded px-1.5 py-0.5 font-medium text-[#1a1a19]", mode === "range" ? "ring-2 ring-foreground/70" : "opacity-80 hover:opacity-100")}
+        className={cx("flex items-center gap-1.5 rounded px-1.5 py-0.5 font-medium text-[#1a1a19]", mode === "range" ? "ring-2 ring-foreground/70" : "opacity-80 hover:opacity-100")}
         style={{ backgroundColor: PREFLOP_COLOR }}
         title={`Villain's range${e.spot.rangeName ? `: ${e.spot.rangeName}` : ""}`}
       >
         Range
         <span className="tabular-nums opacity-70">{fmt(rangeCombos, 0)}</span>
       </button>
+      <span className="text-muted/60">›</span>
+      <span className="relative">
+        <button
+          type="button"
+          onClick={() => toggle("board")}
+          className={cx("flex items-center gap-0.5 rounded-md px-1 py-1", e.spot.board.length ? "hover:bg-inset" : "font-semibold text-accent hover:bg-accent/10")}
+          title="Flop: click to pick it"
+        >
+          {e.spot.board.length ? e.spot.board.map((c) => <Card key={c} card={c} />) : "Flop ?"}
+        </button>
+        <Pop open={menu === "board"} onClose={close} className="left-0">
+          <CardPicker count={3} value={e.spot.board} dead={hero} title="Flop" onDone={(cards) => (close(), onBoard(cards))} />
+        </Pop>
+      </span>
+      <span className="relative">
+        <button
+          type="button"
+          onClick={() => toggle("hand")}
+          className={cx("rounded-md px-1.5 py-1", e.spot.hero ? "hover:bg-inset" : "font-semibold text-accent hover:bg-accent/10")}
+          title="Hero's hand: click to pick it"
+        >
+          {e.spot.hero ? <Combo combo={e.spot.hero} /> : "Hand ?"}
+        </button>
+        <Pop open={menu === "hand"} onClose={close} className="left-0">
+          <CardPicker count={2} value={hero} dead={e.spot.board} title="Hero's hand" onDone={(cards) => (close(), onHand(cards.join("")))} />
+        </Pop>
+      </span>
 
-      {steps.map((s, k) => {
+      {ready(e.spot) && steps.map((s, k) => {
         if (s.node.type === "card") {
           const node = s.node;
           return (
@@ -502,7 +535,7 @@ function LineBar({
 }
 
 /** Pick `count` cards (flop, hero's hand): click them in turn; done when there are enough. */
-function CardPicker({ count, value, dead, title, onDone }: { count: number; value: string[]; dead: string[]; title: string; onDone: (cards: string[]) => void }) {
+function CardPicker({ count, value, dead, title, onDone, big = false }: { count: number; value: string[]; dead: string[]; title: string; onDone: (cards: string[]) => void; big?: boolean }) {
   const [sel, setSel] = useState<string[]>([]);
   const deadSet = new Set(dead);
   const click = (c: string) => {
@@ -522,7 +555,7 @@ function CardPicker({ count, value, dead, title, onDone }: { count: number; valu
           ))}
         </span>
       </div>
-      <div className="inline-grid gap-0.5" style={{ gridTemplateColumns: "repeat(13, 28px)" }}>
+      <div className="inline-grid gap-0.5" style={{ gridTemplateColumns: `repeat(13, ${big ? 36 : 28}px)` }}>
         {"shdc".split("").map((s) =>
           "AKQJT98765432".split("").map((r) => {
             const c = `${r}${s}`;
@@ -536,7 +569,7 @@ function CardPicker({ count, value, dead, title, onDone }: { count: number; valu
                 onClick={() => click(c)}
                 className={cx("flex justify-center rounded py-0.5", on ? "bg-accent/30 ring-2 ring-accent" : off ? "opacity-15" : value.includes(c) && !sel.length ? "ring-1 ring-foreground/40" : "hover:bg-inset")}
               >
-                <Card card={c} />
+                <Card card={c} big={big} />
               </button>
             );
           }),
@@ -571,7 +604,7 @@ function FolderIcon() {
  * The study's name and where it is kept; the menu lists the saved studies
  * (open, delete), renames this one and starts a new one. Saving is automatic.
  */
-function SavesMenu({ spot, save, onOpen, onRename }: { spot: Spot; save: SaveState; onOpen: (s: Spot) => void; onRename: (name: string) => void }) {
+function SavesMenu({ spot, save, onOpen, onRename }: { spot: Spot; save: SaveState; onOpen: (s: Spot, mode?: "range" | "tree") => void; onRename: (name: string) => void }) {
   const [open, setOpen] = useState(false);
   const [list, setList] = useState<SpotRow[] | "signed_out" | null>(null);
   const [err, setErr] = useState("");
@@ -600,7 +633,7 @@ function SavesMenu({ spot, save, onOpen, onRename }: { spot: Spot; save: SaveSta
       .deleteSpot(row.id)
       .then(() => {
         setConfirm(null);
-        if (row.id === spot.id) onOpen(newFrom(spot));
+        if (row.id === spot.id) onOpen(newFrom(spot), "range");
         refresh();
       })
       .catch((x) => setErr(String(x.message ?? x)));
@@ -655,7 +688,7 @@ function SavesMenu({ spot, save, onOpen, onRename }: { spot: Spot; save: SaveSta
           )}
         </div>
         {err && <div className="mt-1 px-1 text-[11px] text-red-400">{err}</div>}
-        <button type="button" onClick={() => (onOpen(newFrom(spot)), setOpen(false))} className="mt-1.5 w-full rounded bg-inset py-1 text-muted hover:text-foreground" title="Ctrl+N">
+        <button type="button" onClick={() => (onOpen(newFrom(spot), "range"), setOpen(false))} className="mt-1.5 w-full rounded bg-inset py-1 text-muted hover:text-foreground" title="Ctrl+N">
           + New study
         </button>
       </Pop>
@@ -663,9 +696,9 @@ function SavesMenu({ spot, save, onOpen, onRename }: { spot: Spot; save: SaveSta
   );
 }
 
-/** A new study with this one's settings (board, hand, range, pot, rake…) and an empty tree. */
+/** A new study with nothing picked (flop, hand, range); pot, stack, position, rake and EQR carry over. */
 function newFrom(s: Spot): Spot {
-  return { ...s, id: newUuid(), name: "", ...freshTree(s.board, s.heroIp) };
+  return emptySpot(s);
 }
 
 function HeroMenu({
@@ -1103,6 +1136,7 @@ function RangeScreen({
   }, [e, filter, rowOfCombo, eqs, live]);
 
   const rows = useMemo(() => {
+    if (board.length < 3) return [];
     const m = new Map<string, number>();
     e.combos.forEach((c, k) => m.set(rowOfCombo[k], (m.get(rowOfCombo[k]) ?? 0) + c.w));
     return ROW_ORDER.filter((r) => m.has(r)).map((r) => ({ id: r, w: m.get(r)!, segs: [m.get(r)!] }));
@@ -1178,7 +1212,7 @@ function RangeScreen({
           </div>
           <div className="flex justify-between tabular-nums">
             <span className="flex items-center gap-1 text-muted">
-              <Combo combo={e.spot.hero} /> equity
+              {e.spot.hero ? <Combo combo={e.spot.hero} /> : "Hero"} equity
             </span>
             <span className="font-semibold">{pct(rangeEquity(eqs, w0), 2)}</span>
           </div>

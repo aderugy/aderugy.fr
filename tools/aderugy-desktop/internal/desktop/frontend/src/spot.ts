@@ -77,7 +77,7 @@ export function newUuid(): string {
 }
 
 /** The name shown for a study: its own, or board · hand. */
-export const spotName = (s: Spot) => s.name.trim() || `${s.board.join("")} · ${s.hero}`;
+export const spotName = (s: Spot) => s.name.trim() || (s.board.length || s.hero ? `${s.board.join("")}${s.board.length && s.hero ? " · " : ""}${s.hero}` : "New study");
 
 /* ------------------------------------------------------------------ build */
 
@@ -129,6 +129,7 @@ const DRAWS: DrawClass[] = ["combo_draw", "flush_draw", "oesd", "gutshot", "back
 
 /** The row a combo falls in: its made hand, or its draw when it has nothing better than high card. */
 export function rowOf(combo: string, board: string[]): string {
+  if (board.length < 3) return "m:nothing";
   const m = madeClass(combo, board);
   if (WEAK.includes(m)) {
     const d = drawClass(combo, board);
@@ -270,8 +271,14 @@ export function weightsToPio(weights: Record<string, number>): string {
   return out.join(",");
 }
 
+/** The study's known cards: board and hero's hand (either may still be empty). */
+export const deadCards = (spot: Pick<Spot, "board" | "hero">) => new Set([...spot.board, spot.hero.slice(0, 2), spot.hero.slice(2, 4)].filter(Boolean));
+
+/** Flop and hero's hand picked: the tree can be played. */
+export const ready = (spot: Pick<Spot, "board" | "hero">) => spot.board.length === 3 && spot.hero.length === 4;
+
 export function villainCombos(spot: Pick<Spot, "villainRange" | "range" | "board" | "hero">): VCombo[] {
-  const dead = new Set([...spot.board, spot.hero.slice(0, 2), spot.hero.slice(2, 4)]);
+  const dead = deadCards(spot);
   const out: VCombo[] = [];
   for (const [c, f] of Object.entries(rangeWeights(spot))) {
     if (!(f > 0)) continue;
@@ -295,6 +302,8 @@ const eqLast = new Map<string, { combos: VCombo[]; out: Float64Array }>();
  * of the board; NaN for a combo that shares a card with hero or the board.
  */
 export function comboEquities(hero: string, board: string[], combos: VCombo[]): Float64Array {
+  // Nothing to compare before hero's hand and the flop are picked.
+  if (hero.length !== 4 || board.length < 3) return new Float64Array(combos.length).fill(NaN);
   const key = `${hero}|${board.join("")}`;
   const last = eqLast.get(key);
   if (last && last.combos === combos) return last.out;
@@ -616,7 +625,7 @@ export function walk(e: Engine, path: string[]): PathStep[] {
 
 /** The cards still in the deck at a state (for the card picker). */
 export function liveCards(spot: Spot, board: string[]): string[] {
-  const dead = new Set([...board, spot.hero.slice(0, 2), spot.hero.slice(2, 4)]);
+  const dead = deadCards({ board, hero: spot.hero });
   return DECK.filter((c) => !dead.has(c));
 }
 
@@ -626,6 +635,28 @@ export function liveCards(spot: Spot, board: string[]): string[] {
 export function freshTree(board: string[], heroIp: boolean): { root: string; nodes: Record<string, SpotNode> } {
   const made = heroIp ? [newDecision("villain", false, board)] : heroDecision(false, board);
   return { root: made[0].id, nodes: Object.fromEntries(made.map((n) => [n.id, n])) };
+}
+
+/**
+ * A new study with nothing picked: no flop, no hand, an empty range. Keeps the
+ * table settings of `prev` (pot, stack, position, rake, EQR) when given.
+ */
+export function emptySpot(prev?: Spot): Spot {
+  const heroIp = prev?.heroIp ?? false;
+  return {
+    id: newUuid(),
+    name: "",
+    board: [],
+    hero: "",
+    villainRange: "",
+    range: {},
+    heroIp,
+    potBb: prev?.potBb ?? 6,
+    stackBb: prev?.stackBb ?? 97,
+    rake: prev?.rake ?? RAKE_PRESETS[0].rake,
+    eqr: prev?.eqr ?? 80,
+    ...freshTree([], heroIp),
+  };
 }
 
 export function sampleSpot(): Spot {
