@@ -26,6 +26,8 @@ const SHOTS = {
   "spot-filter": { page: "spot", rightClicks: [/^Top pair$/] },
   "spot-turn": { page: "spot", clicks: [/^Call 15/, /^4\s*32$/] },
   "spot-saves": { page: "spot", clicks: [/AQ5r · 76s/] },
+  "spot-range": { page: "spot", clicks: [/^▶\s*Sample$/, /^▶\s*BB$/, /^▶\s*vs open vs BTN$/, /^call\s*340$/i] },
+  "spot-board": { page: "spot", clicks: [/^A\s*Q\s*5$/] },
   spread: { page: "pio", popup: "Spread" },
   ranges: { page: "ranges" },
   odds: { page: "odds" },
