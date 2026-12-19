@@ -57,6 +57,12 @@ const potOf = (s: State) => s.pot + s.hero + s.vil;
 type Display = "combos" | "pct";
 
 /** Fold blue, check/call green, bets and raises along the bet ramp, biggest darkest. */
+/** Order in a cell or bar, left to right (Pio's): aggressive actions by sizing, largest first, then check / call, then fold. */
+function drawOrder(actions: SpotAction[]): number[] {
+  const rank = (a: SpotAction) => (a.kind === "bet" || a.kind === "raise" ? 0 : a.kind === "fold" ? 2 : 1);
+  return actions.map((_, i) => i).sort((i, j) => rank(actions[i]) - rank(actions[j]) || (actions[j].size ?? 0) - (actions[i].size ?? 0) || i - j);
+}
+
 function colorsOf(actions: SpotAction[]): string[] {
   const ramp = betRamp();
   const aggr = actions
@@ -228,6 +234,22 @@ export function SpotPage({ active = true }: { active?: boolean }) {
     setMode("tree");
   };
 
+  /** A new hero line at step k (a sizing he typed, or check). The first one becomes the line played. */
+  const addHero = (k: number, a: SpotAction) => {
+    const s = steps[k];
+    const n0 = s.node as DecisionNode;
+    const node = withAction(n0, a);
+    const i = node.actions.length - 1;
+    if (n0.actions.length) {
+      putNodes({ [node.id]: node });
+      return;
+    }
+    const r = ensure({ ...node, pick: i }, i, s.state);
+    putNodes({ [r.node.id]: r.node, ...r.extra });
+    setPath(full.slice(0, k));
+    setMode("tree");
+  };
+
   const deal = (k: number, card: string) => {
     const s = steps[k];
     const node = s.node as CardNode;
@@ -274,6 +296,7 @@ export function SpotPage({ active = true }: { active?: boolean }) {
         onHero={pickHero}
         onDeal={deal}
         onChangeNode={(n) => putNodes({ [n.id]: n })}
+        onAddHero={addHero}
         onSpot={(s) => {
           setSpot(s);
           setPath([]);
@@ -313,6 +336,23 @@ export function SpotPage({ active = true }: { active?: boolean }) {
               onHero={pickHero}
               onVillain={(i) => playVillain(steps.length - 1, i)}
             />
+          ) : !cur.node.actions.length ? (
+            <div className="p-6 text-[12px]">
+              <div className="mb-2 text-[13px] font-semibold">Hero&apos;s line</div>
+              <div className="w-64 rounded-lg border border-line bg-surface p-2">
+                <HeroMenu
+                  node={cur.node}
+                  values={[]}
+                  best={0}
+                  colors={[]}
+                  facing={cur.state.vil > cur.state.hero}
+                  onPick={() => {}}
+                  onChange={(n) => putNodes({ [n.id]: n })}
+                  onAdd={(a) => addHero(steps.length - 1, a)}
+                />
+              </div>
+              <div className="mt-2 text-muted">Type a sizing (or check). Add other lines later from its ▾ menu to compare them.</div>
+            </div>
           ) : (
             <div className="p-6 text-[13px] text-muted">Hero folds: the hand ends here. Pick another action in the ▾ menu above.</div>
           )}
@@ -387,6 +427,7 @@ function LineBar({
   onHero,
   onDeal,
   onChangeNode,
+  onAddHero,
   onSpot,
 }: {
   saves: React.ReactNode;
@@ -401,6 +442,7 @@ function LineBar({
   onHero: (k: number, i: number) => void;
   onDeal: (k: number, card: string) => void;
   onChangeNode: (n: DecisionNode) => void;
+  onAddHero: (k: number, a: SpotAction) => void;
   onSpot: (s: Spot) => void;
 }) {
   const [menu, setMenu] = useState<string | null>(null);
@@ -472,17 +514,18 @@ function LineBar({
         if (node.actor === "hero") {
           const pick = node.pick ?? 0;
           const out = evaluate(e, node.id, s.state, "hero");
+          const none = !node.actions.length;
           return (
             <span key={s.id} className="relative flex items-center gap-1">
               <span className="text-muted/60">›</span>
               <button
                 type="button"
                 onClick={() => toggle(s.id)}
-                className="flex items-center gap-1 rounded px-1.5 py-0.5 font-medium text-[#1a1a19]"
-                style={{ backgroundColor: colors[pick] }}
-                title="Hero's action on this line: ▾ for the other branches"
+                className={cx("flex items-center gap-1 rounded px-1.5 py-0.5 font-medium", none ? "font-semibold text-accent hover:bg-accent/10" : "text-[#1a1a19]")}
+                style={none ? undefined : { backgroundColor: colors[pick] }}
+                title={none ? "Hero's action: type a sizing or check" : "Hero's action on this line: ▾ for the other branches"}
               >
-                {actionLabel(node.actions[pick])}
+                {none ? "Hero ?" : actionLabel(node.actions[pick])}
                 <span className="text-[10px]">▾</span>
               </button>
               <Pop open={menu === s.id} onClose={close} className="left-3 w-56">
@@ -494,6 +537,7 @@ function LineBar({
                   facing={s.state.vil > s.state.hero}
                   onPick={(i) => (close(), onHero(k, i))}
                   onChange={onChangeNode}
+                  onAdd={(a) => (node.actions.length || close(), onAddHero(k, a))}
                 />
               </Pop>
             </span>
@@ -778,6 +822,7 @@ function HeroMenu({
   facing,
   onPick,
   onChange,
+  onAdd,
 }: {
   node: DecisionNode;
   values: number[];
@@ -786,14 +831,16 @@ function HeroMenu({
   facing: boolean;
   onPick: (i: number) => void;
   onChange: (n: DecisionNode) => void;
+  onAdd: (a: SpotAction) => void;
 }) {
   const [size, setSize] = useState("");
   const add = () => {
     const x = Number(size);
     if (!(x > 0)) return;
-    onChange(withAction(node, { id: newId(), kind: facing ? "raise" : "bet", size: x, next: null }));
+    onAdd({ id: newId(), kind: facing ? "raise" : "bet", size: x, next: null });
     setSize("");
   };
+  const canCheck = !facing && !node.actions.some((a) => a.kind === "check");
   return (
     <div className="text-[12px]">
       {node.actions.map((a, i) => (
@@ -810,16 +857,22 @@ function HeroMenu({
           )}
         </div>
       ))}
-      <div className="mt-1 flex items-center gap-1 border-t border-line px-1 pt-1.5">
+      <div className={cx("flex items-center gap-1 px-1", node.actions.length > 0 && "mt-1 border-t border-line pt-1.5")}>
+        {canCheck && (
+          <button type="button" onClick={() => onAdd({ id: newId(), kind: "check", next: null })} className="mr-1 rounded bg-inset px-2 py-0.5 text-muted hover:text-foreground" title="Add check as a line">
+            Check
+          </button>
+        )}
         <span className="text-muted">{facing ? "Raise ×" : "Bet %"}</span>
         <input
+          autoFocus={!node.actions.length}
           value={size}
           onChange={(ev) => setSize(ev.target.value)}
           onKeyDown={(ev) => ev.key === "Enter" && add()}
           placeholder={facing ? "2.5" : "33"}
           className="w-14 rounded border border-line bg-inset px-1.5 py-0.5"
         />
-        <button type="button" onClick={add} className="rounded bg-inset px-2 py-0.5 text-muted hover:text-foreground">
+        <button type="button" onClick={add} className="rounded bg-inset px-2 py-0.5 text-muted hover:text-foreground" title={node.actions.length ? "Add this sizing as another line" : "Play this sizing"}>
           +
         </button>
       </div>
@@ -1063,6 +1116,7 @@ const HALO = { textShadow: "0 0 2px rgba(0,0,0,.95), 0 0 1px rgba(0,0,0,.95), 0 
 function HandGrid({
   cells,
   colors,
+  order,
   total,
   display,
   onPaint,
@@ -1070,6 +1124,7 @@ function HandGrid({
 }: {
   cells: Map<string, Cell>;
   colors: string[];
+  order?: number[];
   total: number;
   display: Display;
   onPaint: (h: string) => void;
@@ -1110,8 +1165,8 @@ function HandGrid({
             {on && (
               // Like the Pio grid: the height is the share of the hand still there, filled from the bottom; actions split it across.
               <span className="absolute inset-x-0 bottom-0 flex" style={{ height: `${Math.min(100, (a.w / a.full) * 100)}%` }}>
-                {a.segs.map((x, i) => (
-                  <span key={i} className="h-full" style={{ width: `${(x / a.w) * 100}%`, backgroundColor: colors[i] }} />
+                {(order ?? a.segs.map((_, i) => i)).map((i) => (
+                  <span key={i} className="h-full" style={{ width: `${(a.segs[i] / a.w) * 100}%`, backgroundColor: colors[i] }} />
                 ))}
               </span>
             )}
@@ -1132,6 +1187,7 @@ type Row = { id: string; w: number; segs: number[] };
 function Categories({
   rows,
   colors,
+  order,
   total,
   display,
   filter,
@@ -1141,6 +1197,7 @@ function Categories({
 }: {
   rows: Row[];
   colors: string[];
+  order?: number[];
   total: number;
   display: Display;
   filter: string | null;
@@ -1173,8 +1230,8 @@ function Categories({
             </button>
             <span className="relative h-3.5 flex-1 overflow-hidden rounded-sm bg-inset">
               <span className="absolute inset-y-0 left-0 flex" style={{ width: `${Math.min(100, (r.w / total) * 100 * 2.2)}%` }}>
-                {r.segs.map((x, i) => (
-                  <span key={i} className="h-full" style={{ width: `${(x / r.w) * 100}%`, backgroundColor: colors[i] }} />
+                {(order ?? r.segs.map((_, i) => i)).map((i) => (
+                  <span key={i} className="h-full" style={{ width: `${(r.segs[i] / r.w) * 100}%`, backgroundColor: colors[i] }} />
                 ))}
               </span>
             </span>
@@ -1527,12 +1584,13 @@ function VillainScreen({
         <SuitPicker suits={suits} onChange={onSuits} />
         <FilterTag filter={filter} onClear={() => setFilter(null)} />
         {total <= 0 && <Unreached />}
-        <HandGrid cells={cells} colors={colors} total={total} display={display} onPaint={(h) => cells.get(h)!.w > 0 && paintHand(h)} onUnpaint={unpaintHand} />
+        <HandGrid cells={cells} colors={colors} order={drawOrder(node.actions)} total={total} display={display} onPaint={(h) => cells.get(h)!.w > 0 && paintHand(h)} onUnpaint={unpaintHand} />
       </div>
 
       <Categories
         rows={rows}
         colors={colors}
+        order={drawOrder(node.actions)}
         total={total}
         display={display}
         filter={filter}
