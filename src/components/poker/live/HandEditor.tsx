@@ -18,7 +18,7 @@ import {
   type PlayResult,
 } from "@/lib/live/hand";
 import { bestScore, categoryName, showdownWinners } from "@/lib/live/eval";
-import { betRamp, colorForKind, FOLD_COLOR, PASSIVE_COLOR } from "@/lib/solver/colors";
+import { betRamp, colorForKind, foldColor, passiveColor } from "@/lib/solver/colors";
 import {
   BOARD_SIZE,
   STREET_LABELS,
@@ -740,7 +740,7 @@ function ActionBar({
           type="button"
           onClick={() => onAct({ seat: o.seat, kind: o.canCheck ? "check" : "fold" })}
           className="h-12 rounded-lg border text-sm font-medium"
-          style={tint(o.canCheck ? PASSIVE_COLOR : FOLD_COLOR)}
+          style={tint(o.canCheck ? passiveColor() : foldColor())}
         >
           {o.canCheck ? "Check" : "Fold"}
         </button>
@@ -749,7 +749,7 @@ function ActionBar({
           disabled={!o.canCall}
           onClick={() => onAct({ seat: o.seat, kind: "call" })}
           className="h-12 rounded-lg border text-sm font-medium disabled:opacity-30"
-          style={tint(PASSIVE_COLOR)}
+          style={tint(passiveColor())}
         >
           Call{o.canCall ? ` ${fmtChips(o.callAmount)}` : ""}
         </button>

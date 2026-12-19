@@ -7,9 +7,11 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"aderugy.fr/aderugy-desktop/internal/account"
 )
@@ -29,8 +31,8 @@ import (
 //	POST /app/login         start signing in: opens the browser (or returns {url})
 //	POST /app/logout        sign out
 //	GET  /app/ranges        the user's ranges (poker_ranges rows, from aderugy.fr)
-//	GET  /app/prefs         the user's settings kept on the aderugy.fr account {palette}
-//	POST /app/prefs         {palette}: save them there
+//	GET  /app/prefs         the user's settings kept on the aderugy.fr account {palette, custom}
+//	POST /app/prefs         {palette, custom?}: save them there
 //	POST /app/equity        all-in equities of hands / ranges, 2–10 players (equity.go)
 //	     /app/spots…        spot studies saved on the account (spots.go)
 func (a *App) AppHandler() http.Handler {
@@ -262,20 +264,94 @@ func (a *App) appRanges(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(raw)
 }
 
-// Palettes for bets and raises (src/lib/solver/colors.ts ACTION_PALETTES).
+// Built-in palettes (src/lib/solver/colors.ts ACTION_PALETTES).
 var actionPalettes = map[string]bool{"pio": true, "pastel": true, "vivid": true}
+
+// The user's own palettes (colors.ts CustomPalette), with the same limits.
+const (
+	maxCustomPalettes = 12
+	maxPaletteLabel   = 24
+)
+
+var (
+	hexColor        = regexp.MustCompile(`^#[0-9a-f]{6}$`)
+	customPaletteID = regexp.MustCompile(`^c[a-z0-9]{1,16}$`)
+)
+
+type customPalette struct {
+	ID      string   `json:"id"`
+	Label   string   `json:"label"`
+	Ramp    []string `json:"ramp"`
+	Passive string   `json:"passive"`
+	Fold    string   `json:"fold"`
+}
+
+func (p customPalette) valid() bool {
+	label := strings.TrimSpace(p.Label)
+	if !customPaletteID.MatchString(p.ID) || label == "" || utf8.RuneCountInString(p.Label) > maxPaletteLabel || len(p.Ramp) != 4 {
+		return false
+	}
+	for _, c := range append([]string{p.Passive, p.Fold}, p.Ramp...) {
+		if !hexColor.MatchString(c) {
+			return false
+		}
+	}
+	return true
+}
+
+// cleanPalettes keeps the valid palettes of a stored list (any JSON shape),
+// without duplicate ids, at most maxCustomPalettes.
+func cleanPalettes(v any) []customPalette {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return []customPalette{}
+	}
+	var items []json.RawMessage
+	if json.Unmarshal(raw, &items) != nil {
+		return []customPalette{}
+	}
+	out := []customPalette{}
+	seen := map[string]bool{}
+	for _, it := range items {
+		var p customPalette
+		if json.Unmarshal(it, &p) != nil || !p.valid() || seen[p.ID] {
+			continue
+		}
+		seen[p.ID] = true
+		p.Label = strings.TrimSpace(p.Label)
+		out = append(out, p)
+		if len(out) == maxCustomPalettes {
+			break
+		}
+	}
+	return out
+}
+
+func paletteKnown(id string, custom []customPalette) bool {
+	if actionPalettes[id] {
+		return true
+	}
+	for _, p := range custom {
+		if p.ID == id {
+			return true
+		}
+	}
+	return false
+}
 
 // prefsBody: the account's settings the window uses, from user_metadata.
 type prefsBody struct {
-	Palette string `json:"palette,omitempty"`
+	Palette string          `json:"palette,omitempty"`
+	Custom  []customPalette `json:"custom"`
 }
 
 func prefsOf(meta map[string]any) prefsBody {
+	custom := cleanPalettes(meta["poker_custom_palettes"])
 	p, _ := meta["poker_palette"].(string)
-	if !actionPalettes[p] {
+	if !paletteKnown(p, custom) {
 		p = ""
 	}
-	return prefsBody{Palette: p}
+	return prefsBody{Palette: p, Custom: custom}
 }
 
 func (a *App) prefsErr(w http.ResponseWriter, err error) {
@@ -295,13 +371,38 @@ func (a *App) appPrefs(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, prefsOf(meta))
 }
 
+// appSavePrefs saves {palette, custom}: custom is the whole list of the
+// user's palettes (left as it is when absent), palette the one in use.
 func (a *App) appSavePrefs(w http.ResponseWriter, r *http.Request) {
-	var body prefsBody
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<10)).Decode(&body); err != nil || !actionPalettes[body.Palette] {
-		writeErr(w, http.StatusBadRequest, "bad_json", `Expected {"palette": "pio"|"pastel"|"vivid"}`)
+	var body struct {
+		Palette string             `json:"palette"`
+		Custom  *[]json.RawMessage `json:"custom"`
+	}
+	bad := func() {
+		writeErr(w, http.StatusBadRequest, "bad_json",
+			`Expected {"palette": "pio"|"pastel"|"vivid"|custom id, "custom": [{"id","label","ramp":[4 × "#rrggbb"],"passive","fold"}]}`)
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 32<<10)).Decode(&body); err != nil {
+		bad()
 		return
 	}
-	meta, err := a.acct.SetPrefs(r.Context(), map[string]any{"poker_palette": body.Palette})
+	set := map[string]any{"poker_palette": body.Palette}
+	if body.Custom != nil {
+		custom := cleanPalettes(*body.Custom)
+		if len(custom) != len(*body.Custom) {
+			bad()
+			return
+		}
+		if !paletteKnown(body.Palette, custom) {
+			bad()
+			return
+		}
+		set["poker_custom_palettes"] = custom
+	} else if !actionPalettes[body.Palette] && !customPaletteID.MatchString(body.Palette) {
+		bad()
+		return
+	}
+	meta, err := a.acct.SetPrefs(r.Context(), set)
 	if err != nil {
 		a.prefsErr(w, err)
 		return
