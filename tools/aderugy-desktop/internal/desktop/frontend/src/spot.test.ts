@@ -2,8 +2,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { comboEquities, engine, evaluate, newDecision, rangeEquity, rootState, type Spot, textToWeights, villainCombos, weightsToPio } from "./spot";
 
+/** Hero's two usual lines (a new hero node has none: Arthur picks them). */
+const lines = () => [
+  { id: "bet75", kind: "bet" as const, size: 75, next: null },
+  { id: "check", kind: "check" as const, next: null },
+];
+
 const base = (over: Partial<Spot>): Spot => {
-  const root = newDecision("hero", false, ["Ac", "Qd", "5s"]);
+  const root = newDecision("hero", false, ["Ac", "Qd", "5s"], lines());
   return {
     name: "t",
     board: ["Ac", "Qd", "5s"],
@@ -30,7 +36,7 @@ test("equity: a set against an underpair on the flop", () => {
 
 test("river: equity is exact, check with nothing after = equity × pot", () => {
   const board = ["Ac", "Qd", "5s", "2h", "9c"];
-  const root = newDecision("hero", false, board);
+  const root = newDecision("hero", false, board, lines());
   const spot = base({ board, root: root.id, nodes: { [root.id]: root }, hero: "7s6s", villainRange: "KK" });
   const e = engine(spot);
   // Check: no villain node → showdown; KK beats 76 always.
@@ -40,7 +46,7 @@ test("river: equity is exact, check with nothing after = equity × pot", () => {
 });
 
 test("villain folding everything: a bet wins the pot, rake taken", () => {
-  const root = newDecision("hero", false, ["Ac", "Qd", "5s"]);
+  const root = newDecision("hero", false, ["Ac", "Qd", "5s"], lines());
   const vil = newDecision("villain", true, ["Ac", "Qd", "5s"]);
   vil.split = { rows: {}, combos: Object.fromEntries(["KsKh", "KsKd", "KsKc", "KhKd", "KhKc", "KdKc"].map((c) => [c, [1, 0, 0]])) };
   const bet = root.actions.find((a) => a.kind === "bet")!;
@@ -66,7 +72,7 @@ test("ranges: text with weights and single combos → combo weights → Pio text
 
 test("EQR set on a node applies to lines that stop after it", () => {
   const board = ["Ac", "Qd", "5s"];
-  const root = newDecision("hero", false, board);
+  const root = newDecision("hero", false, board, lines());
   const spot = base({ root: root.id, nodes: { [root.id]: root }, eqr: 100 });
   const check = root.actions.findIndex((a) => a.kind === "check");
   const v100 = evaluate(engine(spot), root.id, rootState(engine(spot)), "hero").actions![check];

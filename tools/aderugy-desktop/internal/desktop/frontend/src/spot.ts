@@ -87,20 +87,21 @@ export const newId = () => `n${Date.now().toString(36)}${(seq++).toString(36)}`;
 const act = (kind: ActKind, size?: number): SpotAction => ({ id: newId(), kind, size, next: null });
 
 /** Default actions: hero bet/check, villain raise/call/fold (Arthur's defaults). */
+/** Hero gets no sizing by default (Arthur picks his line, then adds others to compare); villain's actions are there to be painted. */
 export function defaultActions(actor: Actor, facing: boolean): SpotAction[] {
+  if (actor === "hero") return facing ? [act("fold"), act("call")] : [];
   if (facing) return [act("fold"), act("call"), act("raise", 3)];
-  return actor === "hero" ? [act("bet", 75), act("check")] : [act("check"), act("bet", 50)];
+  return [act("check"), act("bet", 50)];
 }
 
-export function newDecision(actor: Actor, facing: boolean, board: string[]): DecisionNode {
-  const actions = defaultActions(actor, facing);
+export function newDecision(actor: Actor, facing: boolean, board: string[], actions = defaultActions(actor, facing)): DecisionNode {
   return {
     id: newId(),
     type: "decision",
     actor,
     actions,
     split: actor === "villain" ? defaultSplit(actions, board) : undefined,
-    pick: actor === "hero" ? 0 : undefined,
+    pick: actor === "hero" && actions.length ? 0 : undefined,
   };
 }
 
@@ -109,8 +110,8 @@ export function newDecision(actor: Actor, facing: boolean, board: string[]): Dec
  * already in place (default split), so a new branch shows villain's response
  * at once. Returns every node created, the hero node first.
  */
-export function heroDecision(facing: boolean, board: string[]): SpotNode[] {
-  const hero = newDecision("hero", facing, board);
+export function heroDecision(facing: boolean, board: string[], actions?: SpotAction[]): SpotNode[] {
+  const hero = newDecision("hero", facing, board, actions);
   const out: SpotNode[] = [hero];
   for (const a of hero.actions) {
     if (a.kind === "fold" || a.kind === "call") continue;
@@ -628,7 +629,7 @@ export function emptySpot(prev?: Spot): Spot {
 
 export function sampleSpot(): Spot {
   const board = ["Ac", "Qd", "5s"];
-  const made = heroDecision(false, board);
+  const made = heroDecision(false, board, [act("bet", 75), act("check")]);
   // Painted like a real study (a new node starts all fold): strong hands raise, pairs and draws call.
   const raise = new Set(["m:straight_flush", "m:quads", "m:full_house", "m:flush", "m:straight", "m:set", "m:trips", "m:two_pair"]);
   const call = new Set(["m:overpair", "m:top_pair", "m:pp_below_top", "m:2nd_pair", "d:combo_draw", "d:flush_draw", "d:oesd"]);
