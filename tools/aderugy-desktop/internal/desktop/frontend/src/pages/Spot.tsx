@@ -4,6 +4,8 @@ import { betRamp, foldColor, passiveColor, PREFLOP_COLOR } from "@/lib/solver/co
 import { api, load, SignedOutError, type SpotRow, store } from "../api";
 import { buildBook, type RangeBook } from "../ranges";
 import { copyText } from "../rangeFormat";
+import { catsOf, ZILLA_HINTS, ZILLA_ORDER, zillaLabel, type ZillaCat } from "../zillaCats";
+const GROUP_NAMES: Record<string, string> = { m: "Made hands", d: "Draws", c: "Combos" };
 import { Card, Combo, cx } from "./pioShared";
 import {
   actionLabel,
@@ -27,8 +29,6 @@ import {
   rangeEquity,
   rangeWeights,
   ROW_ORDER,
-  rowLabel,
-  rowOf,
   emptySpot,
   ready,
   splitFor,
@@ -1206,27 +1206,29 @@ function Categories({
   funnelTitle: (r: string) => string;
 }) {
   return (
-    <div className="flex w-[280px] shrink-0 flex-col overflow-y-auto">
+    <div className="flex w-[300px] shrink-0 flex-col overflow-y-auto">
       <div className="mb-1.5 flex items-center justify-between text-[11px] text-muted">
         <span title="Click a funnel: those hands take the colour and frequency picked. Right-click a row: only them on the grid. Tab: combos ↔ %.">Categories</span>
         <span className="tabular-nums">{fmt(total, 1)} combos</span>
       </div>
-      {rows.map((r) => {
+      {rows.map((r, n) => {
         const main = r.segs.indexOf(Math.max(...r.segs));
+        const group = r.id[0];
         return (
+          <div key={r.id}>
+          {(n === 0 || rows[n - 1].id[0] !== group) && <div className={cx("px-1 pb-0.5 text-[10px] uppercase tracking-wide text-muted/70", n > 0 && "mt-2")}>{GROUP_NAMES[group]}</div>}
           <div
-            key={r.id}
             onContextMenu={(ev) => {
               ev.preventDefault();
               onFilter(filter === r.id ? null : r.id);
             }}
             className={cx("group flex items-center gap-1.5 rounded px-1 py-[3px] text-[12px]", filter === r.id ? "bg-accent/15" : "hover:bg-inset")}
           >
-            <button type="button" onClick={() => onFunnel(r.id)} aria-label={`Paint ${rowLabel(r.id)}`} title={funnelTitle(r.id)} className="flex h-4 w-4 items-center justify-center rounded hover:bg-surface">
+            <button type="button" onClick={() => onFunnel(r.id)} aria-label={`Paint ${zillaLabel(r.id)}`} title={funnelTitle(r.id)} className="flex h-4 w-4 items-center justify-center rounded hover:bg-surface">
               <Funnel color={colors[main] ?? PREFLOP_COLOR} />
             </button>
-            <button type="button" onClick={() => onFilter(filter === r.id ? null : r.id)} className="w-[100px] truncate text-left" title="Only these hands on the grid">
-              {rowLabel(r.id)}
+            <button type="button" onClick={() => onFilter(filter === r.id ? null : r.id)} className="w-[150px] truncate text-left" title={`${zillaLabel(r.id)}${ZILLA_HINTS[r.id as ZillaCat] ? `: ${ZILLA_HINTS[r.id as ZillaCat]}` : ""} · click: only these hands on the grid`}>
+              {zillaLabel(r.id)}
             </button>
             <span className="relative h-3.5 flex-1 overflow-hidden rounded-sm bg-inset">
               <span className="absolute inset-y-0 left-0 flex" style={{ width: `${Math.min(100, (r.w / total) * 100 * 2.2)}%` }}>
@@ -1236,6 +1238,7 @@ function Categories({
               </span>
             </span>
             <span className="w-11 text-right tabular-nums text-muted">{display === "pct" ? pct(r.w / total, 1) : fmt(r.w, 1)}</span>
+          </div>
           </div>
         );
       })}
@@ -1247,7 +1250,7 @@ function FilterTag({ filter, onClear }: { filter: string | null; onClear: () => 
   if (!filter) return null;
   return (
     <div className="mb-1.5 flex items-center gap-2 text-[11px]">
-      <span className="rounded bg-accent/15 px-1.5 py-0.5 text-accent">{rowLabel(filter)} only</span>
+      <span className="rounded bg-accent/15 px-1.5 py-0.5 text-accent">{zillaLabel(filter)} only</span>
       <button type="button" onClick={onClear} className="text-muted hover:text-foreground">
         × show all
       </button>
@@ -1306,27 +1309,17 @@ function RangeScreen({
   const [copied, setCopied] = useState(false);
   const board = e.spot.board;
   const weights = useMemo(() => rangeWeights(e.spot), [e.spot]);
-  const rowOfCombo = useMemo(() => e.combos.map((c) => rowOf(c.combo, board)), [e, board]);
+  const catsOfCombo = useMemo(() => e.combos.map((c) => catsOf(c.combo, board)), [e, board]);
   const eqs = comboEquities(e.spot.hero, board, e.combos);
   const w0 = useMemo(() => Float64Array.from(e.combos, (c) => c.w), [e]);
   const total = sum(w0);
   const live = useMemo(() => liveCount(e, board), [e, board]);
   const dead = useMemo(() => new Set([...board, e.spot.hero.slice(0, 2), e.spot.hero.slice(2, 4)]), [e, board]);
-  const rowCache = useRef(new Map<string, string>());
-  const rowOfAny = (c: string) => {
-    let r = rowCache.current.get(c + board.join(""));
-    if (!r) {
-      r = rowOf(c, board);
-      rowCache.current.set(c + board.join(""), r);
-    }
-    return r;
-  };
-
   const cells = useMemo(() => {
     const m = new Map<string, Cell>();
     for (const h of GRID_HANDS) m.set(h, { w: 0, full: live.get(h) ?? 0, segs: [0], eq: 0 });
     e.combos.forEach((c, k) => {
-      if (filter && rowOfCombo[k] !== filter) return;
+      if (filter && !catsOfCombo[k].has(filter)) return;
       const cell = m.get(c.hand)!;
       cell.w += c.w;
       cell.segs[0] += c.w;
@@ -1334,14 +1327,14 @@ function RangeScreen({
     });
     for (const cell of m.values()) cell.eq = cell.w > 0 ? cell.eq / cell.w : NaN;
     return m;
-  }, [e, filter, rowOfCombo, eqs, live]);
+  }, [e, filter, catsOfCombo, eqs, live]);
 
   const rows = useMemo(() => {
     if (board.length < 3) return [];
     const m = new Map<string, number>();
-    e.combos.forEach((c, k) => m.set(rowOfCombo[k], (m.get(rowOfCombo[k]) ?? 0) + c.w));
-    return ROW_ORDER.filter((r) => m.has(r)).map((r) => ({ id: r, w: m.get(r)!, segs: [m.get(r)!] }));
-  }, [e, rowOfCombo]);
+    e.combos.forEach((c, k) => catsOfCombo[k].forEach((r) => m.set(r, (m.get(r) ?? 0) + c.w)));
+    return ZILLA_ORDER.filter((r) => m.has(r)).map((r) => ({ id: r, w: m.get(r)!, segs: [m.get(r)!] }));
+  }, [e, catsOfCombo]);
 
   const set = (combos: string[], x: number) => {
     const next = { ...weights };
@@ -1351,7 +1344,7 @@ function RangeScreen({
     }
     onRange(next);
   };
-  const ofHand = (h: string) => handCombos(h).filter((c) => !dead.has(c.slice(0, 2)) && !dead.has(c.slice(2, 4)) && (!filter || rowOfAny(c) === filter));
+  const ofHand = (h: string) => handCombos(h).filter((c) => !dead.has(c.slice(0, 2)) && !dead.has(c.slice(2, 4)) && (!filter || catsOf(c, board).has(filter)));
 
   return (
     <div className="flex h-full min-h-0 gap-4 p-4">
@@ -1395,8 +1388,8 @@ function RangeScreen({
         display={display}
         filter={filter}
         onFilter={setFilter}
-        onFunnel={(r) => set(e.combos.filter((c) => rowOfAny(c.combo) === r).map((c) => c.combo), freq / 100)}
-        funnelTitle={(r) => `${rowLabel(r)}: weight ${freq}%`}
+        onFunnel={(r) => set(e.combos.filter((c) => catsOf(c.combo, board).has(r)).map((c) => c.combo), freq / 100)}
+        funnelTitle={(r) => `${zillaLabel(r)}: weight ${freq}%`}
       />
 
       <div className="flex w-[300px] shrink-0 flex-col gap-3 overflow-y-auto">
@@ -1487,7 +1480,7 @@ function VillainScreen({
 
   const freqs = useMemo(() => splitFor(node, e.combos, state.board), [node, e, state.board]);
   const eqs = comboEquities(e.spot.hero, state.board, e.combos);
-  const rowOfCombo = useMemo(() => e.combos.map((c) => rowOf(c.combo, state.board)), [e, state.board]);
+  const catsOfCombo = useMemo(() => e.combos.map((c) => catsOf(c.combo, state.board)), [e, state.board]);
   const total = sum(state.w);
   const out = useMemo(() => evaluate(e, node.id, state, "villain"), [e, node, state]);
   const live = useMemo(() => liveCount(e, state.board), [e, state.board]);
@@ -1497,20 +1490,21 @@ function VillainScreen({
     e.combos.forEach((_, k) => {
       const w = state.w[k];
       if (w <= 0) return;
-      const r = rowOfCombo[k];
-      const cur = m.get(r) ?? { id: r, w: 0, segs: node.actions.map(() => 0) };
-      cur.w += w;
-      freqs[k].forEach((x, i) => (cur.segs[i] += w * x));
-      m.set(r, cur);
+      for (const r of catsOfCombo[k]) {
+        const cur = m.get(r) ?? { id: r, w: 0, segs: node.actions.map(() => 0) };
+        cur.w += w;
+        freqs[k].forEach((x, i) => (cur.segs[i] += w * x));
+        m.set(r, cur);
+      }
     });
-    return ROW_ORDER.filter((r) => m.has(r)).map((r) => m.get(r)!);
-  }, [e, state, node, freqs, rowOfCombo]);
+    return ZILLA_ORDER.filter((r) => m.has(r)).map((r) => m.get(r)!);
+  }, [e, state, node, freqs, catsOfCombo]);
 
   const cells = useMemo(() => {
     const m = new Map<string, Cell>();
     for (const h of GRID_HANDS) m.set(h, { w: 0, full: live.get(h) ?? 0, segs: node.actions.map(() => 0), eq: 0 });
     e.combos.forEach((c, k) => {
-      const w = filter && rowOfCombo[k] !== filter ? 0 : state.w[k];
+      const w = filter && !catsOfCombo[k].has(filter) ? 0 : state.w[k];
       if (w <= 0) return;
       const cell = m.get(c.hand)!;
       cell.w += w;
@@ -1519,7 +1513,7 @@ function VillainScreen({
     });
     for (const cell of m.values()) cell.eq = cell.w > 0 ? cell.eq / cell.w : NaN;
     return m;
-  }, [e, state, node, freqs, filter, rowOfCombo, eqs, live]);
+  }, [e, state, node, freqs, filter, catsOfCombo, eqs, live]);
 
   const vector = () => {
     const f = node.actions.map(() => 0);
@@ -1536,7 +1530,7 @@ function VillainScreen({
     });
     onChange({ ...node, split: { rows: node.split!.rows, combos } });
   };
-  const paintHand = (h: string) => assign((k) => e.combos[k].hand === h && (!filter || rowOfCombo[k] === filter));
+  const paintHand = (h: string) => assign((k) => e.combos[k].hand === h && (!filter || catsOfCombo[k].has(filter)));
   const unpaintHand = (h: string) => {
     const combos = { ...node.split!.combos };
     for (const c of handCombos(h)) if (suits.has(suitKey(c))) delete combos[c];
@@ -1595,8 +1589,8 @@ function VillainScreen({
         display={display}
         filter={filter}
         onFilter={setFilter}
-        onFunnel={(r) => assign((k) => rowOfCombo[k] === r)}
-        funnelTitle={(r) => `${rowLabel(r)}: ${freq}% ${actionLabel(node.actions[brush]).toLowerCase()}`}
+        onFunnel={(r) => assign((k) => catsOfCombo[k].has(r))}
+        funnelTitle={(r) => `${zillaLabel(r)}: ${freq}% ${actionLabel(node.actions[brush]).toLowerCase()}`}
       />
 
       <div className="flex w-[300px] shrink-0 flex-col gap-3 overflow-y-auto">
