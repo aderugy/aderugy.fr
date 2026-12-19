@@ -250,6 +250,37 @@ export function weightsToPio(weights: Record<string, number>): string {
   return out.join(",");
 }
 
+/** Combo weights → Flopzilla text: full-weight hands, then one [w]…[/w] bracket per weight, heaviest first. */
+export function weightsToFlopzilla(weights: Record<string, number>): string {
+  const groups = new Map<number, string[]>();
+  for (const h of GRID_HANDS) {
+    const combos = handCombos(h);
+    const ws = combos.map((c) => weights[c] ?? 0);
+    if (ws.every((w) => w <= 0)) continue;
+    const put = (t: string, w: number) => {
+      const k = w >= 0.99995 ? 1 : Math.round(w * 10000) / 10000;
+      groups.set(k, [...(groups.get(k) ?? []), t]);
+    };
+    if (ws.every((w) => Math.abs(w - ws[0]) < 1e-6)) put(h, ws[0]);
+    else combos.forEach((c, i) => ws[i] > 0 && put(c, ws[i]));
+  }
+  return [...groups]
+    .sort(([a], [b]) => b - a)
+    .map(([w, ts]) => (w === 1 ? ts.join(",") : `[${(w * 100).toFixed(4)}]${ts.join(",")}[/${(w * 100).toFixed(4)}]`))
+    .join(",");
+}
+
+/** Villain's range at a state, combo → weight; with `action`, only the part of it taking that action. */
+export function stateWeights(e: Engine, state: State, node?: DecisionNode, action?: number): Record<string, number> {
+  const freqs = node && action != null ? splitFor(node, e.combos, state.board) : null;
+  const out: Record<string, number> = {};
+  e.combos.forEach((c, k) => {
+    const w = state.w[k] * (freqs ? (freqs[k][action!] ?? 0) : 1);
+    if (w > 1e-9) out[c.combo] = w;
+  });
+  return out;
+}
+
 /** The study's known cards: board and hero's hand (either may still be empty). */
 export const deadCards = (spot: Pick<Spot, "board" | "hero">) => new Set([...spot.board, spot.hero.slice(0, 2), spot.hero.slice(2, 4)].filter(Boolean));
 

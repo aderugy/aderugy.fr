@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { comboEquities, engine, evaluate, newDecision, rangeEquity, rootState, type Spot, textToWeights, villainCombos, weightsToPio } from "./spot";
+import { comboEquities, engine, evaluate, newDecision, rangeEquity, rootState, type Spot, textToWeights, villainCombos, weightsToFlopzilla, weightsToPio } from "./spot";
 
 /** Hero's two usual lines (a new hero node has none: Arthur picks them). */
 const lines = () => [
@@ -79,4 +79,9 @@ test("EQR set on a node applies to lines that stop after it", () => {
   const half = { ...spot, nodes: { [root.id]: { ...root, eqr: 50 } } };
   const v50 = evaluate(engine(half), root.id, rootState(engine(half)), "hero").actions![check];
   assert.ok(v100 > 0 && Math.abs(v50 - v100 / 2) < 1e-9, `${v50} ${v100}`);
+});
+
+test("Flopzilla export: full hands first, then one bracket per weight", () => {
+  const w = textToWeights("KK,QQ:0.5,AsKs:0.25");
+  assert.equal(weightsToFlopzilla(w), "KK,[50.0000]QQ[/50.0000],[25.0000]AsKs[/25.0000]");
 });
