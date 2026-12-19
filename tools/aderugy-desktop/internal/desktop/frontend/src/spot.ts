@@ -88,13 +88,24 @@ const act = (kind: ActKind, size?: number): SpotAction => ({ id: newId(), kind, 
 
 /** Default actions: hero bet/check, villain raise/call/fold (Arthur's defaults). */
 /** Hero gets no sizing by default (Arthur picks his line, then adds others to compare); villain's actions are there to be painted. */
-export function defaultActions(actor: Actor, facing: boolean): SpotAction[] {
-  if (actor === "hero") return facing ? [act("fold"), act("call")] : [];
-  if (facing) return [act("fold"), act("call"), act("raise", 3)];
-  return [act("check"), act("bet", 50)];
+/**
+ * Flopzilla-like by default: no sizing anywhere (an unsized bet moves no chips, and the EV
+ * panels are off while the line has one). Arthur types sizings when he wants to compare lines.
+ * `sized`: the bet villain faces has a size, so his raise gets the usual 3×.
+ */
+export function defaultActions(actor: Actor, facing: boolean, sized = false): SpotAction[] {
+  if (actor === "hero") return facing ? [act("fold"), act("call")] : [act("bet")];
+  if (facing) return [act("fold"), act("call"), sized ? act("raise", 3) : act("raise")];
+  return [act("check"), act("bet")];
 }
 
-export function newDecision(actor: Actor, facing: boolean, board: string[], actions = defaultActions(actor, facing)): DecisionNode {
+/** A bet or raise with no size: Flopzilla mode, no chips move and EV is off. */
+export function unsized(a: SpotAction): boolean {
+  return (a.kind === "bet" || a.kind === "raise") && a.size == null;
+}
+
+export function newDecision(actor: Actor, facing: boolean, board: string[], given?: SpotAction[], sized = false): DecisionNode {
+  const actions = given ?? defaultActions(actor, facing, sized);
   return {
     id: newId(),
     type: "decision",
@@ -116,7 +127,7 @@ export function heroDecision(facing: boolean, board: string[], actions?: SpotAct
   for (const a of hero.actions) {
     if (a.kind === "fold" || a.kind === "call") continue;
     // Bet / raise: villain faces it. Check: villain acts first behind it.
-    const v = newDecision("villain", a.kind !== "check", board);
+    const v = newDecision("villain", a.kind !== "check", board, undefined, !unsized(a));
     a.next = v.id;
     out.push(v);
   }
@@ -433,14 +444,14 @@ export function amountOf(a: SpotAction, actor: Actor, s: State): number {
   const behind = actor === "hero" ? s.heroBehind : s.vilBehind;
   const toCall = theirs - mine;
   if (a.kind === "call") return Math.min(behind, toCall);
-  if (a.kind === "bet") return Math.min(behind, ((a.size ?? 50) / 100) * (s.pot + s.hero + s.vil));
-  if (a.kind === "raise") return Math.min(behind, (a.size ?? 3) * theirs - mine);
+  if (a.kind === "bet") return a.size == null ? 0 : Math.min(behind, (a.size / 100) * (s.pot + s.hero + s.vil));
+  if (a.kind === "raise") return a.size == null ? 0 : Math.min(behind, a.size * theirs - mine);
   return 0;
 }
 
 export function actionLabel(a: SpotAction): string {
-  if (a.kind === "bet") return `Bet ${a.size}%`;
-  if (a.kind === "raise") return `Raise ${a.size}x`;
+  if (a.kind === "bet") return a.size == null ? "Bet" : `Bet ${a.size}%`;
+  if (a.kind === "raise") return a.size == null ? "Raise" : `Raise ${a.size}x`;
   return a.kind[0].toUpperCase() + a.kind.slice(1);
 }
 

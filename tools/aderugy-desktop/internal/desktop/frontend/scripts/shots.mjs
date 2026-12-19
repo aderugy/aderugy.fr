@@ -30,7 +30,6 @@ const SHOTS = {
   "spot-preview": { page: "spot", clicks: [/^▶\s*Sample$/, /^▶\s*BB › vs open vs BTN$/], hovers: [/^3bet\s*60$/i] },
   "spot-deck": { page: "spot", clicks: [/^Call\s*›/] },
   "spot-hero": { page: "spot&spot=empty", clicks: [/^Ah$/, /^Qd$/, /^5s$/, /^7s$/, /^6s$/] },
-  "spot-hero-bet": { page: "spot&spot=empty", clicks: [/^Ah$/, /^Qd$/, /^5s$/, /^7s$/, /^6s$/], keys: ["7", "5", "Enter"] },
   "spot-picker": { page: "spot&spot=empty", clicks: [/^Ah$/, /^Qd$/] },
   "spot-new": { page: "spot", keys: ["Control+n"] },
   "spot-board": { page: "spot", clicks: [/^A\s*Q\s*5$/] },
