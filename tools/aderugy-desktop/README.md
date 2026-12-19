@@ -392,3 +392,4 @@ Restart Claude Desktop; the `pio_*` tools appear. Claude Code: `claude mcp add a
 (`aderugy-desktop.exe.old-<date>`) instead of failing to overwrite it, and the app deletes those files when it starts.
 Restart Claude Desktop after an update to use the new version.
 
+
