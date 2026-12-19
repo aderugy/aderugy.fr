@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -59,6 +60,28 @@ func fakeSupabase(t *testing.T) (*httptest.Server, *string, *atomic.Int32) {
 			return
 		}
 		_, _ = w.Write([]byte(`[{"name":"BB vs SB"}]`))
+	})
+	// Writes: echoes what it got, so the test sees method, body and Prefer.
+	mux.HandleFunc("/rest/v1/poker_spot_studies", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer a2" {
+			w.WriteHeader(401)
+			return
+		}
+		switch r.Method {
+		case "POST":
+			if r.Header.Get("Content-Type") != "application/json" || r.URL.Query().Get("on_conflict") != "id" {
+				w.WriteHeader(400)
+				return
+			}
+			body, _ := io.ReadAll(r.Body)
+			w.WriteHeader(201)
+			_ = json.NewEncoder(w).Encode(map[string]string{"prefer": r.Header.Get("Prefer"), "body": string(body)})
+		case "DELETE":
+			w.WriteHeader(204)
+		default:
+			w.WriteHeader(409)
+			_, _ = w.Write([]byte(`{"message":"conflict"}`))
+		}
 	})
 	meta := map[string]any{"full_name": "A"}
 	mux.HandleFunc("/auth/v1/user", func(w http.ResponseWriter, r *http.Request) {
@@ -118,6 +141,18 @@ func TestSignInAndRest(t *testing.T) {
 	raw, err := a.Rest(ctx, "poker_ranges")
 	if err != nil || string(raw) != `[{"name":"BB vs SB"}]` || refreshes.Load() != 1 {
 		t.Fatalf("rest: %s %v (refreshes %d)", raw, err, refreshes.Load())
+	}
+
+	// Writes go through RestDo: body, Prefer, any 2xx is fine, errors say why.
+	raw, err = a.RestDo(ctx, "POST", "poker_spot_studies?on_conflict=id", []byte(`[{"name":"x"}]`), "return=representation")
+	if err != nil || !strings.Contains(string(raw), `"prefer":"return=representation"`) || !strings.Contains(string(raw), `[{\"name\":\"x\"}]`) {
+		t.Fatalf("rest POST: %s %v", raw, err)
+	}
+	if raw, err = a.RestDo(ctx, "DELETE", "poker_spot_studies?id=eq.1", nil, ""); err != nil || len(raw) != 0 {
+		t.Fatalf("rest DELETE: %q %v", raw, err)
+	}
+	if _, err = a.RestDo(ctx, "PATCH", "poker_spot_studies", []byte(`{}`), ""); err == nil || !strings.Contains(err.Error(), "409: conflict") {
+		t.Fatalf("rest PATCH error: %v", err)
 	}
 
 	// Settings live in user_metadata; saving merges, keeping other keys.

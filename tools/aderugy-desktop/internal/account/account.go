@@ -1,5 +1,5 @@
 // Package account signs aderugy-desktop in to aderugy.fr (Supabase Auth) and reads
-// the user's own rows through PostgREST, under row level security.
+// and writes the user's own rows through PostgREST, under row level security.
 //
 // Sign-in is the site's: Google, through Supabase, in the system browser (Google
 // refuses sign-in inside an embedded webview). The PKCE flow comes back to the
@@ -260,17 +260,34 @@ func (a *Account) set(s *session) error {
 // Rest GETs {supabase}/rest/v1/<path> as the signed-in user and returns the
 // JSON as is. Row level security decides what comes back.
 func (a *Account) Rest(ctx context.Context, path string) ([]byte, error) {
+	return a.RestDo(ctx, "GET", path, nil, "")
+}
+
+// RestDo: any PostgREST call as the signed-in user (POST, PATCH, DELETE…),
+// body sent as JSON, prefer as the Prefer header ("" for none). Any 2xx is
+// a success; the answer's body is returned as is (empty for 204).
+func (a *Account) RestDo(ctx context.Context, method, path string, body []byte, prefer string) ([]byte, error) {
 	tok, err := a.accessToken(ctx)
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, "GET", a.URL+"/rest/v1/"+strings.TrimLeft(path, "/"), nil)
+	var rd io.Reader
+	if body != nil {
+		rd = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, a.URL+"/rest/v1/"+strings.TrimLeft(path, "/"), rd)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("apikey", a.Key)
 	req.Header.Set("Authorization", "Bearer "+tok)
 	req.Header.Set("Accept", "application/json")
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if prefer != "" {
+		req.Header.Set("Prefer", prefer)
+	}
 	res, err := a.HTTP.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("cannot reach aderugy.fr: %w", err)
@@ -280,7 +297,7 @@ func (a *Account) Rest(ctx context.Context, path string) ([]byte, error) {
 	if res.StatusCode == http.StatusUnauthorized {
 		return nil, ErrSignedOut
 	}
-	if res.StatusCode != 200 {
+	if res.StatusCode < 200 || res.StatusCode > 299 {
 		var e struct {
 			Message string `json:"message"`
 		}

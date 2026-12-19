@@ -603,6 +603,34 @@ const appConfig = {
     supabaseKey: "",
   },
 };
+// Spot studies kept on the account (/app/spots), in memory: two saved ones to list.
+// (spot.ts loads lazily: static imports would run before the storage shim above.)
+const SPOTS = new Map<string, { id: string; name: string; data: unknown; updated_at: string }>();
+let spotsSeeded = false;
+async function spotsRoute(path: string, init?: RequestInit): Promise<Response> {
+  if (!spotsSeeded) {
+    spotsSeeded = true;
+    const { sampleSpot } = await import("../src/spot");
+    for (const [name, mins] of [["SRP BTN vs BB · K72r · AQo", 95], ["3BP SB vs BTN · T98ss · JJ", 60 * 26]] as const) {
+      const s = sampleSpot();
+      SPOTS.set(s.id!, { id: s.id!, name, data: { ...s, name }, updated_at: new Date(Date.now() - mins * 60_000).toISOString() });
+    }
+  }
+  const id = path.split("/")[3];
+  const method = init?.method ?? "GET";
+  const row = (r: { id: string; name: string; updated_at: string }) => ({ id: r.id, name: r.name, updated_at: r.updated_at });
+  if (!id) return json([...SPOTS.values()].sort((a, b) => b.updated_at.localeCompare(a.updated_at)).map(row));
+  if (method === "PUT") {
+    const b = JSON.parse(String(init!.body));
+    const r = { id, name: b.name, data: b.data, updated_at: new Date().toISOString() };
+    SPOTS.set(id, r);
+    return json(row(r));
+  }
+  if (method === "DELETE") return (SPOTS.delete(id), json({ ok: true }));
+  const r = SPOTS.get(id);
+  return r ? json(r) : json({ error: "not_found", message: "No such spot" }, 404);
+}
+
 const realFetch = window.fetch.bind(window);
 window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   const raw = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
@@ -612,6 +640,7 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   if (!/^\/(api|app|pt4)\//.test(path)) return realFetch(input, init);
   await new Promise((r) => setTimeout(r, 60));
   try {
+    if (path === "/app/spots" || path.startsWith("/app/spots/")) return await spotsRoute(path, init);
     switch (path) {
       case "/api/status":
         return json(status);

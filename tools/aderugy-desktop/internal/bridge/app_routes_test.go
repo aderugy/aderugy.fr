@@ -167,3 +167,31 @@ func TestAppGameMode(t *testing.T) {
 		t.Fatalf("missing on: %d", code)
 	}
 }
+
+// Spot studies: ids and bodies are checked before anything goes out; signed
+// out, every route says so.
+func TestAppSpotsChecks(t *testing.T) {
+	a := newWindowApp(t)
+	const id = "5a000000-0000-4000-8000-000000000001"
+	for _, c := range []struct {
+		method, path, body string
+		code               int
+		err                string
+	}{
+		{"GET", "/app/spots", "", 401, "signed_out"},
+		{"GET", "/app/spots/" + id, "", 401, "signed_out"},
+		{"PUT", "/app/spots/" + id, `{"name":"a","data":{"board":[]}}`, 401, "signed_out"},
+		{"DELETE", "/app/spots/" + id, "", 401, "signed_out"},
+		{"GET", "/app/spots/nope", "", 400, "bad_id"},
+		{"DELETE", "/app/spots/1;drop", "", 400, "bad_id"},
+		{"PUT", "/app/spots/" + id, `{"name":"a"}`, 400, "bad_data"},
+		{"PUT", "/app/spots/" + id, `{"name":"a","data":[1]}`, 400, "bad_data"},
+		{"PUT", "/app/spots/" + id, `not json`, 400, "bad_json"},
+		{"PUT", "/app/spots/" + id, `{"name":"a","data":{"x":"` + strings.Repeat("x", maxSpotBytes) + `"}}`, 413, "too_large"},
+	} {
+		code, body := appDo(t, a, c.method, c.path, c.body)
+		if code != c.code || body["error"] != c.err {
+			t.Errorf("%s %s: %d %v, want %d %s", c.method, c.path, code, body, c.code, c.err)
+		}
+	}
+}

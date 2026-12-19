@@ -1,0 +1,53 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { comboEquities, engine, evaluate, newDecision, rangeEquity, rootState, type Spot, villainCombos } from "./spot";
+
+const base = (over: Partial<Spot>): Spot => {
+  const root = newDecision("hero", false, ["Ac", "Qd", "5s"]);
+  return {
+    name: "t",
+    board: ["Ac", "Qd", "5s"],
+    hero: "AsAh",
+    villainRange: "KK",
+    heroIp: false,
+    potBb: 10,
+    stackBb: 100,
+    rake: { pct: 0, capBb: 0 },
+    eqr: 100,
+    root: root.id,
+    nodes: { [root.id]: root },
+    ...over,
+  };
+};
+
+test("equity: a set against an underpair on the flop", () => {
+  const spot = base({});
+  const combos = villainCombos(spot);
+  assert.equal(combos.length, 6);
+  const eq = rangeEquity(comboEquities(spot.hero, spot.board, combos), Float64Array.from(combos, () => 1));
+  assert.ok(eq > 0.95 && eq < 1, String(eq));
+});
+
+test("river: equity is exact, check with nothing after = equity × pot", () => {
+  const board = ["Ac", "Qd", "5s", "2h", "9c"];
+  const root = newDecision("hero", false, board);
+  const spot = base({ board, root: root.id, nodes: { [root.id]: root }, hero: "7s6s", villainRange: "KK" });
+  const e = engine(spot);
+  // Check: no villain node → showdown; KK beats 76 always.
+  const out = evaluate(e, root.id, rootState(e), "hero");
+  const check = out.actions![root.actions.findIndex((a) => a.kind === "check")];
+  assert.equal(check, 0);
+});
+
+test("villain folding everything: a bet wins the pot, rake taken", () => {
+  const root = newDecision("hero", false, ["Ac", "Qd", "5s"]);
+  const vil = newDecision("villain", true, ["Ac", "Qd", "5s"]);
+  vil.split = { rows: {}, combos: Object.fromEntries(["KsKh", "KsKd", "KsKc", "KhKd", "KhKc", "KdKc"].map((c) => [c, [1, 0, 0]])) };
+  const bet = root.actions.find((a) => a.kind === "bet")!;
+  bet.next = vil.id;
+  const spot = base({ root: root.id, nodes: { [root.id]: root, [vil.id]: vil }, rake: { pct: 5, capBb: 4 } });
+  const e = engine(spot);
+  const out = evaluate(e, root.id, rootState(e), "hero");
+  const i = root.actions.indexOf(bet);
+  assert.ok(Math.abs(out.actions![i] - 9.5) < 1e-9, String(out.actions![i]));
+});
