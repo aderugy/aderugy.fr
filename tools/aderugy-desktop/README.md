@@ -300,6 +300,10 @@ sends the browser to the Site URL instead and the window never gets signed in.
   updates itself).
 - Working on the pages: `npm run build` in `internal/desktop/frontend`, then `go run ./cmd/devwindow` and open
   `http://127.0.0.1:5180` (or `npm run dev` with devwindow running, for hot reload).
+- Without Windows or PioSOLVER: `npm run mock` in `internal/desktop/frontend` serves the real pages on a fake
+  bridge (`mock/bridge.ts`: generated solver data, sample ranges), and `npm run shots` saves screenshots of
+  Pio, Spread, Ranges, Odds, Converter and Settings into `shots/` (Chrome from `CHROME_PATH`, Playwright or
+  `PATH`). CI keeps them as the `aderugy-desktop-shots` artifact of each run.
 - Tests: they drive the HTTP API against `testdata/replay_pio.py`, which replays the real solver's answers. They
   need `python3` and are skipped without it.
 - What they check:
