@@ -276,7 +276,7 @@ export function SpotPage({ active = true }: { active?: boolean }) {
         <RangeTree active={active} current={spot.rangeName} onPick={(name, hands) => (setRange(handsToWeights(hands), name), setMode("range"))} />
         <div className="min-w-0 flex-1 overflow-hidden">
           {mode === "range" ? (
-            <RangeScreen e={e} display={display} suits={suits} onSuits={setSuits} onRange={setRange} />
+            <RangeScreen e={e} display={display} onRange={setRange} />
           ) : !ready(spot) ? (
             <Setup spot={spot} onBoard={setBoard} onHand={(hero) => setSpot({ ...spot, hero })} />
           ) : cur.node.type === "card" ? (
@@ -877,7 +877,7 @@ function SuitPair({ k }: { k: string }) {
   );
 }
 
-/** Flopzilla's suit selection: a click on the grid paints only the suit pairs switched on here. */
+/** Flopzilla's suit selection (postflop steps only): a click on the grid paints only the suit pairs switched on here. */
 function SuitPicker({ suits, onChange }: { suits: Set<string>; onChange: (s: Set<string>) => void }) {
   const flip = (k: string) => {
     const n = new Set(suits);
@@ -1072,7 +1072,20 @@ function FreqSlider({ freq, onChange, title }: { freq: number; onChange: (x: num
   return (
     <label className="ml-2 flex items-center gap-2 text-muted" title={title}>
       <input type="range" min={0} max={100} step={5} value={freq} onChange={(ev) => onChange(Number(ev.target.value))} className="w-28 accent-[var(--accent)]" />
-      <span className="w-9 tabular-nums text-foreground">{freq}%</span>
+      <span className="flex items-center text-foreground">
+        <input
+          type="number"
+          min={0}
+          max={100}
+          step={1}
+          value={freq}
+          onChange={(ev) => onChange(Math.max(0, Math.min(100, Math.round(Number(ev.target.value) || 0))))}
+          onFocus={(ev) => ev.target.select()}
+          className="w-12 rounded border border-line bg-inset px-1 py-0.5 text-right tabular-nums"
+          aria-label="Frequency"
+        />
+        %
+      </span>
     </label>
   );
 }
@@ -1089,14 +1102,10 @@ function liveCount(e: Engine, board: string[]): Map<string, number> {
 function RangeScreen({
   e,
   display,
-  suits,
-  onSuits,
   onRange,
 }: {
   e: Engine;
   display: Display;
-  suits: Set<string>;
-  onSuits: (s: Set<string>) => void;
   onRange: (w: Record<string, number>, name?: string) => void;
 }) {
   const [freq, setFreq] = useState(100);
@@ -1150,7 +1159,7 @@ function RangeScreen({
     }
     onRange(next);
   };
-  const ofHand = (h: string) => handCombos(h).filter((c) => suits.has(suitKey(c)) && !dead.has(c.slice(0, 2)) && !dead.has(c.slice(2, 4)) && (!filter || rowOfAny(c) === filter));
+  const ofHand = (h: string) => handCombos(h).filter((c) => !dead.has(c.slice(0, 2)) && !dead.has(c.slice(2, 4)) && (!filter || rowOfAny(c) === filter));
 
   return (
     <div className="flex h-full min-h-0 gap-4 p-4">
@@ -1172,7 +1181,6 @@ function RangeScreen({
             Clear
           </button>
         </div>
-        <SuitPicker suits={suits} onChange={onSuits} />
         <FilterTag filter={filter} onClear={() => setFilter(null)} />
         <HandGrid cells={cells} colors={[PREFLOP_COLOR]} total={total} display={display} onPaint={(h) => set(ofHand(h), freq / 100)} onUnpaint={(h) => set(ofHand(h), 0)} />
       </div>
@@ -1184,7 +1192,7 @@ function RangeScreen({
         display={display}
         filter={filter}
         onFilter={setFilter}
-        onFunnel={(r) => set(e.combos.filter((c) => rowOfAny(c.combo) === r && suits.has(suitKey(c.combo))).map((c) => c.combo), freq / 100)}
+        onFunnel={(r) => set(e.combos.filter((c) => rowOfAny(c.combo) === r).map((c) => c.combo), freq / 100)}
         funnelTitle={(r) => `${rowLabel(r)}: weight ${freq}%`}
       />
 
