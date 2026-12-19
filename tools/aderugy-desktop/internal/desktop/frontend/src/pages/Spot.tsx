@@ -246,6 +246,11 @@ export function SpotPage({ active = true }: { active?: boolean }) {
   const setBoard = (board: string[]) => {
     setSpot({ ...spot, board, ...freshTree(board, spot.heroIp) });
     setPath([]);
+    setMode("tree"); // next: hero's hand if missing, else the tree
+  };
+  const setHand = (hero: string) => {
+    setSpot({ ...spot, hero });
+    setMode("tree");
   };
   const setRange = (range: Record<string, number>, rangeName?: string) =>
     setSpot({ ...spot, range, rangeName: rangeName ?? spot.rangeName, villainRange: rangeName ? weightsToPio(range) : spot.villainRange });
@@ -261,7 +266,7 @@ export function SpotPage({ active = true }: { active?: boolean }) {
         mode={mode}
         onRange={() => setMode("range")}
         onBoard={setBoard}
-        onHand={(hero) => setSpot({ ...spot, hero })}
+        onHand={setHand}
         onGo={(k) => (setPath(full.slice(0, k)), setMode("tree"))}
         onVillain={playVillain}
         onHero={pickHero}
@@ -276,9 +281,9 @@ export function SpotPage({ active = true }: { active?: boolean }) {
         <RangeTree active={active} current={spot.rangeName} onPick={(name, hands) => (setRange(handsToWeights(hands), name), setMode("range"))} />
         <div className="min-w-0 flex-1 overflow-hidden">
           {mode === "range" ? (
-            <RangeScreen e={e} display={display} suits={suits} onSuits={setSuits} onRange={setRange} />
+            <RangeScreen e={e} display={display} onRange={setRange} onNext={() => setMode("tree")} />
           ) : !ready(spot) ? (
-            <Setup spot={spot} onBoard={setBoard} onHand={(hero) => setSpot({ ...spot, hero })} />
+            <Setup spot={spot} onBoard={setBoard} onHand={setHand} />
           ) : cur.node.type === "card" ? (
             <div className="p-4">
               <div className="mb-2 text-[13px] font-semibold">{STREET[cur.state.board.length + 1]}: pick the card</div>
@@ -297,6 +302,7 @@ export function SpotPage({ active = true }: { active?: boolean }) {
               onSuits={setSuits}
               onChange={(n) => putNodes({ [n.id]: n })}
               onHero={pickHero}
+              onVillain={(i) => playVillain(steps.length - 1, i)}
             />
           ) : (
             <div className="p-6 text-[13px] text-muted">Hero folds: the hand ends here. Pick another action in the ▾ menu above.</div>
@@ -490,6 +496,14 @@ function LineBar({
           return (
             <span key={s.id} className="flex items-center gap-1">
               <span className="text-muted/60">›</span>
+              <button
+                type="button"
+                onClick={() => onGo(k)}
+                className={cx("rounded px-1.5 py-0.5", mode === "tree" ? "bg-inset font-semibold text-foreground" : "text-muted hover:bg-inset hover:text-foreground")}
+                title="Villain's split here"
+              >
+                Villain
+              </button>
               {node.actions.map((a, i) => (
                 <button
                   key={a.id}
@@ -877,7 +891,7 @@ function SuitPair({ k }: { k: string }) {
   );
 }
 
-/** Flopzilla's suit selection: a click on the grid paints only the suit pairs switched on here. */
+/** Flopzilla's suit selection (postflop steps only): a click on the grid paints only the suit pairs switched on here. */
 function SuitPicker({ suits, onChange }: { suits: Set<string>; onChange: (s: Set<string>) => void }) {
   const flip = (k: string) => {
     const n = new Set(suits);
@@ -1072,7 +1086,20 @@ function FreqSlider({ freq, onChange, title }: { freq: number; onChange: (x: num
   return (
     <label className="ml-2 flex items-center gap-2 text-muted" title={title}>
       <input type="range" min={0} max={100} step={5} value={freq} onChange={(ev) => onChange(Number(ev.target.value))} className="w-28 accent-[var(--accent)]" />
-      <span className="w-9 tabular-nums text-foreground">{freq}%</span>
+      <span className="flex items-center text-foreground">
+        <input
+          type="number"
+          min={0}
+          max={100}
+          step={1}
+          value={freq}
+          onChange={(ev) => onChange(Math.max(0, Math.min(100, Math.round(Number(ev.target.value) || 0))))}
+          onFocus={(ev) => ev.target.select()}
+          className="w-12 rounded border border-line bg-inset px-1 py-0.5 text-right tabular-nums"
+          aria-label="Frequency"
+        />
+        %
+      </span>
     </label>
   );
 }
@@ -1089,14 +1116,12 @@ function liveCount(e: Engine, board: string[]): Map<string, number> {
 function RangeScreen({
   e,
   display,
-  suits,
-  onSuits,
   onRange,
+  onNext,
 }: {
   e: Engine;
   display: Display;
-  suits: Set<string>;
-  onSuits: (s: Set<string>) => void;
+  onNext: () => void;
   onRange: (w: Record<string, number>, name?: string) => void;
 }) {
   const [freq, setFreq] = useState(100);
@@ -1150,7 +1175,7 @@ function RangeScreen({
     }
     onRange(next);
   };
-  const ofHand = (h: string) => handCombos(h).filter((c) => suits.has(suitKey(c)) && !dead.has(c.slice(0, 2)) && !dead.has(c.slice(2, 4)) && (!filter || rowOfAny(c) === filter));
+  const ofHand = (h: string) => handCombos(h).filter((c) => !dead.has(c.slice(0, 2)) && !dead.has(c.slice(2, 4)) && (!filter || rowOfAny(c) === filter));
 
   return (
     <div className="flex h-full min-h-0 gap-4 p-4">
@@ -1171,8 +1196,10 @@ function RangeScreen({
           <button type="button" onClick={() => onRange({})} className="rounded px-2 py-1 text-muted hover:bg-inset hover:text-foreground" title="Empty the range">
             Clear
           </button>
+          <button type="button" onClick={onNext} className="rounded bg-accent px-2.5 py-1 font-semibold text-white hover:opacity-90" title="Range done: on to the flop and the tree">
+            {!e.spot.board.length ? "Flop ›" : !e.spot.hero ? "Hand ›" : "Tree ›"}
+          </button>
         </div>
-        <SuitPicker suits={suits} onChange={onSuits} />
         <FilterTag filter={filter} onClear={() => setFilter(null)} />
         <HandGrid cells={cells} colors={[PREFLOP_COLOR]} total={total} display={display} onPaint={(h) => set(ofHand(h), freq / 100)} onUnpaint={(h) => set(ofHand(h), 0)} />
       </div>
@@ -1184,7 +1211,7 @@ function RangeScreen({
         display={display}
         filter={filter}
         onFilter={setFilter}
-        onFunnel={(r) => set(e.combos.filter((c) => rowOfAny(c.combo) === r && suits.has(suitKey(c.combo))).map((c) => c.combo), freq / 100)}
+        onFunnel={(r) => set(e.combos.filter((c) => rowOfAny(c.combo) === r).map((c) => c.combo), freq / 100)}
         funnelTitle={(r) => `${rowLabel(r)}: weight ${freq}%`}
       />
 
@@ -1250,6 +1277,7 @@ function VillainScreen({
   onSuits,
   onChange,
   onHero,
+  onVillain,
 }: {
   e: Engine;
   node: DecisionNode;
@@ -1261,6 +1289,7 @@ function VillainScreen({
   onSuits: (s: Set<string>) => void;
   onChange: (n: DecisionNode) => void;
   onHero: (k: number, i: number) => void;
+  onVillain: (i: number) => void;
 }) {
   const colors = colorsOf(node.actions);
   const passive = passiveOf(node);
@@ -1417,13 +1446,23 @@ function VillainScreen({
             <span>freq · hero eq · EV</span>
           </div>
           {node.actions.map((a, i) => (
-            <div key={a.id} className="flex items-center gap-2 py-0.5 tabular-nums">
+            <button
+              key={a.id}
+              type="button"
+              disabled={a.kind === "fold"}
+              onClick={() => onVillain(i)}
+              title={a.kind === "fold" ? "" : `Continue after villain's ${actionLabel(a).toLowerCase()}`}
+              className="group flex w-full items-center gap-2 rounded px-1 py-0.5 text-left tabular-nums enabled:hover:bg-inset"
+            >
               <span className="h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: colors[i] }} />
-              <span className="flex-1">{actionLabel(a)}</span>
+              <span className="flex-1">
+                {actionLabel(a)}
+                {a.kind !== "fold" && <span className="ml-1 text-muted opacity-0 group-hover:opacity-100">›</span>}
+              </span>
               <span className="w-12 text-right">{pct(out.parts![i].freq, 0)}</span>
               <span className="w-10 text-right text-muted">{a.kind === "fold" ? "" : pct(out.parts![i].eq, 0)}</span>
               <span className="w-12 text-right">{sgn(out.parts![i].value + base)}</span>
-            </div>
+            </button>
           ))}
         </div>
 
