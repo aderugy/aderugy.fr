@@ -8,6 +8,10 @@
 # checked once. To build an exe for a branch with no pull request, run it by hand
 # from the Actions tab (workflow_dispatch). Not a required check, so a pull request
 # it skips is never left waiting. Releases are built by aderugy-desktop-release.yml.
+#
+# Three jobs run side by side, so the run takes as long as the slowest one
+# (about 1 min 15 s) instead of their sum: the window pages and their screenshots,
+# the Go checks and the exe, and the Windows checks.
 
 name: aderugy-desktop CI
 
@@ -24,7 +28,31 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  pages:
+    name: Window pages and screenshots
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: tools/aderugy-desktop/internal/desktop/frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: tools/aderugy-desktop/internal/desktop/frontend/package-lock.json
+      - name: Tests, typecheck and build
+        run: npm ci && npm test && npm run build
+      - name: Screenshots on the fake bridge (mock/)
+        run: CHROME_PATH="$(command -v google-chrome)" npm run shots
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aderugy-desktop-shots
+          path: tools/aderugy-desktop/internal/desktop/frontend/shots/
+          if-no-files-found: error
+
   build:
+    name: Go checks and exe
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -36,17 +64,9 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: tools/aderugy-desktop/internal/desktop/frontend/package-lock.json
-      - name: Window pages (tests, typecheck + build)
+      - name: Window pages (embedded in the exe)
         working-directory: tools/aderugy-desktop/internal/desktop/frontend
-        run: npm ci && npm test && npm run build
-      - name: Screenshots on the fake bridge (mock/)
-        working-directory: tools/aderugy-desktop/internal/desktop/frontend
-        run: CHROME_PATH="$(command -v google-chrome)" npm run shots
-      - uses: actions/upload-artifact@v4
-        with:
-          name: aderugy-desktop-shots
-          path: tools/aderugy-desktop/internal/desktop/frontend/shots/
-          if-no-files-found: error
+        run: npm ci && npm run build
       - uses: actions/setup-go@v5
         with:
           go-version-file: tools/aderugy-desktop/go.mod
@@ -79,11 +99,11 @@ jobs:
           path: tools/aderugy-desktop/dist/aderugy-desktop.exe
           if-no-files-found: error
 
-  # The exe is cross-built on Linux, so only Windows sees a crash at start
-  # (v1.0.42 panicked during package init, before writing any log).
+  # Only Windows sees a crash at start (v1.0.42 panicked during package init,
+  # before writing any log). This job builds its own exe, with the same flags and
+  # placeholder pages, instead of waiting for the build job's: it starts at once.
   windows:
     name: Starts on Windows
-    needs: build
     runs-on: windows-2022
     defaults:
       run:
@@ -91,18 +111,19 @@ jobs:
         working-directory: tools/aderugy-desktop
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: aderugy-desktop-exe
-          path: tools/aderugy-desktop/dist
-      - name: The exe starts (MCP mode, empty stdin, must exit 0)
-        run: ./scripts/smoke-windows.ps1 dist/aderugy-desktop.exe
       - uses: actions/setup-go@v5
         with:
           go-version-file: tools/aderugy-desktop/go.mod
           cache-dependency-path: tools/aderugy-desktop/go.sum
-      - name: Window package tests on Windows (init, popout callbacks)
+      - name: Placeholder window pages (embedded by the desktop package)
         run: |
           New-Item -ItemType Directory -Force internal/desktop/frontend/dist | Out-Null
           [IO.File]::WriteAllText("$PWD/internal/desktop/frontend/dist/index.html", "")
-          go test -tags desktop,production ./internal/desktop/
+      - name: Build aderugy-desktop.exe
+        env:
+          CGO_ENABLED: "0"
+        run: go build -trimpath -tags desktop,production -ldflags "-s -w -H windowsgui" -o dist/aderugy-desktop.exe ./cmd/aderugy-desktop
+      - name: The exe starts (MCP mode, empty stdin, must exit 0)
+        run: ./scripts/smoke-windows.ps1 dist/aderugy-desktop.exe
+      - name: Window package tests on Windows (init, popout callbacks)
+        run: go test -tags desktop,production ./internal/desktop/
