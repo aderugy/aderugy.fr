@@ -27,6 +27,7 @@ const SHOTS = {
   "spot-turn": { page: "spot", clicks: [/^Call 15/, /^4\s*32$/] },
   "spot-saves": { page: "spot", clicks: [/AQ5r · 76s/] },
   "spot-range": { page: "spot", clicks: [/^▶\s*Sample$/, /^▶\s*BB$/, /^▶\s*vs open vs BTN$/, /^call\s*340$/i] },
+  "spot-new": { page: "spot", keys: ["Control+n"] },
   "spot-board": { page: "spot", clicks: [/^A\s*Q\s*5$/] },
   spread: { page: "pio", popup: "Spread" },
   ranges: { page: "ranges" },
@@ -81,6 +82,10 @@ try {
     await settle(page);
     for (const name of shot.clicks ?? []) {
       await page.getByRole("button", { name }).first().click();
+      await settle(page);
+    }
+    for (const key of shot.keys ?? []) {
+      await page.keyboard.press(key);
       await settle(page);
     }
     for (const name of shot.rightClicks ?? []) {
