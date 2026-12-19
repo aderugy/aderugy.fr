@@ -12,8 +12,8 @@
 name: Web CI
 
 on:
+  # Every base branch, so stacked pull requests are checked too.
   pull_request:
-    branches: [main]
   push:
     branches: [main]
 
