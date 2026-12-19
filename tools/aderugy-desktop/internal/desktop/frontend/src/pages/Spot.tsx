@@ -9,6 +9,7 @@ const GROUP_NAMES: Record<string, string> = { m: "Made hands", d: "Draws", c: "C
 import { Card, Combo, cx } from "./pioShared";
 import {
   actionLabel,
+  unsized,
   after,
   amountOf,
   type CardNode,
@@ -203,7 +204,7 @@ export function SpotPage({ active = true }: { active?: boolean }) {
     if (closes) {
       if (st.board.length >= 5 || st.heroBehind <= 0 || st.vilBehind <= 0) return { node, extra, child: null };
       child = { id: newId(), type: "card", card: null, next: null };
-    } else if (node.actor === "hero") child = newDecision("villain", true, st.board);
+    } else if (node.actor === "hero") child = newDecision("villain", true, st.board, undefined, !unsized(a));
     else {
       const made = heroDecision(true, st.board);
       child = made[0];
@@ -280,10 +281,18 @@ export function SpotPage({ active = true }: { active?: boolean }) {
     setSpot({ ...spot, range, rangeName: rangeName ?? spot.rangeName, villainRange: rangeName ? weightsToPio(range) : spot.villainRange });
 
   const heroStep = [...steps].reverse().find((s) => s.node.type === "decision" && s.node.actor === "hero");
+  // Flopzilla mode: an unsized bet or raise on the line → no EV anywhere below it.
+  const evOff = steps.some((st, k) => {
+    const nx = steps[k + 1];
+    if (st.node.type !== "decision") return false;
+    const a = nx ? st.node.actions.find((x) => x.next === nx.id) : st.node.actor === "hero" ? st.node.actions[st.node.pick ?? 0] : undefined;
+    return !!a && unsized(a);
+  });
 
   return (
     <div className="flex h-full min-h-0 flex-col">
       <LineBar
+        evOff={evOff}
         saves={<SavesMenu spot={spot} save={save} onOpen={replaceSpot} onRename={(name) => setSpot({ ...spot, name })} />}
         e={e}
         steps={steps}
@@ -335,6 +344,7 @@ export function SpotPage({ active = true }: { active?: boolean }) {
               onChange={(n) => putNodes({ [n.id]: n })}
               onHero={pickHero}
               onVillain={(i) => playVillain(steps.length - 1, i)}
+              evOff={evOff}
             />
           ) : !cur.node.actions.length ? (
             <div className="p-6 text-[12px]">
@@ -429,6 +439,7 @@ function LineBar({
   onChangeNode,
   onAddHero,
   onSpot,
+  evOff,
 }: {
   saves: React.ReactNode;
   e: Engine;
@@ -443,6 +454,7 @@ function LineBar({
   onDeal: (k: number, card: string) => void;
   onChangeNode: (n: DecisionNode) => void;
   onAddHero: (k: number, a: SpotAction) => void;
+  evOff: boolean;
   onSpot: (s: Spot) => void;
 }) {
   const [menu, setMenu] = useState<string | null>(null);
@@ -531,7 +543,7 @@ function LineBar({
               <Pop open={menu === s.id} onClose={close} className="left-3 w-56">
                 <HeroMenu
                   node={node}
-                  values={out.actions!.map((v) => v + s.state.heroAdded)}
+                  values={out.actions!.map((v, i) => (unsized(node.actions[i]) ? NaN : v + s.state.heroAdded))}
                   best={out.best ?? 0}
                   colors={colors}
                   facing={s.state.vil > s.state.hero}
@@ -568,7 +580,7 @@ function LineBar({
                   style={{ borderColor: colors[i], color: colors[i] }}
                 >
                   {actionLabel(a)}
-                  {a.kind !== "fold" && a.kind !== "check" && ` ${fmt(amountOf(a, "villain", s.state), 1)}`}
+                  {a.kind !== "fold" && a.kind !== "check" && amountOf(a, "villain", s.state) > 0 && ` ${fmt(amountOf(a, "villain", s.state), 1)}`}
                 </button>
               ))}
             </span>
@@ -1457,6 +1469,7 @@ function VillainScreen({
   onChange,
   onHero,
   onVillain,
+  evOff,
 }: {
   e: Engine;
   node: DecisionNode;
@@ -1469,6 +1482,7 @@ function VillainScreen({
   onChange: (n: DecisionNode) => void;
   onHero: (k: number, i: number) => void;
   onVillain: (i: number) => void;
+  evOff: boolean;
 }) {
   const colors = colorsOf(node.actions);
   const passive = passiveOf(node);
@@ -1594,7 +1608,7 @@ function VillainScreen({
       />
 
       <div className="flex w-[300px] shrink-0 flex-col gap-3 overflow-y-auto">
-        {heroNode && heroOut && (
+        {heroNode && heroOut && !evOff && (
           <div className="rounded-lg border border-line bg-surface p-3">
             <div className="flex items-baseline justify-between text-[12px] text-muted">
               <span>Hero · {STREET[heroStep!.state.board.length]}</span>
@@ -1624,7 +1638,7 @@ function VillainScreen({
         <div className="rounded-lg border border-line bg-surface p-3 text-[12px]">
           <div className="mb-1.5 flex justify-between text-muted">
             <span>Villain</span>
-            <span>freq · hero eq · EV</span>
+            <span>{evOff ? "freq · hero eq" : "freq · hero eq · EV"}</span>
           </div>
           {node.actions.map((a, i) => (
             <button
@@ -1642,7 +1656,7 @@ function VillainScreen({
               </span>
               <span className="w-12 text-right">{pct(out.parts![i].freq, 0)}</span>
               <span className="w-10 text-right text-muted">{a.kind === "fold" ? "" : pct(out.parts![i].eq, 0)}</span>
-              <span className="w-12 text-right">{sgn(out.parts![i].value + base)}</span>
+              {!evOff && <span className="w-12 text-right">{sgn(out.parts![i].value + base)}</span>}
             </button>
           ))}
         </div>
