@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { GRID_HANDS, handCombos, SUIT_COLORS, SUIT_SYMBOLS, type Suit } from "@/lib/solver/cards";
 import { betRamp, foldColor, passiveColor, PREFLOP_COLOR } from "@/lib/solver/colors";
 import { api, load, SignedOutError, type SpotRow, store } from "../api";
@@ -33,6 +33,8 @@ import {
   emptySpot,
   ready,
   splitFor,
+  stateWeights,
+  weightsToFlopzilla,
   spotName,
   type Spot,
   type SpotAction,
@@ -289,8 +291,46 @@ export function SpotPage({ active = true }: { active?: boolean }) {
     return !!a && unsized(a);
   });
 
+  // Copy: right-click menus, and Ctrl+C / Ctrl+V (the range on screen, Pio text; paste loads a range).
+  const [copyAt, setCopyAt] = useState<{ x: number; y: number; title: string; weights: () => Record<string, number> } | null>(null);
+  const askCopy: CopyAsk = (ev, title, weights) => {
+    ev.preventDefault();
+    setCopyAt({ x: Math.min(ev.clientX, window.innerWidth - 200), y: ev.clientY, title, weights });
+  };
+  const clip = useRef<{ copy: () => string; paste: (t: string) => void }>({ copy: () => "", paste: () => {} });
+  clip.current = {
+    copy: () => weightsToPio(mode === "range" || !ready(spot) ? rangeWeights(spot) : stateWeights(e, cur.state)),
+    paste: (t: string) => {
+      const w = textToWeights(t);
+      if (!Object.keys(w).length) return;
+      setRange(w, "Pasted");
+      setMode("range");
+    },
+  };
+  useEffect(() => {
+    if (!active) return;
+    const typing = (t: EventTarget | null) => t instanceof HTMLElement && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable);
+    const onCopy = (ev: ClipboardEvent) => {
+      if (typing(ev.target) || String(window.getSelection() ?? "").trim()) return;
+      ev.preventDefault();
+      ev.clipboardData?.setData("text/plain", clip.current.copy());
+    };
+    const onPaste = (ev: ClipboardEvent) => {
+      if (typing(ev.target)) return;
+      const t = ev.clipboardData?.getData("text/plain") ?? "";
+      if (!t.trim()) return;
+      ev.preventDefault();
+      clip.current.paste(t);
+    };
+    window.addEventListener("copy", onCopy);
+    window.addEventListener("paste", onPaste);
+    return () => (window.removeEventListener("copy", onCopy), window.removeEventListener("paste", onPaste));
+  }, [active]);
+
   return (
+    <CopyCtx.Provider value={askCopy}>
     <div className="flex h-full min-h-0 flex-col">
+      {copyAt && <CopyMenu at={copyAt} onClose={() => setCopyAt(null)} />}
       <LineBar
         evOff={evOff}
         saves={<SavesMenu spot={spot} save={save} onOpen={replaceSpot} onRename={(name) => setSpot({ ...spot, name })} />}
@@ -369,6 +409,7 @@ export function SpotPage({ active = true }: { active?: boolean }) {
         </div>
       </div>
     </div>
+    </CopyCtx.Provider>
   );
 }
 
@@ -424,6 +465,36 @@ function Pop({ open, onClose, children, className }: { open: boolean; onClose: (
   );
 }
 
+/** Right-click on a range (preflop, a street, one of villain's actions): copy it as Pio or Flopzilla text. */
+type CopyAsk = (ev: React.MouseEvent, title: string, weights: () => Record<string, number>) => void;
+const CopyCtx = createContext<CopyAsk>(() => {});
+
+function CopyMenu({ at, onClose }: { at: { x: number; y: number; title: string; weights: () => Record<string, number> }; onClose: () => void }) {
+  const [done, setDone] = useState<string | null>(null);
+  useEffect(() => {
+    const off = (ev: MouseEvent) => !(ev.target instanceof Element && ev.target.closest("[data-copy-menu]")) && onClose();
+    const esc = (ev: KeyboardEvent) => ev.key === "Escape" && onClose();
+    window.addEventListener("mousedown", off);
+    window.addEventListener("keydown", esc);
+    return () => (window.removeEventListener("mousedown", off), window.removeEventListener("keydown", esc));
+  }, [onClose]);
+  const copy = (kind: "Pio" | "Flopzilla") => {
+    const w = at.weights();
+    copyText(kind === "Pio" ? weightsToPio(w) : weightsToFlopzilla(w)).then(() => (setDone(kind), setTimeout(onClose, 500)));
+  };
+  return (
+    <div data-copy-menu className="fixed z-50 w-48 rounded-md border border-line bg-surface p-1 text-[12px] shadow-lg" style={{ left: at.x, top: at.y }}>
+      <div className="truncate px-2 py-1 text-[11px] text-muted">{at.title}</div>
+      {(["Pio", "Flopzilla"] as const).map((k) => (
+        <button key={k} type="button" onClick={() => copy(k)} className="flex w-full items-center rounded px-2 py-1 text-left hover:bg-inset">
+          Copy {k}
+          {done === k && <span className="ml-auto text-accent">✓</span>}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function LineBar({
   saves,
   e,
@@ -463,6 +534,7 @@ function LineBar({
   const last = steps.length - 1;
   const hero = [e.spot.hero.slice(0, 2), e.spot.hero.slice(2, 4)].filter(Boolean);
   const rangeCombos = sum(Float64Array.from(e.combos, (c) => c.w));
+  const askCopy = useContext(CopyCtx);
   return (
     <div className="relative flex h-10 shrink-0 items-center gap-1 border-b border-line bg-surface px-3 text-[12px]">
       {saves}
@@ -470,6 +542,7 @@ function LineBar({
       <button
         type="button"
         onClick={onRange}
+        onContextMenu={(ev) => askCopy(ev, "Villain's range", () => rangeWeights(e.spot))}
         className={cx("flex items-center gap-1.5 rounded px-1.5 py-0.5 font-medium text-[#1a1a19]", mode === "range" ? "ring-2 ring-foreground/70" : "opacity-80 hover:opacity-100")}
         style={{ backgroundColor: PREFLOP_COLOR }}
         title={`Villain's range${e.spot.rangeName ? `: ${e.spot.rangeName}` : ""}`}
@@ -575,6 +648,7 @@ function LineBar({
                   type="button"
                   disabled={a.kind === "fold"}
                   onClick={() => onVillain(k, i)}
+                  onContextMenu={(ev) => askCopy(ev, `Villain ${actionLabel(a).toLowerCase()}`, () => stateWeights(e, s.state, node, i))}
                   title={a.kind === "fold" ? "" : `Continue after villain's ${actionLabel(a).toLowerCase()}`}
                   className="rounded border px-1.5 py-0.5 disabled:opacity-40"
                   style={{ borderColor: colors[i], color: colors[i] }}
@@ -590,7 +664,13 @@ function LineBar({
         return (
           <span key={s.id} className="relative flex items-center gap-1">
             <span className="text-muted/60">›</span>
-            <button type="button" onClick={() => onGo(k)} className="flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-inset" title="Back to villain's split here">
+            <button
+              type="button"
+              onClick={() => onGo(k)}
+              onContextMenu={(ev) => askCopy(ev, `Villain ${actionLabel(node.actions[i]).toLowerCase()}`, () => stateWeights(e, s.state, node, i))}
+              className="flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-inset"
+              title="Back to villain's split here · right-click: copy this range"
+            >
               <span className="h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: colors[i] }} />
               {actionLabel(node.actions[i])}
             </button>
@@ -1488,6 +1568,7 @@ function VillainScreen({
   const passive = passiveOf(node);
   const firstActive = node.actions.findIndex((a) => a.kind === "call" || a.kind === "bet");
   const [brushRaw, setBrush] = useState(firstActive >= 0 ? firstActive : 0);
+  const askCopy = useContext(CopyCtx);
   const brush = Math.min(brushRaw, node.actions.length - 1);
   const [freq, setFreq] = useState(100);
   const [filter, setFilter] = useState<string | null>(null);
@@ -1529,18 +1610,25 @@ function VillainScreen({
     return m;
   }, [e, state, node, freqs, filter, catsOfCombo, eqs, live]);
 
-  const vector = () => {
-    const f = node.actions.map(() => 0);
+  /**
+   * A hand can take several actions: painting sets the brush's frequency only. The other
+   * active actions keep theirs (scaled down if they no longer fit) and the passive one
+   * (fold, else check) takes what is left. Set raise 50 %, then call 50 %: raise 50 / call 50.
+   */
+  const mix = (cur: number[]) => {
     const x = freq / 100;
+    const f = node.actions.map((_, i) => (i === brush || i === passive ? 0 : (cur[i] ?? 0)));
+    const others = f.reduce((a, b) => a + b, 0);
+    const room = 1 - x;
+    if (others > room + 1e-9) for (let i = 0; i < f.length; i++) f[i] *= room / others;
     f[brush] += x;
-    f[passive] += 1 - x;
+    f[passive] += Math.max(0, 1 - f.reduce((a, b) => a + b, 0));
     return f;
   };
   const assign = (test: (k: number) => boolean) => {
-    const v = vector();
     const combos = { ...node.split!.combos };
     e.combos.forEach((c, k) => {
-      if (state.w[k] > 0 && suits.has(suitKey(c.combo)) && test(k)) combos[c.combo] = v;
+      if (state.w[k] > 0 && suits.has(suitKey(c.combo)) && test(k)) combos[c.combo] = mix(freqs[k]);
     });
     onChange({ ...node, split: { rows: node.split!.rows, combos } });
   };
@@ -1571,7 +1659,8 @@ function VillainScreen({
               key={a.id}
               type="button"
               onClick={() => setBrush(i)}
-              title="Paint with this action"
+              onContextMenu={(ev) => askCopy(ev, `Villain ${actionLabel(a).toLowerCase()}`, () => stateWeights(e, state, node, i))}
+              title="Paint with this action · right-click: copy its range"
               className={cx("flex items-center gap-1.5 rounded-md px-2 py-1 font-medium text-[#1a1a19]", brush === i ? "ring-2 ring-foreground/80" : "opacity-60 hover:opacity-90")}
               style={{ backgroundColor: colors[i] }}
             >
@@ -1646,6 +1735,7 @@ function VillainScreen({
               type="button"
               disabled={a.kind === "fold"}
               onClick={() => onVillain(i)}
+              onContextMenu={(ev) => askCopy(ev, `Villain ${actionLabel(a).toLowerCase()}`, () => stateWeights(e, state, node, i))}
               title={a.kind === "fold" ? "" : `Continue after villain's ${actionLabel(a).toLowerCase()}`}
               className="group flex w-full items-center gap-2 rounded px-1 py-0.5 text-left tabular-nums enabled:hover:bg-inset"
             >
