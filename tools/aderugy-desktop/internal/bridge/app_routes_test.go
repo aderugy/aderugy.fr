@@ -195,3 +195,35 @@ func TestAppSpotsChecks(t *testing.T) {
 		}
 	}
 }
+
+func TestCustomPalettes(t *testing.T) {
+	good := map[string]any{"id": "cabc1", "label": " Mine ", "ramp": []any{"#111111", "#222222", "#333333", "#444444"}, "passive": "#00ff00", "fold": "#0000ff"}
+	bad := map[string]any{"id": "cabc2", "label": "Bad", "ramp": []any{"#111111", "#222222", "#333333"}, "passive": "#00ff00", "fold": "#0000ff"}
+	got := cleanPalettes([]any{good, bad, good, "junk"})
+	if len(got) != 1 || got[0].Label != "Mine" {
+		t.Fatalf("cleanPalettes: %+v", got)
+	}
+	p := prefsOf(map[string]any{"poker_palette": "cabc1", "poker_custom_palettes": []any{good}})
+	if p.Palette != "cabc1" || len(p.Custom) != 1 {
+		t.Fatalf("prefsOf: %+v", p)
+	}
+	if p = prefsOf(map[string]any{"poker_palette": "cgone"}); p.Palette != "" || p.Custom == nil {
+		t.Fatalf("a deleted palette should not be in use: %+v", p)
+	}
+
+	a := newWindowApp(t)
+	for _, body := range []string{
+		`{"palette":"cnope","custom":[]}`, // not in the list
+		`{"palette":"pio","custom":[{"id":"x","label":"a","ramp":[],"passive":"#000000","fold":"#000000"}]}`,
+		`{"palette":"pio","custom":[` + strings.Repeat(`{},`, 3) + `{}]}`,
+	} {
+		if code, _ := appDo(t, a, "POST", "/app/prefs", body); code != 400 {
+			t.Fatalf("%s accepted: %d", body, code)
+		}
+	}
+	// Valid: reaches the account, which is signed out here.
+	b, _ := json.Marshal(map[string]any{"palette": "cabc1", "custom": []any{good}})
+	if code, body := appDo(t, a, "POST", "/app/prefs", string(b)); code != 401 {
+		t.Fatalf("valid prefs: %d %v", code, body)
+	}
+}

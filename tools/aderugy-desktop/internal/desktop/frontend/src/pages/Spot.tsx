@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { GRID_HANDS, handCombos } from "@/lib/solver/cards";
-import { betRamp, FOLD_COLOR, PASSIVE_COLOR } from "@/lib/solver/colors";
+import { betRamp, foldColor, passiveColor } from "@/lib/solver/colors";
 import { api, load, SignedOutError, type SpotRow, store } from "../api";
 import { Card, Combo, cx } from "./pioShared";
 import {
@@ -52,7 +52,7 @@ function colorsOf(actions: SpotAction[]): string[] {
     .map((a, i) => ({ a, i }))
     .filter(({ a }) => a.kind === "bet" || a.kind === "raise")
     .sort((x, y) => (y.a.kind === "raise" ? 100 : 0) + (y.a.size ?? 0) - ((x.a.kind === "raise" ? 100 : 0) + (x.a.size ?? 0)));
-  const out: string[] = actions.map((a) => (a.kind === "fold" ? FOLD_COLOR : PASSIVE_COLOR));
+  const out: string[] = actions.map((a) => (a.kind === "fold" ? foldColor() : passiveColor()));
   aggr.forEach(({ i }, k) => (out[i] = ramp[Math.min(ramp.length - 1, Math.round((k * (ramp.length - 1)) / Math.max(1, aggr.length - 1)))]));
   return out;
 }

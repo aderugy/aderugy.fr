@@ -1,8 +1,17 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { api, type AppConfig, type BridgeStatus, type Config } from "../api";
 import { STATE_COLORS, STATE_LABELS } from "../BridgeDot";
-import { ACTION_PALETTES, FOLD_COLOR, PASSIVE_COLOR, type ActionPaletteId } from "@/lib/solver/colors";
-import { choosePalette, currentPalette } from "../palette";
+import {
+  ACTION_PALETTES,
+  DEFAULT_ACTION_PALETTE,
+  MAX_CUSTOM_PALETTES,
+  MAX_PALETTE_LABEL,
+  newCustomPaletteId,
+  paletteColors,
+  type ActionPaletteId,
+  type CustomPalette,
+} from "@/lib/solver/colors";
+import { currentPalettes, PALETTES_CHANGED, savePalettes, type PaletteState } from "../palette";
 
 const UPDATE_LABELS: Record<string, string> = {
   dev: "Local build",
@@ -226,7 +235,15 @@ export function SettingsPage({ active }: { active: boolean }) {
               )
             }
           >
-            <Row label="Colours" hint={account?.signedIn ? "Bet/raise colours, saved on your account. The window reloads." : "Bet/raise colours, this computer only (sign in to keep them on your account). The window reloads."}>
+            <Row
+              top
+              label="Colours"
+              hint={
+                account?.signedIn
+                  ? "Action colours, saved on your account. Changing the ones in use reloads the window."
+                  : "Action colours, this computer only (sign in to keep them on your account). Changing the ones in use reloads the window."
+              }
+            >
               <Palettes signedIn={!!account?.signedIn} onError={(t) => setFlash({ ok: false, text: "Colours not saved: " + t })} />
             </Row>
           </Section>
@@ -557,48 +574,276 @@ function IconBtn({ onClick, title, children }: { onClick: () => void; title: str
   );
 }
 
-/** Bet/raise colours: one swatch strip per palette, largest sizing on the left. */
+type Draft = { id: string | null; label: string; colors: string[] };
+
+const SLOT_LABELS = ["Biggest bet", "Big bet", "Small bet", "Smallest bet", "Check / call", "Fold"];
+const SLOT_SHORT = ["Bet 1", "2", "3", "4", "Call", "Fold"];
+const HEX = /^#[0-9a-f]{6}$/;
+
+const allColors = (id: string, custom: CustomPalette[]) => {
+  const c = paletteColors(id, custom) ?? paletteColors(DEFAULT_ACTION_PALETTE)!;
+  return [...c.ramp, c.passive, c.fold];
+};
+
+/**
+ * Action colours: one swatch strip per palette (largest sizing on the left,
+ * then check/call and fold), the built-in ones then the user's own, which
+ * can be made, edited and deleted here.
+ */
 function Palettes({ signedIn, onError }: { signedIn: boolean; onError: (text: string) => void }) {
-  const [busy, setBusy] = useState<ActionPaletteId | null>(null);
-  const current = currentPalette();
-  const pick = async (id: ActionPaletteId) => {
-    if (id === current || busy) return;
-    setBusy(id);
-    const err = await choosePalette(id, signedIn);
+  const [state, setState] = useState(currentPalettes);
+  const [busy, setBusy] = useState(false);
+  const [draft, setDraft] = useState<Draft | null>(null);
+
+  useEffect(() => {
+    const on = () => setState(currentPalettes());
+    window.addEventListener(PALETTES_CHANGED, on);
+    return () => window.removeEventListener(PALETTES_CHANGED, on);
+  }, []);
+
+  const save = async (next: PaletteState) => {
+    if (busy) return false;
+    setBusy(true);
+    const err = await savePalettes(next, signedIn);
+    setBusy(false);
     if (err) {
-      setBusy(null);
       onError(err);
+      return false;
     }
+    setState(currentPalettes());
+    return true;
   };
+
+  const pick = (id: string) => {
+    if (id !== state.palette) void save({ ...state, palette: id });
+  };
+
+  const commit = async () => {
+    if (!draft) return;
+    const p: CustomPalette = {
+      id: draft.id ?? newCustomPaletteId(),
+      label: draft.label.trim(),
+      ramp: draft.colors.slice(0, 4) as CustomPalette["ramp"],
+      passive: draft.colors[4],
+      fold: draft.colors[5],
+    };
+    const custom = draft.id ? state.custom.map((c) => (c.id === p.id ? p : c)) : [...state.custom, p];
+    // A new palette is put in use; an edited one stays as it was.
+    if (await save({ custom, palette: draft.id ? state.palette : p.id })) setDraft(null);
+  };
+
+  const remove = async () => {
+    if (!draft?.id) return;
+    const custom = state.custom.filter((c) => c.id !== draft.id);
+    const palette = state.palette === draft.id ? DEFAULT_ACTION_PALETTE : state.palette;
+    if (await save({ custom, palette })) setDraft(null);
+  };
+
+  const chips: { id: string; label: string; custom?: CustomPalette }[] = [
+    ...(Object.keys(ACTION_PALETTES) as ActionPaletteId[]).map((id) => ({ id, label: ACTION_PALETTES[id].label })),
+    ...state.custom.map((c) => ({ id: c.id, label: c.label, custom: c })),
+  ];
+  const full = state.custom.length >= MAX_CUSTOM_PALETTES;
+
   return (
-    <div role="radiogroup" className="flex flex-wrap gap-1.5">
-      {(Object.keys(ACTION_PALETTES) as ActionPaletteId[]).map((id) => {
-        const p = ACTION_PALETTES[id];
-        const on = id === current;
-        return (
-          <button
-            key={id}
-            type="button"
-            role="radio"
-            aria-checked={on}
-            onClick={() => pick(id)}
-            title={on ? p.label + " (in use)" : p.label}
-            className={[
-              "flex h-7 items-center gap-2 rounded-md border px-2 text-xs",
-              on ? "border-accent ring-1 ring-accent" : "border-line hover:bg-inset",
-            ].join(" ")}
-          >
-            <span className="flex h-3 w-16 overflow-hidden rounded-[3px]">
-              {[...p.ramp, PASSIVE_COLOR, FOLD_COLOR].map((c) => (
-                <span key={c} className="flex-1" style={{ backgroundColor: c }} />
-              ))}
-            </span>
-            {p.label}
-            {busy === id && <span className="text-muted">…</span>}
-          </button>
-        );
-      })}
+    <div className="flex min-w-0 flex-1 flex-col gap-2">
+      <div role="radiogroup" className="flex flex-wrap gap-1.5">
+        {chips.map(({ id, label, custom }) => {
+          const on = id === state.palette;
+          const editing = draft?.id === id;
+          return (
+            <div
+              key={id}
+              className={[
+                "flex h-7 items-center rounded-md border text-xs",
+                on ? "border-accent ring-1 ring-accent" : "border-line",
+                editing ? "bg-inset" : "",
+              ].join(" ")}
+            >
+              <button
+                type="button"
+                role="radio"
+                aria-checked={on}
+                onClick={() => pick(id)}
+                title={on ? label + " (in use)" : "Use " + label}
+                className={["flex h-full items-center gap-2 rounded-md px-2", on ? "" : "hover:bg-inset"].join(" ")}
+              >
+                <Swatches colors={allColors(id, state.custom)} />
+                <span className="max-w-[10rem] truncate">{label}</span>
+              </button>
+              {custom && (
+                <button
+                  type="button"
+                  title={"Edit " + label}
+                  aria-label={"Edit " + label}
+                  onClick={() => setDraft(editing ? null : { id, label, colors: allColors(id, state.custom) })}
+                  className="flex h-full items-center rounded-r-md pl-0.5 pr-1.5 text-muted hover:text-foreground"
+                >
+                  <IconPencil />
+                </button>
+              )}
+            </div>
+          );
+        })}
+        <button
+          type="button"
+          disabled={full}
+          onClick={() =>
+            setDraft(draft && !draft.id ? null : { id: null, label: "", colors: allColors(state.palette, state.custom) })
+          }
+          title={full ? `At most ${MAX_CUSTOM_PALETTES} palettes of your own` : "New palette, starting from the one in use"}
+          className={[
+            "flex h-7 items-center gap-1 rounded-md border border-dashed px-2 text-xs text-muted hover:bg-inset hover:text-foreground disabled:opacity-40",
+            draft && !draft.id ? "border-accent bg-inset" : "border-line",
+          ].join(" ")}
+        >
+          <IconPlus /> New
+        </button>
+        {busy && <span className="self-center text-xs text-muted">…</span>}
+      </div>
+      {draft && (
+        <PaletteEditor
+          draft={draft}
+          onChange={setDraft}
+          onSave={commit}
+          onCancel={() => setDraft(null)}
+          onDelete={draft.id ? remove : undefined}
+          busy={busy}
+          inUse={draft.id === state.palette}
+        />
+      )}
     </div>
+  );
+}
+
+function Swatches({ colors, className = "h-3 w-16" }: { colors: string[]; className?: string }) {
+  return (
+    <span className={["flex shrink-0 overflow-hidden rounded-[3px]", className].join(" ")}>
+      {colors.map((c, i) => (
+        <span key={i} className="flex-1" style={{ backgroundColor: c }} />
+      ))}
+    </span>
+  );
+}
+
+/** Name, six colours (picker + hex), a preview, and save / delete. */
+function PaletteEditor({
+  draft,
+  onChange,
+  onSave,
+  onCancel,
+  onDelete,
+  busy,
+  inUse,
+}: {
+  draft: Draft;
+  onChange: (d: Draft) => void;
+  onSave: () => void;
+  onCancel: () => void;
+  onDelete?: () => void;
+  busy: boolean;
+  inUse: boolean;
+}) {
+  const [confirm, setConfirm] = useState(false);
+  const setColor = (i: number, v: string) =>
+    onChange({ ...draft, colors: draft.colors.map((c, k) => (k === i ? v : c)) });
+  const label = draft.label.trim();
+  const valid = label.length > 0 && label.length <= MAX_PALETTE_LABEL && draft.colors.every((c) => HEX.test(c));
+  const colorOk = (c: string) => (HEX.test(c) ? c : "#000000");
+  const reloads = inUse || !draft.id;
+
+  return (
+    <div
+      className="flex flex-col gap-2 rounded-lg border border-line bg-inset/60 p-2.5"
+      onKeyDown={(e) => {
+        if (e.key === "Escape") onCancel();
+        if (e.key === "Enter" && valid && !busy && (e.target as HTMLElement).tagName === "INPUT") onSave();
+      }}
+    >
+      <div className="flex items-center gap-2">
+        <input
+          autoFocus
+          value={draft.label}
+          maxLength={MAX_PALETTE_LABEL}
+          placeholder="Palette name"
+          onChange={(e) => onChange({ ...draft, label: e.target.value })}
+          className="h-7 min-w-0 flex-1 rounded-md border border-line bg-background px-2 text-sm outline-none focus:border-accent"
+        />
+        <Preview colors={draft.colors.map(colorOk)} />
+      </div>
+      <div className="grid grid-cols-6 gap-1.5">
+        {draft.colors.map((c, i) => (
+          <label key={i} className="flex min-w-0 flex-col gap-1" title={SLOT_LABELS[i]}>
+            <span className="text-[10px] text-muted">{SLOT_SHORT[i]}</span>
+            <span className="relative block h-7 overflow-hidden rounded-md border border-line" style={{ backgroundColor: colorOk(c) }}>
+              <input
+                type="color"
+                value={colorOk(c)}
+                onChange={(e) => setColor(i, e.target.value.toLowerCase())}
+                aria-label={SLOT_LABELS[i]}
+                className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+              />
+            </span>
+            <input
+              value={c}
+              spellCheck={false}
+              maxLength={7}
+              onChange={(e) => {
+                const v = e.target.value.trim().toLowerCase();
+                setColor(i, v && !v.startsWith("#") ? "#" + v : v);
+              }}
+              aria-label={SLOT_LABELS[i] + " (hex)"}
+              className={[
+                "h-6 w-full min-w-0 rounded border bg-background px-1 font-mono text-[11px] outline-none focus:border-accent",
+                HEX.test(c) ? "border-line" : "border-red-500",
+              ].join(" ")}
+            />
+          </label>
+        ))}
+      </div>
+      <div className="flex items-center gap-1.5">
+        {onDelete &&
+          (confirm ? (
+            <>
+              <span className="text-xs text-muted">Delete “{draft.label}”?</span>
+              <Btn onClick={onDelete} disabled={busy}>
+                Delete
+              </Btn>
+              <Btn onClick={() => setConfirm(false)}>Keep</Btn>
+            </>
+          ) : (
+            <IconBtn title="Delete this palette" onClick={() => setConfirm(true)}>
+              <IconTrash />
+            </IconBtn>
+          ))}
+        <span className="ml-auto text-[11px] text-muted">{reloads ? "The window reloads" : ""}</span>
+        <Btn onClick={onCancel}>Cancel</Btn>
+        <Btn primary onClick={onSave} disabled={!valid || busy} title={valid ? undefined : "A name and six #rrggbb colours"}>
+          {draft.id ? "Save" : "Create"}
+        </Btn>
+      </div>
+    </div>
+  );
+}
+
+/** A strategy bar as the grid draws it: all-in → small bet, then check, then fold. */
+function Preview({ colors }: { colors: string[] }) {
+  const parts = [
+    { w: 10, t: "AI" },
+    { w: 14, t: "75" },
+    { w: 18, t: "50" },
+    { w: 12, t: "33" },
+    { w: 28, t: "X" },
+    { w: 18, t: "F" },
+  ];
+  return (
+    <span className="flex h-7 w-56 shrink-0 overflow-hidden rounded-md text-[10px] font-semibold text-black/70" aria-hidden>
+      {parts.map((p, i) => (
+        <span key={i} className="flex items-center justify-center" style={{ width: p.w + "%", backgroundColor: colors[i] }}>
+          {p.t}
+        </span>
+      ))}
+    </span>
   );
 }
 
@@ -743,6 +988,21 @@ const IconEye = () => (
   <Svg>
     <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" />
     <circle cx="12" cy="12" r="3" />
+  </Svg>
+);
+const IconPencil = () => (
+  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <path d="M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4" />
+  </svg>
+);
+const IconPlus = () => (
+  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden>
+    <path d="M12 5v14M5 12h14" />
+  </svg>
+);
+const IconTrash = () => (
+  <Svg>
+    <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6" />
   </Svg>
 );
 const IconEyeOff = () => (

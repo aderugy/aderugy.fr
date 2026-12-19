@@ -1,13 +1,14 @@
 /**
- * Action colours for strategies: fold is always blue, check/call always
- * green, and bets/raises run along a warm ramp where the bigger the sizing,
- * the darker the colour.
+ * Action colours for strategies: fold is blue, check/call green, and
+ * bets/raises run along a warm ramp where the bigger the sizing, the darker
+ * the colour.
  *
- * The bet ramp is a per-user setting (aderugy-desktop → Settings): "pio", the
+ * The palette is a per-user setting (aderugy-desktop → Settings): "pio", the
  * solver's own pastel reds (the default), "pastel", the same pastel tones
- * spread further apart in hue and lightness, and "vivid", saturated wine →
- * red → orange → sand. setActionPalette switches it for every colour computed
- * afterwards; colours already handed out are not changed.
+ * spread further apart in hue and lightness, "vivid", saturated wine → red →
+ * orange → sand, or one of the user's own palettes (CustomPalette: four bet
+ * colours plus check/call and fold). setActionPalette switches it for every
+ * colour computed afterwards; colours already handed out are not changed.
  */
 
 import type { ActionKind, StrategyAction } from "./types";
@@ -28,25 +29,107 @@ export const DEFAULT_ACTION_PALETTE: ActionPaletteId = "pio";
 export const isActionPalette = (x: unknown): x is ActionPaletteId =>
   typeof x === "string" && Object.hasOwn(ACTION_PALETTES, x);
 
-let palette: ActionPaletteId = DEFAULT_ACTION_PALETTE;
+/** A palette the user made: ids start with "c", colours are #rrggbb. */
+export interface CustomPalette {
+  id: string;
+  label: string;
+  /** Bet/raise colours, largest sizing → smallest. */
+  ramp: [string, string, string, string];
+  passive: string;
+  fold: string;
+}
+
+export const MAX_CUSTOM_PALETTES = 12;
+export const MAX_PALETTE_LABEL = 24;
+
+const HEX = /^#[0-9a-f]{6}$/;
+const CUSTOM_ID = /^c[a-z0-9]{1,16}$/;
+
+export const isCustomPaletteId = (x: unknown): x is string => typeof x === "string" && CUSTOM_ID.test(x);
+
+export function isCustomPalette(x: unknown): x is CustomPalette {
+  if (!x || typeof x !== "object") return false;
+  const p = x as Record<string, unknown>;
+  return (
+    isCustomPaletteId(p.id) &&
+    typeof p.label === "string" &&
+    p.label.trim().length > 0 &&
+    p.label.length <= MAX_PALETTE_LABEL &&
+    Array.isArray(p.ramp) &&
+    p.ramp.length === 4 &&
+    p.ramp.every((c) => typeof c === "string" && HEX.test(c)) &&
+    typeof p.passive === "string" &&
+    HEX.test(p.passive) &&
+    typeof p.fold === "string" &&
+    HEX.test(p.fold)
+  );
+}
+
+/** The valid palettes of a stored list, without duplicate ids, at most MAX_CUSTOM_PALETTES. */
+export function cleanCustomPalettes(x: unknown): CustomPalette[] {
+  if (!Array.isArray(x)) return [];
+  const seen = new Set<string>();
+  const out: CustomPalette[] = [];
+  for (const p of x) {
+    if (!isCustomPalette(p) || seen.has(p.id)) continue;
+    seen.add(p.id);
+    out.push({ id: p.id, label: p.label.trim(), ramp: [...p.ramp], passive: p.passive, fold: p.fold });
+    if (out.length === MAX_CUSTOM_PALETTES) break;
+  }
+  return out;
+}
+
+/** A fresh id for a new custom palette. */
+export function newCustomPaletteId(): string {
+  return "c" + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36);
+}
+
+/** The colours of any palette, built-in or custom. */
+export function paletteColors(
+  id: string,
+  custom: CustomPalette[] = [],
+): { ramp: string[]; passive: string; fold: string } | null {
+  if (isActionPalette(id)) return { ramp: ACTION_PALETTES[id].ramp, passive: PASSIVE_COLOR, fold: FOLD_COLOR };
+  const c = custom.find((p) => p.id === id);
+  return c ? { ramp: c.ramp, passive: c.passive, fold: c.fold } : null;
+}
+
+let palette: string = DEFAULT_ACTION_PALETTE;
+let colors = paletteColors(DEFAULT_ACTION_PALETTE)!;
 
 /** The bet ramp in use, largest (darkest) → smallest (lightest). */
 export function betRamp(): string[] {
-  return ACTION_PALETTES[palette].ramp;
+  return colors.ramp;
 }
 
-export function actionPalette(): ActionPaletteId {
+/** The check/call colour in use. */
+export function passiveColor(): string {
+  return colors.passive;
+}
+
+/** The fold colour in use. */
+export function foldColor(): string {
+  return colors.fold;
+}
+
+/** The id of the palette in use: a built-in id or a custom palette's. */
+export function actionPalette(): string {
   return palette;
 }
 
-/** Switches the bet ramp; an unknown id goes back to the default. */
-export function setActionPalette(id: unknown): void {
-  palette = isActionPalette(id) ? id : DEFAULT_ACTION_PALETTE;
+/**
+ * Switches the palette; custom lists the user's own palettes, which id may
+ * name. An unknown id goes back to the default.
+ */
+export function setActionPalette(id: unknown, custom: CustomPalette[] = []): void {
+  const c = typeof id === "string" ? paletteColors(id, custom) : null;
+  palette = c ? (id as string) : DEFAULT_ACTION_PALETTE;
+  colors = c ?? paletteColors(DEFAULT_ACTION_PALETTE)!;
 }
 
 /** Swatches offered by the manual colour pickers. */
 export function actionSwatches(): string[] {
-  return [...betRamp(), PASSIVE_COLOR, FOLD_COLOR];
+  return [...betRamp(), passiveColor(), foldColor()];
 }
 
 function isAggressive(kind: ActionKind): boolean {
@@ -93,7 +176,7 @@ export function actionColors(
     .sort((x, y) => sizeKey(y.a) - sizeKey(x.a));
 
   const out: string[] = actions.map((a) =>
-    a.kind === "fold" ? FOLD_COLOR : isAggressive(a.kind) ? "" : PASSIVE_COLOR,
+    a.kind === "fold" ? foldColor() : isAggressive(a.kind) ? "" : passiveColor(),
   );
   bets.forEach(({ i }, rank) => {
     // A lone bet sits mid-ramp; otherwise spread from darkest to lightest.
@@ -111,7 +194,7 @@ export function recolorActions<T extends StrategyAction>(actions: T[]): T[] {
 
 /** Colour for a single, stand-alone action (no sibling sizes to rank against). */
 export function colorForKind(kind: ActionKind): string {
-  if (kind === "fold") return FOLD_COLOR;
+  if (kind === "fold") return foldColor();
   if (isAggressive(kind)) return rampAt(2 / 3);
-  return PASSIVE_COLOR;
+  return passiveColor();
 }

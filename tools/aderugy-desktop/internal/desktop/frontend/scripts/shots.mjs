@@ -31,6 +31,7 @@ const SHOTS = {
   odds: { page: "odds" },
   convert: { page: "convert" },
   settings: { page: "settings" },
+  "settings-palette": { page: "settings", clicks: [/^Edit Night$/] },
 };
 
 const wanted = process.argv.slice(2);
