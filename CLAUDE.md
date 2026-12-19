@@ -35,7 +35,9 @@ npm test                   # node:test via tsx, ~5 s
 npm run maths:check        # after editing content/maths/graph.yaml
 ```
 
-The "Web CI" workflow runs the same typegen, tsc, eslint and tests on every pull request.
+The "Web CI" workflow runs the same typegen, tsc, eslint and tests on every pull request
+that touches the site; a pull request that only changes `tools/aderugy-desktop/` gets a
+quick green "Web CI" with the checks skipped.
 Vercel builds a preview of every branch; there is no local `.env` in cloud sessions, so
 `next build` and `next dev` against Supabase are not expected to work there.
 

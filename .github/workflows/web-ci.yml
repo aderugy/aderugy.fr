@@ -2,8 +2,12 @@
 # lint and unit tests (src/lib, supabase/functions/_shared). Vercel builds the preview;
 # this is what catches a type or lint error before it is merged.
 #
-# No path filter: "Web CI" is a required check on main, and a workflow skipped by
-# its paths never reports, which leaves a desktop-only pull request blocked.
+# No `paths` filter on the trigger: "Web CI" is a required check on main, and a
+# workflow skipped by its paths never reports, which leaves a pull request blocked.
+# Instead the job always starts, lists the pull request's files and skips the checks
+# (and still succeeds) when every file is aderugy-desktop's own: tools/aderugy-desktop/**
+# or its workflows. Nothing under tools/ is read by the site's tsc, eslint or tests.
+# Pushes to main always run the full checks.
 
 name: Web CI
 
@@ -15,6 +19,7 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read
 
 concurrency:
   group: web-ci-${{ github.ref }}
@@ -25,17 +30,47 @@ jobs:
     name: Web CI
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - name: Detect site changes
+        id: changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          if [ -z "$PR" ]; then
+            echo "site=true" >> "$GITHUB_OUTPUT"
+            echo "Push to main: running every check."
+            exit 0
+          fi
+          files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" --jq '.[].filename')
+          count=$(printf '%s\n' "$files" | grep -c . || true)
+          site=$(printf '%s\n' "$files" | grep -vE '^(tools/aderugy-desktop/|\.github/workflows/aderugy-desktop-)' | grep . || true)
+          # The API lists at most 3000 files; past that, run everything to be safe.
+          if [ "$count" -eq 0 ] || [ "$count" -ge 3000 ] || [ -n "$site" ]; then
+            echo "site=true" >> "$GITHUB_OUTPUT"
+            echo "Site files changed:"
+            printf '%s\n' "${site:-(file list unavailable or too long)}" | head -50
+          else
+            echo "site=false" >> "$GITHUB_OUTPUT"
+            echo "Only aderugy-desktop changed ($count files): skipping the site checks." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+      - if: steps.changes.outputs.site == 'true'
+        uses: actions/checkout@v4
+      - if: steps.changes.outputs.site == 'true'
+        uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
+      - if: steps.changes.outputs.site == 'true'
+        run: npm ci
       - name: Route types
+        if: steps.changes.outputs.site == 'true'
         run: npx next typegen
       - name: Typecheck
+        if: steps.changes.outputs.site == 'true'
         run: npx tsc --noEmit
       - name: Lint
+        if: steps.changes.outputs.site == 'true'
         run: npx eslint .
       - name: Unit tests
+        if: steps.changes.outputs.site == 'true'
         run: npm test

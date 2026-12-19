@@ -1,15 +1,20 @@
-# Checks and builds aderugy-desktop on every push and pull request that touches it,
-# and keeps the built exe as an artifact ("aderugy-desktop-exe") to try a branch on
-# Windows before tagging a release (aderugy-desktop-release.yml).
+# Checks and builds aderugy-desktop on every pull request that touches it, and keeps
+# the built exe as an artifact ("aderugy-desktop-exe") to try a branch on Windows
+# before tagging a release (aderugy-desktop-release.yml).
+#
+# The paths are the desktop app plus the site files its window imports through "@/"
+# (poker components, hud, solver libs, globals.css): a change there can break it.
+# It runs on pull requests only, not also on every branch push, so each commit is
+# checked once. To build an exe for a branch with no pull request, run it by hand
+# from the Actions tab (workflow_dispatch). Not a required check, so a pull request
+# it skips is never left waiting. Releases are built by aderugy-desktop-release.yml.
 
 name: aderugy-desktop CI
 
 on:
-  push:
-    branches-ignore: [main]
-    paths: ["tools/aderugy-desktop/**", "src/components/poker/**", "src/lib/hud/**", "src/lib/poker.ts", "src/lib/solver/**", "src/app/globals.css", ".github/workflows/aderugy-desktop-*.yml"]
   pull_request:
     paths: ["tools/aderugy-desktop/**", "src/components/poker/**", "src/lib/hud/**", "src/lib/poker.ts", "src/lib/solver/**", "src/app/globals.css", ".github/workflows/aderugy-desktop-*.yml"]
+  workflow_dispatch:
 
 permissions:
   contents: read
