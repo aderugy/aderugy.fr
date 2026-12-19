@@ -20,6 +20,10 @@ const missing = (key: string) => {
 const page = params.get("page");
 if (page) put("aderugy-desktop.page", page);
 if (missing("aderugy-desktop.pio.dir")) put("aderugy-desktop.pio.dir", "SRP/BB vs BTN");
+if (missing("aderugy-desktop.customPalettes"))
+  put("aderugy-desktop.customPalettes", [
+    { id: "cnight", label: "Night", ramp: ["#7a1f5c", "#b8336a", "#e0607e", "#f2a1a8"], passive: "#5fa37a", fold: "#5b7fb8" },
+  ]);
 if (missing("aderugy-desktop.pio.file")) put("aderugy-desktop.pio.file", "SRP/BB vs BTN/Kh7d2c.cfr");
 
 const theme = params.get("theme");

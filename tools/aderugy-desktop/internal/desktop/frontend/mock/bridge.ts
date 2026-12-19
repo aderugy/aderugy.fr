@@ -695,7 +695,10 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
         return json(appConfig);
       case "/app/prefs":
         if (init?.method === "POST") return json(JSON.parse(String(init.body)));
-        return json({ palette: localStorage.getItem("aderugy-desktop.palette")?.replace(/"/g, "") ?? "pio" });
+        return json({
+          palette: JSON.parse(localStorage.getItem("aderugy-desktop.palette") ?? '"pio"'),
+          custom: JSON.parse(localStorage.getItem("aderugy-desktop.customPalettes") ?? "[]"),
+        });
       case "/app/restart":
         return json({ message: "Solver restarted" });
       case "/app/update":

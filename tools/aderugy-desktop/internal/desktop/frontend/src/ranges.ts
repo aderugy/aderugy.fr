@@ -18,7 +18,7 @@
  */
 
 import { GRID_HANDS, RANKS, handShape } from "@/lib/solver/cards";
-import { betRamp, FOLD_COLOR, PASSIVE_COLOR } from "@/lib/solver/colors";
+import { betRamp, foldColor, passiveColor } from "@/lib/solver/colors";
 
 export const POSITIONS = ["UTG", "UTG1", "UTG2", "LJ", "HJ", "CO", "BTN", "SB", "BB"] as const;
 
@@ -65,7 +65,7 @@ const DECISIONS: Record<string, { decision: string; action: string; order: numbe
  */
 function actionColor(action: string): string {
   const ramp = betRamp();
-  const colors: Record<string, string> = { call: PASSIVE_COLOR, raise: ramp[3], "3bet": ramp[2], "4bet": ramp[1], "5bet": ramp[0] };
+  const colors: Record<string, string> = { call: passiveColor(), raise: ramp[3], "3bet": ramp[2], "4bet": ramp[1], "5bet": ramp[0] };
   return colors[action] ?? ramp[1];
 }
 
@@ -262,7 +262,7 @@ export function withFold(book: RangeBook, chart: RangeChart): ChartWithFold {
     arriving,
     from,
     missing: prevOrder !== null && !from,
-    actions: [...chart.actions, { name: "fold", color: FOLD_COLOR, hands: fold }],
+    actions: [...chart.actions, { name: "fold", color: foldColor(), hands: fold }],
   };
 }
 
