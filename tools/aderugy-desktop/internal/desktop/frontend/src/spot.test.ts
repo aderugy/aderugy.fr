@@ -42,7 +42,7 @@ test("river: equity is exact, check with nothing after = equity × pot", () => {
 test("villain folding everything: a bet wins the pot, rake taken", () => {
   const root = newDecision("hero", false, ["Ac", "Qd", "5s"]);
   const vil = newDecision("villain", true, ["Ac", "Qd", "5s"]);
-  vil.split = { rows: {}, hands: { KK: [1, 0, 0] } };
+  vil.split = { rows: {}, combos: Object.fromEntries(["KsKh", "KsKd", "KsKc", "KhKd", "KhKc", "KdKc"].map((c) => [c, [1, 0, 0]])) };
   const bet = root.actions.find((a) => a.kind === "bet")!;
   bet.next = vil.id;
   const spot = base({ root: root.id, nodes: { [root.id]: root, [vil.id]: vil }, rake: { pct: 5, capBb: 4 } });

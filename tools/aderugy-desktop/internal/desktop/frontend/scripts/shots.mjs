@@ -23,9 +23,8 @@ const size = { width: 1600, height: 950 };
 const SHOTS = {
   pio: { page: "pio" },
   spot: { page: "spot" },
-  "spot-villain": { page: "spot", clicks: [/^Bet 75% 15/] },
-  "spot-card": { page: "spot", clicks: [/^Bet 75% 15/, /^Call 15/] },
-  "spot-turn": { page: "spot", clicks: [/^Bet 75% 15/, /^Call 15/, /^4\s*32%/] },
+  "spot-filter": { page: "spot", rightClicks: [/^Top pair$/] },
+  "spot-turn": { page: "spot", clicks: [/^Call 15/, /^4\s*32$/] },
   spread: { page: "pio", popup: "Spread" },
   ranges: { page: "ranges" },
   odds: { page: "odds" },
@@ -78,6 +77,10 @@ try {
     await settle(page);
     for (const name of shot.clicks ?? []) {
       await page.getByRole("button", { name }).first().click();
+      await settle(page);
+    }
+    for (const name of shot.rightClicks ?? []) {
+      await page.getByRole("button", { name }).first().click({ button: "right" });
       await settle(page);
     }
     let target = page;

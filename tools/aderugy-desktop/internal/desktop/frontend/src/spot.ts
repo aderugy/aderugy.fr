@@ -23,10 +23,14 @@ export type ActKind = "fold" | "check" | "call" | "bet" | "raise";
 /** `size`: % of the pot for a bet, × the bet faced for a raise. */
 export type SpotAction = { id: string; kind: ActKind; size?: number; next: string | null };
 
-/** Villain's split: per row (hand category) and per hand, a frequency for each action (same order as the actions). */
-export type Split = { rows: Record<string, number[]>; hands: Record<string, number[]> };
+/**
+ * Villain's split: a frequency for each action (same order as the actions),
+ * per combo as painted, else per row (hand category) by default.
+ */
+export type Split = { rows: Record<string, number[]>; combos: Record<string, number[]> };
 
-export type DecisionNode = { id: string; type: "decision"; actor: Actor; actions: SpotAction[]; split?: Split };
+/** `pick`: the action hero plays on this line (his default: the first bet). */
+export type DecisionNode = { id: string; type: "decision"; actor: Actor; actions: SpotAction[]; split?: Split; pick?: number };
 /** The next street's card; `next` is hero's or villain's first decision on it. */
 export type CardNode = { id: string; type: "card"; card: string | null; next: string | null };
 export type SpotNode = DecisionNode | CardNode;
@@ -62,12 +66,19 @@ const act = (kind: ActKind, size?: number): SpotAction => ({ id: newId(), kind, 
 /** Default actions: hero bet/check, villain raise/call/fold (Arthur's defaults). */
 export function defaultActions(actor: Actor, facing: boolean): SpotAction[] {
   if (facing) return [act("fold"), act("call"), act("raise", 3)];
-  return actor === "hero" ? [act("check"), act("bet", 33), act("bet", 75)] : [act("check"), act("bet", 50)];
+  return actor === "hero" ? [act("bet", 75), act("check")] : [act("check"), act("bet", 50)];
 }
 
 export function newDecision(actor: Actor, facing: boolean, board: string[]): DecisionNode {
   const actions = defaultActions(actor, facing);
-  return { id: newId(), type: "decision", actor, actions, split: actor === "villain" ? defaultSplit(actions, board) : undefined };
+  return {
+    id: newId(),
+    type: "decision",
+    actor,
+    actions,
+    split: actor === "villain" ? defaultSplit(actions, board) : undefined,
+    pick: actor === "hero" ? 0 : undefined,
+  };
 }
 
 /**
@@ -156,7 +167,7 @@ export function defaultSplit(actions: SpotAction[], board: string[]): Split {
           : freq([[bet, row === "m:nothing" ? 0.25 : 0]]);
     }
   }
-  return { rows, hands: {} };
+  return { rows, combos: {} };
 }
 
 /** A new action added to a node: every row and hand keeps its frequencies, the new one starts at 0. */
@@ -164,7 +175,7 @@ export function withAction(node: DecisionNode, a: SpotAction): DecisionNode {
   const pad = (f: number[]) => [...f, 0];
   const split = node.split && {
     rows: Object.fromEntries(Object.entries(node.split.rows).map(([k, f]) => [k, pad(f)])),
-    hands: Object.fromEntries(Object.entries(node.split.hands).map(([k, f]) => [k, pad(f)])),
+    combos: Object.fromEntries(Object.entries(node.split.combos).map(([k, f]) => [k, pad(f)])),
   };
   return { ...node, actions: [...node.actions, a], split };
 }
@@ -180,9 +191,10 @@ export function withoutAction(node: DecisionNode, i: number): DecisionNode {
   };
   const split = node.split && {
     rows: Object.fromEntries(Object.entries(node.split.rows).map(([k, f]) => [k, drop(f)])),
-    hands: Object.fromEntries(Object.entries(node.split.hands).map(([k, f]) => [k, drop(f)])),
+    combos: Object.fromEntries(Object.entries(node.split.combos).map(([k, f]) => [k, drop(f)])),
   };
-  return { ...node, actions: node.actions.filter((_, j) => j !== i), split };
+  const pick = node.pick == null ? undefined : node.pick === i ? 0 : node.pick > i ? node.pick - 1 : node.pick;
+  return { ...node, actions: node.actions.filter((_, j) => j !== i), split, pick };
 }
 
 /* ---------------------------------------------------------------- ranges */
@@ -287,7 +299,7 @@ export const sum = (w: Float64Array) => w.reduce((s, x) => s + x, 0);
 export function splitFor(node: DecisionNode, combos: VCombo[], board: string[]): number[][] {
   const n = node.actions.length;
   const even = Array(n).fill(1 / n);
-  return combos.map((c) => node.split?.hands[c.hand] ?? node.split?.rows[rowOf(c.combo, board)] ?? even);
+  return combos.map((c) => node.split?.combos[c.combo] ?? node.split?.rows[rowOf(c.combo, board)] ?? even);
 }
 
 /* ------------------------------------------------------------------- EV */
@@ -446,7 +458,9 @@ export function evaluate(e: Engine, id: string, s: State, actor: Actor): Outcome
     values.forEach((v, i) => {
       if (v > values[best]) best = i;
     });
-    return { value: values.length ? values[best] : stop(e, s, "hero"), actions: values, best };
+    // The line follows hero's pick (his default: bet); `best` marks the highest EV.
+    const pick = node.pick != null && node.pick < values.length ? node.pick : best;
+    return { value: values.length ? values[pick] : stop(e, s, "hero"), actions: values, best };
   }
   // Villain: split his range across his actions.
   const freqs = splitFor(node, e.combos, s.board);
