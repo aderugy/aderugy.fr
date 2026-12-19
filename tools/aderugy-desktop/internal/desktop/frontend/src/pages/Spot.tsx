@@ -872,6 +872,23 @@ function RangeTree({
   const [state, setState] = useState<"loading" | "signed_out" | "error" | "ok">("loading");
   const [open, setOpen] = useState<Set<string>>(() => new Set(load<string[]>("aderugy-desktop.spot.tree", [])));
   const asked = useRef(false);
+  const [width, setWidth] = useState(() => load<number>("aderugy-desktop.spot.treeW", 220));
+  const drag = (ev: React.MouseEvent) => {
+    ev.preventDefault();
+    const x0 = ev.clientX;
+    const w0 = width;
+    let w = w0;
+    const move = (m: MouseEvent) => setWidth((w = Math.max(160, Math.min(600, w0 + m.clientX - x0))));
+    const up = () => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+      document.body.style.cursor = "";
+      store("aderugy-desktop.spot.treeW", w);
+    };
+    document.body.style.cursor = "col-resize";
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+  };
   useEffect(() => {
     if (!active || asked.current) return;
     asked.current = true;
@@ -951,7 +968,13 @@ function RangeTree({
     );
   };
   return (
-    <div className="flex w-[220px] shrink-0 flex-col border-r border-line bg-surface/40 text-[12px]" onMouseLeave={() => onPreview(null)}>
+    <div className="relative flex shrink-0 flex-col border-r border-line bg-surface/40 text-[12px]" style={{ width }} onMouseLeave={() => onPreview(null)}>
+      <div
+        onMouseDown={drag}
+        onDoubleClick={() => (setWidth(220), store("aderugy-desktop.spot.treeW", 220))}
+        title="Drag to resize · double-click: default width"
+        className="absolute -right-1 top-0 z-10 h-full w-2 cursor-col-resize hover:bg-accent/40"
+      />
       <div className="px-3 pb-1 pt-2.5 text-[11px] text-muted" title="Hover a range: preview it. Click: load it.">
         Ranges
       </div>
