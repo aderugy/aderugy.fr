@@ -34,6 +34,14 @@ jobs:
       - name: Window pages (tests, typecheck + build)
         working-directory: tools/aderugy-desktop/internal/desktop/frontend
         run: npm ci && npm test && npm run build
+      - name: Screenshots on the fake bridge (mock/)
+        working-directory: tools/aderugy-desktop/internal/desktop/frontend
+        run: CHROME_PATH="$(command -v google-chrome)" npm run shots
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aderugy-desktop-shots
+          path: tools/aderugy-desktop/internal/desktop/frontend/shots/
+          if-no-files-found: error
       - uses: actions/setup-go@v5
         with:
           go-version-file: tools/aderugy-desktop/go.mod

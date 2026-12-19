@@ -11,6 +11,7 @@ manual; read its Layout and Build and test sections first.
 go vet ./... && GOOS=windows go vet -tags desktop,production ./...
 go test ./...                    # bridge tests replay real solver transcripts; need python3
 go run ./cmd/devwindow           # pages + API on http://127.0.0.1:5180, any OS
+(cd internal/desktop/frontend && npm run shots)   # screenshots on a fake bridge → shots/
 ```
 
 `go.mod` asks for Go 1.26: the toolchain downloads it on first use. CI fails when
@@ -33,6 +34,14 @@ go run ./cmd/devwindow           # pages + API on http://127.0.0.1:5180, any OS
 - `internal/desktop/frontend/` (Vite + React + Tailwind) imports the site's `src/` as `@/`.
   Shared components (`src/components/poker/RunoutReport.tsx`, `src/lib/solver/`) affect the
   site too.
+- **Look at what you change.** `npm run shots` (or `npm run shots -- pio spread`) builds the
+  real pages against `mock/bridge.ts`, a fake bridge with generated solver data and sample
+  ranges, and saves PNGs of Pio, Spread, Ranges, Odds, Converter and Settings in `shots/`
+  (git-ignored). Read them before and after a UI change, and share the relevant ones with
+  Arthur with the pull request. CI keeps them as the `aderugy-desktop-shots` artifact.
+  `SHOTS_THEME=light` for the light theme; `npm run mock` serves the mockup to click around.
+- When the window calls a new endpoint, or the bridge's answers change shape, update
+  `mock/bridge.ts` in the same pull request, or the shots break.
 - `src/pages/Pio.tsx` is very large: read the part you need (search for the component)
   rather than the whole file.
 - Merging to `main` publishes a release that installed apps update to: see the root

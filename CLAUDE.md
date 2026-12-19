@@ -68,5 +68,6 @@ Vercel builds a preview of every branch; there is no local `.env` in cloud sessi
   (e.g. `Pio: lock icon on node-locked decisions`).
 - Run the commands above before pushing, and say in the description what you could not
   check (for example a Windows-only behaviour).
-- For a visible change, say how it looks (or attach a screenshot) so Arthur can judge it
-  before merging.
+- For a visible change, show it: desktop pages with `npm run shots` (see
+  `tools/aderugy-desktop/CLAUDE.md`), site pages from the Vercel preview. Arthur judges the
+  picture before merging, so a revert after release is not the way to find out.
