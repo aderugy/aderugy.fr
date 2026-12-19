@@ -1,0 +1,531 @@
+/**
+ * Spot study: hero's hand against villain's range, played as a tree that
+ * Arthur builds. Hero picks branches (check, bet 33 %, bet 75 %…); at each of
+ * villain's decisions his range is split across his actions by hand category
+ * (Flopzilla-like rows) or hand by hand; the tree gives the EV of each hero
+ * action. Pure logic, no React.
+ *
+ * EV is counted in bb from the node where hero acts: chips hero gets back at
+ * the end minus chips he puts in from there. A branch with no node after it
+ * stops: hero folds when he is the one facing a bet, otherwise the pot is
+ * shared by equity × EQR (raw equity at a river showdown). Rake is taken on
+ * every pot hero wins: min(cap, rate × pot).
+ */
+
+import { DECK, handCombos } from "@/lib/solver/cards";
+import { drawClass, DRAW_LABELS, type DrawClass, madeClass, MADE_CLASSES, MADE_LABELS, type MadeClass } from "@/lib/solver/handClass";
+import { cardId, handValue } from "@/lib/live/allin";
+import { parseRange } from "./ranges";
+
+export type Actor = "hero" | "villain";
+export type ActKind = "fold" | "check" | "call" | "bet" | "raise";
+
+/** `size`: % of the pot for a bet, × the bet faced for a raise. */
+export type SpotAction = { id: string; kind: ActKind; size?: number; next: string | null };
+
+/** Villain's split: per row (hand category) and per hand, a frequency for each action (same order as the actions). */
+export type Split = { rows: Record<string, number[]>; hands: Record<string, number[]> };
+
+export type DecisionNode = { id: string; type: "decision"; actor: Actor; actions: SpotAction[]; split?: Split };
+/** The next street's card; `next` is hero's or villain's first decision on it. */
+export type CardNode = { id: string; type: "card"; card: string | null; next: string | null };
+export type SpotNode = DecisionNode | CardNode;
+
+export type Rake = { pct: number; capBb: number };
+export const RAKE_PRESETS: { id: string; label: string; rake: Rake }[] = [
+  { id: "nl100", label: "NL100", rake: { pct: 5.5, capBb: 4 } },
+  { id: "nl50", label: "NL50", rake: { pct: 5.5, capBb: 6 } },
+  { id: "none", label: "No rake", rake: { pct: 0, capBb: 0 } },
+];
+
+export type Spot = {
+  name: string;
+  board: string[]; // the flop (3 cards); later cards are card nodes
+  hero: string; // "7s6s"
+  villainRange: string; // PokerStove / Pio text
+  heroIp: boolean;
+  potBb: number;
+  stackBb: number; // effective, behind
+  rake: Rake;
+  eqr: number; // %, applied when a branch stops before the river
+  root: string;
+  nodes: Record<string, SpotNode>;
+};
+
+/* ------------------------------------------------------------------ build */
+
+let seq = 0;
+export const newId = () => `n${Date.now().toString(36)}${(seq++).toString(36)}`;
+
+const act = (kind: ActKind, size?: number): SpotAction => ({ id: newId(), kind, size, next: null });
+
+/** Default actions: hero bet/check, villain raise/call/fold (Arthur's defaults). */
+export function defaultActions(actor: Actor, facing: boolean): SpotAction[] {
+  if (facing) return [act("fold"), act("call"), act("raise", 3)];
+  return actor === "hero" ? [act("check"), act("bet", 33), act("bet", 75)] : [act("check"), act("bet", 50)];
+}
+
+export function newDecision(actor: Actor, facing: boolean, board: string[]): DecisionNode {
+  const actions = defaultActions(actor, facing);
+  return { id: newId(), type: "decision", actor, actions, split: actor === "villain" ? defaultSplit(actions, board) : undefined };
+}
+
+/**
+ * A hero decision with villain's answer to each of his non-fold actions
+ * already in place (default split), so a new branch shows villain's response
+ * at once. Returns every node created, the hero node first.
+ */
+export function heroDecision(facing: boolean, board: string[]): SpotNode[] {
+  const hero = newDecision("hero", facing, board);
+  const out: SpotNode[] = [hero];
+  for (const a of hero.actions) {
+    if (a.kind === "fold" || a.kind === "call") continue;
+    // Bet / raise: villain faces it. Check: villain acts first behind it.
+    const v = newDecision("villain", a.kind !== "check", board);
+    a.next = v.id;
+    out.push(v);
+  }
+  return out;
+}
+
+/* ------------------------------------------------------------ categories */
+
+const WEAK: MadeClass[] = ["ace_high", "king_high", "nothing"];
+const DRAWS: DrawClass[] = ["combo_draw", "flush_draw", "oesd", "gutshot", "backdoor_fd"];
+
+/** The row a combo falls in: its made hand, or its draw when it has nothing better than high card. */
+export function rowOf(combo: string, board: string[]): string {
+  const m = madeClass(combo, board);
+  if (WEAK.includes(m)) {
+    const d = drawClass(combo, board);
+    if (d !== "no_draw") return `d:${d}`;
+  }
+  return `m:${m}`;
+}
+
+export const ROW_ORDER: string[] = [
+  ...MADE_CLASSES.filter((m) => !WEAK.includes(m)).map((m) => `m:${m}`),
+  ...DRAWS.map((d) => `d:${d}`),
+  ...WEAK.map((m) => `m:${m}`),
+];
+
+export function rowLabel(row: string): string {
+  const [k, v] = row.split(":");
+  if (k === "d") return v === "oesd" ? "OESD" : v === "gutshot" ? "Gutshot" : v === "backdoor_fd" ? "Backdoor FD" : DRAW_LABELS[v as DrawClass];
+  if (v === "nothing") return "No made hand";
+  return MADE_LABELS[v as MadeClass];
+}
+
+const STRONG = ["m:straight_flush", "m:quads", "m:full_house", "m:flush", "m:straight", "m:set", "m:trips", "m:two_pair"];
+const GOOD = ["m:overpair", "m:top_pair"];
+const MID = ["m:pp_below_top", "m:2nd_pair", "d:combo_draw", "d:flush_draw", "d:oesd"];
+
+/** A plausible starting split, by row: Arthur edits it. */
+export function defaultSplit(actions: SpotAction[], board: string[]): Split {
+  void board;
+  const idx = (k: ActKind) => actions.findIndex((a) => a.kind === k);
+  const freq = (pairs: [number, number][]) => {
+    const f = actions.map(() => 0);
+    for (const [i, x] of pairs) if (i >= 0) f[i] += x;
+    const left = 1 - f.reduce((s, x) => s + x, 0);
+    const passive = idx("fold") >= 0 ? idx("fold") : idx("check");
+    if (left > 1e-9 && passive >= 0) f[passive] += left;
+    return f;
+  };
+  const rows: Record<string, number[]> = {};
+  const facing = idx("fold") >= 0;
+  for (const row of ROW_ORDER) {
+    if (facing) {
+      const raise = idx("raise");
+      const call = idx("call");
+      rows[row] = STRONG.includes(row)
+        ? freq([[raise, 0.7], [call, 0.3]])
+        : GOOD.includes(row)
+          ? freq([[call, 1]])
+          : MID.includes(row)
+            ? freq([[call, row === "d:combo_draw" ? 0.6 : 0.8], [raise, row === "d:combo_draw" ? 0.4 : 0]])
+            : row === "d:gutshot" || row === "m:pp_below_2nd" || row === "m:3rd_pair"
+              ? freq([[call, 0.4]])
+              : freq([]);
+    } else {
+      const bet = idx("bet");
+      rows[row] = STRONG.includes(row) || GOOD.includes(row) || row === "d:combo_draw"
+        ? freq([[bet, 0.8]])
+        : row === "d:flush_draw" || row === "d:oesd"
+          ? freq([[bet, 0.5]])
+          : freq([[bet, row === "m:nothing" ? 0.25 : 0]]);
+    }
+  }
+  return { rows, hands: {} };
+}
+
+/** A new action added to a node: every row and hand keeps its frequencies, the new one starts at 0. */
+export function withAction(node: DecisionNode, a: SpotAction): DecisionNode {
+  const pad = (f: number[]) => [...f, 0];
+  const split = node.split && {
+    rows: Object.fromEntries(Object.entries(node.split.rows).map(([k, f]) => [k, pad(f)])),
+    hands: Object.fromEntries(Object.entries(node.split.hands).map(([k, f]) => [k, pad(f)])),
+  };
+  return { ...node, actions: [...node.actions, a], split };
+}
+
+/** An action removed: its share goes to the passive action (fold, else check). */
+export function withoutAction(node: DecisionNode, i: number): DecisionNode {
+  const passive = node.actions.findIndex((a, j) => j !== i && (a.kind === "fold" || a.kind === "check"));
+  const drop = (f: number[]) => {
+    const g = [...f];
+    if (passive >= 0) g[passive] += g[i];
+    g.splice(i, 1);
+    return g;
+  };
+  const split = node.split && {
+    rows: Object.fromEntries(Object.entries(node.split.rows).map(([k, f]) => [k, drop(f)])),
+    hands: Object.fromEntries(Object.entries(node.split.hands).map(([k, f]) => [k, drop(f)])),
+  };
+  return { ...node, actions: node.actions.filter((_, j) => j !== i), split };
+}
+
+/* ---------------------------------------------------------------- ranges */
+
+export type VCombo = { combo: string; hand: string; cards: [number, number]; w: number };
+
+export function villainCombos(spot: Pick<Spot, "villainRange" | "board" | "hero">): VCombo[] {
+  const dead = new Set([...spot.board, spot.hero.slice(0, 2), spot.hero.slice(2, 4)]);
+  const out: VCombo[] = [];
+  for (const [hand, f] of parseRange(spot.villainRange)) {
+    if (f <= 0) continue;
+    for (const c of handCombos(hand)) {
+      const a = c.slice(0, 2);
+      const b = c.slice(2, 4);
+      if (dead.has(a) || dead.has(b)) continue;
+      out.push({ combo: c, hand, cards: [cardId(a), cardId(b)], w: f });
+    }
+  }
+  return out;
+}
+
+/* ---------------------------------------------------------------- equity */
+
+const eqCache = new Map<string, Float64Array>();
+
+/**
+ * Hero's equity against each combo (wins + ties / 2), exact over every runout
+ * of the board. Cached per hero + board + combo list.
+ */
+export function comboEquities(hero: string, board: string[], combos: VCombo[]): Float64Array {
+  const key = `${hero}|${board.join("")}|${combos.length}|${combos[0]?.combo ?? ""}|${combos[combos.length - 1]?.combo ?? ""}`;
+  const hit = eqCache.get(key);
+  if (hit) return hit;
+  const h = [cardId(hero.slice(0, 2)), cardId(hero.slice(2, 4))];
+  const b = board.map(cardId);
+  const out = new Float64Array(combos.length);
+  const used = new Uint8Array(52);
+  for (const c of [...h, ...b]) used[c] = 1;
+  const missing = 5 - b.length;
+  const hc = new Int32Array(7);
+  const vc = new Int32Array(7);
+  for (let i = 0; i < b.length; i++) hc[2 + i] = vc[2 + i] = b[i];
+  hc[0] = h[0];
+  hc[1] = h[1];
+  for (let k = 0; k < combos.length; k++) {
+    const [x, y] = combos[k].cards;
+    if (used[x] || used[y]) {
+      out[k] = NaN;
+      continue;
+    }
+    vc[0] = x;
+    vc[1] = y;
+    used[x] = used[y] = 1;
+    const left: number[] = [];
+    for (let c = 0; c < 52; c++) if (!used[c]) left.push(c);
+    let win = 0;
+    let n = 0;
+    const score = () => {
+      const a = handValue(hc, 7);
+      const v = handValue(vc, 7);
+      win += a > v ? 1 : a === v ? 0.5 : 0;
+      n++;
+    };
+    if (missing === 0) score();
+    else if (missing === 1) {
+      for (const r of left) {
+        hc[6] = vc[6] = r;
+        score();
+      }
+    } else {
+      for (let i = 0; i < left.length; i++) {
+        hc[5] = vc[5] = left[i];
+        for (let j = i + 1; j < left.length; j++) {
+          hc[6] = vc[6] = left[j];
+          score();
+        }
+      }
+    }
+    used[x] = used[y] = 0;
+    out[k] = n ? win / n : 0;
+  }
+  if (eqCache.size > 400) eqCache.clear();
+  eqCache.set(key, out);
+  return out;
+}
+
+/** Weighted equity of hero against the combos with these weights (NaN if none). */
+export function rangeEquity(eq: Float64Array, w: Float64Array): number {
+  let s = 0;
+  let t = 0;
+  for (let i = 0; i < w.length; i++) {
+    if (w[i] <= 0 || Number.isNaN(eq[i])) continue;
+    s += w[i] * eq[i];
+    t += w[i];
+  }
+  return t > 0 ? s / t : NaN;
+}
+
+export const sum = (w: Float64Array) => w.reduce((s, x) => s + x, 0);
+
+/** Per-combo action frequencies at a villain node on this board. */
+export function splitFor(node: DecisionNode, combos: VCombo[], board: string[]): number[][] {
+  const n = node.actions.length;
+  const even = Array(n).fill(1 / n);
+  return combos.map((c) => node.split?.hands[c.hand] ?? node.split?.rows[rowOf(c.combo, board)] ?? even);
+}
+
+/* ------------------------------------------------------------------- EV */
+
+/** Where the hand stands when a node is reached. Chips are bb. */
+export type State = {
+  board: string[];
+  pot: number; // in the middle before this street's bets
+  hero: number; // put in on this street
+  vil: number;
+  heroBehind: number;
+  vilBehind: number;
+  acted: number; // decisions taken on this street
+  w: Float64Array; // villain's range weights
+  heroAdded: number; // chips hero put in since the root
+};
+
+export type Outcome = {
+  /** Chips back − chips added since the root, expected. */
+  value: number;
+  /** For a villain node: each action's share of his range and hero's equity against it. */
+  parts?: { freq: number; combos: number; eq: number; value: number }[];
+  /** For a hero node: each action's value. */
+  actions?: number[];
+  best?: number;
+};
+
+const rakeOf = (pot: number, r: Rake) => Math.min(r.capBb, (r.pct / 100) * pot);
+
+export type Engine = { spot: Spot; combos: VCombo[] };
+
+export function engine(spot: Spot): Engine {
+  return { spot, combos: villainCombos(spot) };
+}
+
+export function rootState(e: Engine): State {
+  return {
+    board: e.spot.board,
+    pot: e.spot.potBb,
+    hero: 0,
+    vil: 0,
+    heroBehind: e.spot.stackBb,
+    vilBehind: e.spot.stackBb,
+    acted: 0,
+    w: Float64Array.from(e.combos, (c) => c.w),
+    heroAdded: 0,
+  };
+}
+
+export function actorAtRoot(spot: Spot): Actor {
+  return spot.heroIp ? "villain" : "hero";
+}
+
+/** Chips the actor adds for this action, given the state. */
+export function amountOf(a: SpotAction, actor: Actor, s: State): number {
+  const mine = actor === "hero" ? s.hero : s.vil;
+  const theirs = actor === "hero" ? s.vil : s.hero;
+  const behind = actor === "hero" ? s.heroBehind : s.vilBehind;
+  const toCall = theirs - mine;
+  if (a.kind === "call") return Math.min(behind, toCall);
+  if (a.kind === "bet") return Math.min(behind, ((a.size ?? 50) / 100) * (s.pot + s.hero + s.vil));
+  if (a.kind === "raise") return Math.min(behind, (a.size ?? 3) * theirs - mine);
+  return 0;
+}
+
+export function actionLabel(a: SpotAction): string {
+  if (a.kind === "bet") return `Bet ${a.size}%`;
+  if (a.kind === "raise") return `Raise ${a.size}x`;
+  return a.kind[0].toUpperCase() + a.kind.slice(1);
+}
+
+/** The state after an action; `closes` when it ends the street (call, second check) or the hand (fold). */
+export function after(a: SpotAction, actor: Actor, s: State): { state: State; closes: boolean } {
+  const x = amountOf(a, actor, s);
+  const st: State = { ...s, acted: s.acted + 1 };
+  if (actor === "hero") {
+    st.hero += x;
+    st.heroBehind -= x;
+    st.heroAdded += x;
+  } else {
+    st.vil += x;
+    st.vilBehind -= x;
+  }
+  const closes = a.kind === "fold" || a.kind === "call" || (a.kind === "check" && s.acted >= 1);
+  return { state: st, closes };
+}
+
+/** The state at the start of the next street, with that card dealt. */
+export function nextStreet(s: State, card: string | null, combos: VCombo[]): State {
+  const w = new Float64Array(s.w);
+  if (card) {
+    const id = cardId(card);
+    combos.forEach((c, i) => {
+      if (c.cards[0] === id || c.cards[1] === id) w[i] = 0;
+    });
+  }
+  return { ...s, board: card ? [...s.board, card] : s.board, pot: s.pot + s.hero + s.vil, hero: 0, vil: 0, acted: 0, w };
+}
+
+function showdown(e: Engine, s: State): number {
+  const pot = s.pot + s.hero + s.vil;
+  const eq = rangeEquity(comboEquities(e.spot.hero, s.board, e.combos), s.w);
+  if (Number.isNaN(eq)) return -s.heroAdded;
+  const real = s.board.length < 5 && s.heroBehind > 0 && s.vilBehind > 0 ? e.spot.eqr / 100 : 1;
+  return Math.min(1, eq * real) * (pot - rakeOf(pot, e.spot.rake)) - s.heroAdded;
+}
+
+function valueAt(e: Engine, id: string | null, actor: Actor, s: State): number {
+  return id ? evaluate(e, id, s, actor).value : stop(e, s, actor);
+}
+
+/**
+ * A branch with nothing after it. Hero facing a bet folds; villain facing a
+ * bet calls; otherwise the pot goes to showdown (equity × EQR before the river).
+ */
+function stop(e: Engine, s: State, toAct: Actor): number {
+  if (toAct === "hero" && s.vil > s.hero) return -s.heroAdded;
+  if (toAct === "villain" && s.hero > s.vil) {
+    const x = Math.min(s.vilBehind, s.hero - s.vil);
+    return showdown(e, { ...s, vil: s.vil + x, vilBehind: s.vilBehind - x });
+  }
+  return showdown(e, s);
+}
+
+/** Outcome of one action taken at a decision. */
+function afterAction(e: Engine, node: DecisionNode, i: number, s: State): number {
+  const a = node.actions[i];
+  const actor = node.actor;
+  const other: Actor = actor === "hero" ? "villain" : "hero";
+  if (a.kind === "fold") {
+    if (actor === "hero") return -s.heroAdded;
+    const pot = s.pot + s.hero + s.vil;
+    // villain folds: hero takes the pot, his own uncalled bet comes back.
+    const uncalled = s.hero - s.vil;
+    const won = pot - uncalled;
+    return won - rakeOf(won, e.spot.rake) + uncalled - s.heroAdded;
+  }
+  const { state, closes } = after(a, actor, s);
+  if (!closes) return valueAt(e, a.next, other, state);
+  const allIn = state.heroBehind <= 0 || state.vilBehind <= 0;
+  if (state.board.length >= 5 || allIn) return showdown(e, state);
+  if (!a.next) return showdown(e, state);
+  const card = e.spot.nodes[a.next] as CardNode;
+  if (!card || card.type !== "card" || !card.card || !card.next) return showdown(e, state);
+  const ns = nextStreet(state, card.card, e.combos);
+  const first: Actor = e.spot.heroIp ? "villain" : "hero";
+  return evaluate(e, card.next, ns, first).value;
+}
+
+export function evaluate(e: Engine, id: string, s: State, actor: Actor): Outcome {
+  const node = e.spot.nodes[id];
+  if (!node || node.type !== "decision") return { value: stop(e, s, actor) };
+  if (node.actor === "hero") {
+    const values = node.actions.map((_, i) => afterAction(e, node, i, s));
+    let best = 0;
+    values.forEach((v, i) => {
+      if (v > values[best]) best = i;
+    });
+    return { value: values.length ? values[best] : stop(e, s, "hero"), actions: values, best };
+  }
+  // Villain: split his range across his actions.
+  const freqs = splitFor(node, e.combos, s.board);
+  const total = sum(s.w);
+  const eqs = comboEquities(e.spot.hero, s.board, e.combos);
+  let value = 0;
+  const parts = node.actions.map((_, i) => {
+    const w = Float64Array.from(s.w, (x, k) => x * (freqs[k][i] ?? 0));
+    const t = sum(w);
+    const v = t > 0 ? afterAction(e, node, i, { ...s, w }) : 0;
+    const freq = total > 0 ? t / total : 0;
+    value += freq * v;
+    return { freq, combos: t, eq: rangeEquity(eqs, w), value: v };
+  });
+  return { value, parts };
+}
+
+/** Walks a path of action indices from the root: the state and actor at each step. */
+export type PathStep = { id: string; node: SpotNode; state: State; actor: Actor; via?: { from: string; action: number } };
+
+export function walk(e: Engine, path: string[]): PathStep[] {
+  const steps: PathStep[] = [];
+  let id: string | null = e.spot.root;
+  let state = rootState(e);
+  let actor = actorAtRoot(e.spot);
+  const first: Actor = e.spot.heroIp ? "villain" : "hero";
+  for (let k = 0; id; k++) {
+    const node: SpotNode | undefined = e.spot.nodes[id];
+    if (!node) break;
+    steps.push({ id, node, state, actor });
+    const nextId = path[k];
+    if (nextId === undefined) break;
+    if (node.type === "card") {
+      if (!node.card || node.next !== nextId) break;
+      state = nextStreet(state, node.card, e.combos);
+      actor = first;
+      id = node.next;
+      continue;
+    }
+    const i = node.actions.findIndex((a) => a.next === nextId);
+    if (i < 0) break;
+    const a: SpotAction = node.actions[i];
+    if (node.actor === "villain") {
+      const freqs = splitFor(node, e.combos, state.board);
+      const prev = state.w;
+      state = { ...state, w: Float64Array.from(prev, (x, j) => x * (freqs[j][i] ?? 0)) };
+    }
+    const r = after(a, node.actor, state);
+    state = r.state;
+    actor = node.actor === "hero" ? "villain" : "hero";
+    id = a.next;
+  }
+  return steps;
+}
+
+/** The cards still in the deck at a state (for the card picker). */
+export function liveCards(spot: Spot, board: string[]): string[] {
+  const dead = new Set([...board, spot.hero.slice(0, 2), spot.hero.slice(2, 4)]);
+  return DECK.filter((c) => !dead.has(c));
+}
+
+/* ---------------------------------------------------------------- sample */
+
+export function sampleSpot(): Spot {
+  const board = ["Ac", "Qd", "5s"];
+  const made = heroDecision(false, board);
+  const nodes: Record<string, SpotNode> = Object.fromEntries(made.map((n) => [n.id, n]));
+  const root = made[0];
+  return {
+    name: "3BP SB vs BTN · AQ5r · 76s",
+    board,
+    hero: "7s6s",
+    villainRange: "QQ-22,AQs-A2s,KTs+,QTs+,J9s+,T8s+,97s+,86s+,75s+,64s+,54s,AQo-AJo,KQo",
+    heroIp: false,
+    potBb: 20,
+    stackBb: 90,
+    rake: RAKE_PRESETS[0].rake,
+    eqr: 80,
+    root: root.id,
+    nodes,
+  };
+}

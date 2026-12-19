@@ -8,6 +8,7 @@ import { HandsPage } from "./pages/Hands";
 import { PioPage } from "./pages/Pio";
 import { RangesPage } from "./pages/Ranges";
 import { SettingsPage } from "./pages/Settings";
+import { SpotPage } from "./pages/Spot";
 import rakeProfiles from "./rake-profiles.json";
 import { BRANCHES, TitleBar, type Branch, type Page } from "./TitleBar";
 
@@ -80,6 +81,10 @@ export function App() {
 
       <div className={page === "hands" ? "min-h-0 flex-1 overflow-hidden" : "hidden"}>
         <HandsPage active={page === "hands"} />
+      </div>
+
+      <div className={page === "spot" ? "min-h-0 flex-1 overflow-hidden" : "hidden"}>
+        <SpotPage />
       </div>
 
       <div className={page === "pio" ? "min-h-0 flex-1 overflow-hidden" : "hidden"}>

@@ -22,6 +22,10 @@ const size = { width: 1600, height: 950 };
 /** name → how to get there. `popup` clicks a button that opens a second window. */
 const SHOTS = {
   pio: { page: "pio" },
+  spot: { page: "spot" },
+  "spot-villain": { page: "spot", clicks: [/^Bet 75% 15/] },
+  "spot-card": { page: "spot", clicks: [/^Bet 75% 15/, /^Call 15/] },
+  "spot-turn": { page: "spot", clicks: [/^Bet 75% 15/, /^Call 15/, /^4\s*32%/] },
   spread: { page: "pio", popup: "Spread" },
   ranges: { page: "ranges" },
   odds: { page: "odds" },
@@ -72,6 +76,10 @@ try {
     page.on("pageerror", (e) => errors.push(String(e)));
     await page.goto(`${base}mock.html?page=${shot.page}&theme=${theme}`);
     await settle(page);
+    for (const name of shot.clicks ?? []) {
+      await page.getByRole("button", { name }).first().click();
+      await settle(page);
+    }
     let target = page;
     if (shot.popup) {
       const [popup] = await Promise.all([
