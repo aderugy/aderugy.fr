@@ -48,7 +48,7 @@ import { load, store } from "../api";
 import { Popout } from "../popout";
 import { Card, Combo, cx, runoutGroupsKey, typing, useLocal } from "./pioShared";
 import { SpreadWindow } from "./PioSpread";
-import { BUCKET, bucketOf, equityCdf, equityDensity } from "../equityBuckets";
+import { BUCKET, bucketOf, equityDensity } from "../equityBuckets";
 
 const STORE = {
   dir: "aderugy-desktop.pio.dir",
@@ -2547,19 +2547,18 @@ function RangesTab({
   );
 }
 
-type CurveKind = "equity" | "density" | "cdf" | "ev";
+type CurveKind = "equity" | "density" | "ev";
 const CURVE_KINDS: { k: CurveKind; label: string; hint: string }[] = [
   { k: "equity", label: "Equity", hint: "Equity of each combo, sorted, along the share of the range" },
   { k: "density", label: "Density", hint: "Share of the range in each 5% equity bucket" },
-  { k: "cdf", label: "CDF", hint: "Share of the range below each equity (5% buckets)" },
   { k: "ev", label: "EV", hint: "EV of each combo, sorted, along the share of the range" },
 ];
 
 /**
  * Both players' equity (or EV) graphs. The classic curve sorts combos by value
- * with the share of the range along the bottom; Density and CDF put the combos
- * in 5 % equity buckets and draw, on equity along the bottom, the share of the
- * range in each bucket and the share below each edge. The graph takes the left
+ * with the share of the range along the bottom; Density puts the combos in
+ * 5 % equity buckets and draws, on equity along the bottom, the share of the
+ * range in each bucket. The graph takes the left
  * two columns of the grid row above; hovering it lists, on the right, the
  * combos of each range at that point of the curve (or in that bucket).
  */
@@ -2590,7 +2589,7 @@ function RangeCurves({
     return () => ro.disconnect();
   }, []);
   const colors: Record<PioPlayer, string> = { OOP: "#2563eb", IP: "#e8590c" };
-  const dist = kind === "density" || kind === "cdf";
+  const dist = kind === "density";
   const curves = useMemo(
     () =>
       (["OOP", "IP"] as PioPlayer[]).flatMap((p) => {
@@ -2605,7 +2604,7 @@ function RangeCurves({
         const w = pts.reduce((a, q) => a + (q.x1 - q.x0), 0);
         const avg = w > 0 ? pts.reduce((a, q) => a + q.v * (q.x1 - q.x0), 0) / w : null;
         const density = equityDensity(pts);
-        return [{ p, pts, avg, combos, range: ps.range, density, cdf: equityCdf(density) }];
+        return [{ p, pts, avg, combos, range: ps.range, density }];
       }),
     [stats, kind, dead],
   );
@@ -2633,12 +2632,11 @@ function RangeCurves({
     const i = pts.findIndex((q) => q.x1 >= x);
     return i < 0 ? pts.length - 1 : i;
   };
-  // Density and CDF: the bucket under the cursor, and where the crosshair snaps
-  // (bucket middle for the density, its upper edge for the CDF).
+  // Density: the bucket under the cursor; the crosshair snaps to its middle.
   const bucket = hoverX != null && dist ? bucketOf(hoverX) : null;
-  const snapX = bucket == null ? hoverX : kind === "density" ? (bucket + 0.5) * BUCKET : (bucket + 1) * BUCKET;
-  const distY = (c: { density: number[]; cdf: number[] }, b: number) => (kind === "density" ? c.density[b] : c.cdf[b + 1]);
-  const distLabel = (b: number) => (kind === "density" ? `${b * BUCKET}–${(b + 1) * BUCKET}%` : `≤ ${(b + 1) * BUCKET}%`);
+  const snapX = bucket == null ? hoverX : (bucket + 0.5) * BUCKET;
+  const distY = (c: { density: number[] }, b: number) => c.density[b];
+  const distLabel = (b: number) => `${b * BUCKET}–${(b + 1) * BUCKET}%`;
   // Rows that fit the hand list (one row ≈ 18px, minus its header).
   const rows = Math.max(3, Math.floor((size.h - 22) / 18));
   return (
@@ -2707,21 +2705,16 @@ function RangeCurves({
                       strokeWidth={1.6}
                     />
                   );
-                // Density through the bucket middles, CDF through the bucket edges.
-                const xy =
-                  kind === "density"
-                    ? c.density.map((d, b) => [X((b + 0.5) * BUCKET), Y(d)])
-                    : c.cdf.map((f, e) => [X(e * BUCKET), Y(f)]);
+                // Density through the bucket middles.
+                const xy = c.density.map((d, b) => [X((b + 0.5) * BUCKET), Y(d)]);
                 const line = xy.map(([x, y], i) => `${i ? "L" : "M"}${x.toFixed(1)},${y.toFixed(1)}`).join("");
                 return (
                   <g key={c.p}>
-                    {kind === "density" && (
-                      <path
-                        d={`${line}L${xy[xy.length - 1][0].toFixed(1)},${Y(0).toFixed(1)}L${xy[0][0].toFixed(1)},${Y(0).toFixed(1)}Z`}
-                        fill={colors[c.p]}
-                        fillOpacity={0.08}
-                      />
-                    )}
+                    <path
+                      d={`${line}L${xy[xy.length - 1][0].toFixed(1)},${Y(0).toFixed(1)}L${xy[0][0].toFixed(1)},${Y(0).toFixed(1)}Z`}
+                      fill={colors[c.p]}
+                      fillOpacity={0.08}
+                    />
                     <path d={line} fill="none" stroke={colors[c.p]} strokeWidth={1.6} strokeLinejoin="round" />
                   </g>
                 );

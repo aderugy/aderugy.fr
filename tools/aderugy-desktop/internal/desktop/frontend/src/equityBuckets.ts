@@ -20,12 +20,3 @@ export function equityDensity(pts: CurvePoint[]): number[] {
   return out;
 }
 
-/**
- * Distribution function at the bucket edges 0, 5, …, 100: the share of the
- * range (in %) with an equity below each edge. 21 values, from 0 to 100.
- */
-export function equityCdf(density: number[]): number[] {
-  const out = [0];
-  for (const d of density) out.push(out[out.length - 1] + d);
-  return out;
-}
