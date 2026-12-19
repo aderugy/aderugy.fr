@@ -12,6 +12,7 @@ import {
   type RangeBook,
   type RangeChart,
 } from "../ranges";
+import { copyText, entriesFromHands, toFlopzilla, toPio } from "../rangeFormat";
 
 const PICK_KEY = "aderugy-desktop.ranges.pick";
 const NONE = "—";
@@ -469,8 +470,9 @@ function Arriving({ shown, hero }: { shown: ChartWithFold; hero: string }) {
     <section className="rounded-lg border border-line bg-surface p-3">
       <div className="flex items-baseline justify-between gap-2">
         <h2 className="text-xs font-semibold">He arrives with</h2>
-        <span className="text-xs tabular-nums text-muted">
+        <span className="flex items-center gap-2 text-xs tabular-nums text-muted">
           {Math.round(base)} combos · {pct(base / 1326)}
+          {shown.arriving && <CopyRange hands={shown.arriving} what={`his ${rangeName(shown.from!.action)} range`} />}
         </span>
       </div>
       <p className="mb-2.5 mt-1 text-xs text-muted">
@@ -497,6 +499,9 @@ function Arriving({ shown, hero }: { shown: ChartWithFold; hero: string }) {
                 </td>
                 <td className="py-1 pr-2 text-right text-xs tabular-nums text-muted">{Math.round(c)} combos</td>
                 <td className="py-1 text-right font-semibold tabular-nums">{pct(c / base)}</td>
+                <td className="py-1 pl-2 text-right">
+                  <CopyRange hands={a.hands} what={`the ${label(a.name).toLowerCase()} range`} />
+                </td>
               </tr>
             );
           })}
@@ -510,6 +515,54 @@ function Arriving({ shown, hero }: { shown: ChartWithFold; hero: string }) {
           .join("")}
       </p>
     </section>
+  );
+}
+
+/**
+ * Two small buttons copying a range to the clipboard: Pio ("AA,AKs:0.8") and
+ * Flopzilla ("AA,[80.0000]AKs[/80.0000]"), the formats of Study → Converter.
+ */
+function CopyRange({ hands, what }: { hands: Map<string, number>; what: string }) {
+  const [done, setDone] = useState<"pio" | "fz" | null>(null);
+  const timer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  const empty = hands.size === 0;
+  const copy = async (kind: "pio" | "fz") => {
+    const entries = entriesFromHands(hands);
+    await copyText(kind === "pio" ? toPio(entries) : toFlopzilla(entries));
+    setDone(kind);
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => setDone(null), 1200);
+  };
+  const button = (kind: "pio" | "fz", text: string, format: string) => (
+    <button
+      type="button"
+      disabled={empty}
+      onClick={() => copy(kind)}
+      title={`Copy ${what}, ${format} format`}
+      className={[
+        "h-5 rounded px-1.5 text-[10px] font-medium leading-none disabled:opacity-35",
+        done === kind ? "bg-accent/15 text-accent" : "text-muted hover:bg-inset hover:text-foreground",
+      ].join(" ")}
+    >
+      {done === kind ? "✓" : text}
+    </button>
+  );
+  return (
+    <span className="inline-flex items-center gap-0.5 align-middle">
+      <CopyIcon />
+      {button("pio", "Pio", "PioSOLVER")}
+      {button("fz", "FZ", "Flopzilla")}
+    </span>
+  );
+}
+
+function CopyIcon() {
+  return (
+    <svg viewBox="0 0 16 16" className="h-3 w-3 text-muted" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden>
+      <rect x="5" y="5" width="8.5" height="8.5" rx="1.5" />
+      <path d="M10.5 5V3.5A1.5 1.5 0 0 0 9 2H3.5A1.5 1.5 0 0 0 2 3.5V9a1.5 1.5 0 0 0 1.5 1.5H5" />
+    </svg>
   );
 }
 

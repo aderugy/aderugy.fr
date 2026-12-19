@@ -45,6 +45,7 @@ import { globalFrequencies } from "@/lib/solver/strategy";
 import { CHIPS_PER_BB } from "@/lib/solver/csvImport";
 import type { StrategyStats } from "@/lib/solver/types";
 import { load, store } from "../api";
+import { copyText } from "../rangeFormat";
 import { Popout } from "../popout";
 import { Card, Combo, cx, runoutGroupsKey, typing, useLocal } from "./pioShared";
 import { SpreadWindow } from "./PioSpread";
@@ -617,20 +618,6 @@ function DeckPicker({
       )}
     </div>
   );
-}
-
-/** Copies text, with a fallback for webviews without the async clipboard. */
-async function copyText(text: string): Promise<void> {
-  try {
-    await navigator.clipboard.writeText(text);
-  } catch {
-    const t = document.createElement("textarea");
-    t.value = text;
-    document.body.appendChild(t);
-    t.select();
-    document.execCommand("copy");
-    t.remove();
-  }
 }
 
 /** Right-click menu on a node of the bar: its id, or the save + id (as the MCP tools take them). */

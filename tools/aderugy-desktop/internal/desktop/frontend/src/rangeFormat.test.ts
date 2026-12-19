@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseAnyRange, rangeGrid, toFlopzilla, toPio } from "./rangeFormat";
+import { entriesFromHands, parseAnyRange, rangeGrid, toFlopzilla, toPio } from "./rangeFormat";
 
 const pio = (text: string) => toPio(parseAnyRange(text).entries);
 const flop = (text: string) => toFlopzilla(parseAnyRange(text).entries);
@@ -69,4 +69,16 @@ test("grid: share of each hand's combos, and the total", () => {
   const c = rangeGrid(parseAnyRange("JJ,JcJh:0.5").entries);
   assert.equal(c.combos, 5.5);
   assert.equal(rangeGrid(parseAnyRange("AcQc:0.8,AdQd:0.8").entries).hands.get("AQs"), 0.4);
+});
+
+test("Ranges page copy: grid order, float noise rounded, both formats", () => {
+  const hands = new Map([
+    ["AKs", 0.30000000000000004],
+    ["AA", 1],
+    ["72o", 0],
+    ["KK", 0.9778],
+  ]);
+  const entries = entriesFromHands(hands);
+  assert.equal(toPio(entries), "AA,AKs:0.3,KK:0.9778");
+  assert.equal(toFlopzilla(entries), "AA,[97.7800]KK[/97.7800],[30.0000]AKs[/30.0000]");
 });
