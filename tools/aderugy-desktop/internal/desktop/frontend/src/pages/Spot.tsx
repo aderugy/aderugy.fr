@@ -57,6 +57,12 @@ const potOf = (s: State) => s.pot + s.hero + s.vil;
 type Display = "combos" | "pct";
 
 /** Fold blue, check/call green, bets and raises along the bet ramp, biggest darkest. */
+/** Order in a cell or bar, left to right (Pio's): aggressive actions by sizing, largest first, then check / call, then fold. */
+function drawOrder(actions: SpotAction[]): number[] {
+  const rank = (a: SpotAction) => (a.kind === "bet" || a.kind === "raise" ? 0 : a.kind === "fold" ? 2 : 1);
+  return actions.map((_, i) => i).sort((i, j) => rank(actions[i]) - rank(actions[j]) || (actions[j].size ?? 0) - (actions[i].size ?? 0) || i - j);
+}
+
 function colorsOf(actions: SpotAction[]): string[] {
   const ramp = betRamp();
   const aggr = actions
@@ -1110,6 +1116,7 @@ const HALO = { textShadow: "0 0 2px rgba(0,0,0,.95), 0 0 1px rgba(0,0,0,.95), 0 
 function HandGrid({
   cells,
   colors,
+  order,
   total,
   display,
   onPaint,
@@ -1117,6 +1124,7 @@ function HandGrid({
 }: {
   cells: Map<string, Cell>;
   colors: string[];
+  order?: number[];
   total: number;
   display: Display;
   onPaint: (h: string) => void;
@@ -1157,8 +1165,8 @@ function HandGrid({
             {on && (
               // Like the Pio grid: the height is the share of the hand still there, filled from the bottom; actions split it across.
               <span className="absolute inset-x-0 bottom-0 flex" style={{ height: `${Math.min(100, (a.w / a.full) * 100)}%` }}>
-                {a.segs.map((x, i) => (
-                  <span key={i} className="h-full" style={{ width: `${(x / a.w) * 100}%`, backgroundColor: colors[i] }} />
+                {(order ?? a.segs.map((_, i) => i)).map((i) => (
+                  <span key={i} className="h-full" style={{ width: `${(a.segs[i] / a.w) * 100}%`, backgroundColor: colors[i] }} />
                 ))}
               </span>
             )}
@@ -1179,6 +1187,7 @@ type Row = { id: string; w: number; segs: number[] };
 function Categories({
   rows,
   colors,
+  order,
   total,
   display,
   filter,
@@ -1188,6 +1197,7 @@ function Categories({
 }: {
   rows: Row[];
   colors: string[];
+  order?: number[];
   total: number;
   display: Display;
   filter: string | null;
@@ -1220,8 +1230,8 @@ function Categories({
             </button>
             <span className="relative h-3.5 flex-1 overflow-hidden rounded-sm bg-inset">
               <span className="absolute inset-y-0 left-0 flex" style={{ width: `${Math.min(100, (r.w / total) * 100 * 2.2)}%` }}>
-                {r.segs.map((x, i) => (
-                  <span key={i} className="h-full" style={{ width: `${(x / r.w) * 100}%`, backgroundColor: colors[i] }} />
+                {(order ?? r.segs.map((_, i) => i)).map((i) => (
+                  <span key={i} className="h-full" style={{ width: `${(r.segs[i] / r.w) * 100}%`, backgroundColor: colors[i] }} />
                 ))}
               </span>
             </span>
@@ -1574,12 +1584,13 @@ function VillainScreen({
         <SuitPicker suits={suits} onChange={onSuits} />
         <FilterTag filter={filter} onClear={() => setFilter(null)} />
         {total <= 0 && <Unreached />}
-        <HandGrid cells={cells} colors={colors} total={total} display={display} onPaint={(h) => cells.get(h)!.w > 0 && paintHand(h)} onUnpaint={unpaintHand} />
+        <HandGrid cells={cells} colors={colors} order={drawOrder(node.actions)} total={total} display={display} onPaint={(h) => cells.get(h)!.w > 0 && paintHand(h)} onUnpaint={unpaintHand} />
       </div>
 
       <Categories
         rows={rows}
         colors={colors}
+        order={drawOrder(node.actions)}
         total={total}
         display={display}
         filter={filter}
