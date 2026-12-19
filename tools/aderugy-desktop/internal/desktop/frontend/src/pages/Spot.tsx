@@ -945,6 +945,9 @@ type Cell = { w: number; full: number; segs: number[]; eq: number };
  * combos that is there at this point (half of top pair called → half-empty
  * cells after). Click or drag paints, right-click takes the hand out.
  */
+/** Dark outline so white text reads on any action colour and on the dark part of a partly filled cell. */
+const HALO = { textShadow: "0 0 2px rgba(0,0,0,.95), 0 0 1px rgba(0,0,0,.95), 0 1px 1px rgba(0,0,0,.6)" };
+
 function HandGrid({
   cells,
   colors,
@@ -999,9 +1002,9 @@ function HandGrid({
                 ))}
               </span>
             )}
-            <span className={cx("absolute left-1 top-0.5 text-[11px] font-semibold leading-none", on ? "text-[#1a1a19]" : "text-muted/40")}>{h}</span>
+            <span className={cx("absolute left-1 top-0.5 text-[11px] font-semibold leading-none", on ? "text-white" : "text-muted/50")} style={on ? HALO : undefined}>{h}</span>
             {on && (
-              <span className="absolute bottom-0.5 right-1 text-[10px] leading-none tabular-nums text-[#1a1a19]/70">{display === "pct" ? fmt((a.w / total) * 100, 1) : fmt(a.w, 2)}</span>
+              <span className="absolute bottom-0.5 right-1 text-[10px] font-medium leading-none tabular-nums text-white/90" style={HALO}>{display === "pct" ? fmt((a.w / total) * 100, 1) : fmt(a.w, 2)}</span>
             )}
           </div>
         );
