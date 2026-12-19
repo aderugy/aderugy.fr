@@ -12,10 +12,11 @@
  * every pot hero wins: min(cap, rate × pot).
  */
 
-import { DECK, handCombos } from "@/lib/solver/cards";
+import { DECK, GRID_HANDS, handCombos } from "@/lib/solver/cards";
 import { drawClass, DRAW_LABELS, type DrawClass, madeClass, MADE_CLASSES, MADE_LABELS, type MadeClass } from "@/lib/solver/handClass";
 import { cardId, handValue } from "@/lib/live/allin";
 import { parseRange } from "./ranges";
+import { parseAnyRange } from "./rangeFormat";
 
 export type Actor = "hero" | "villain";
 export type ActKind = "fold" | "check" | "call" | "bet" | "raise";
@@ -29,8 +30,12 @@ export type SpotAction = { id: string; kind: ActKind; size?: number; next: strin
  */
 export type Split = { rows: Record<string, number[]>; combos: Record<string, number[]> };
 
-/** `pick`: the action hero plays on this line (his default: the first bet). */
-export type DecisionNode = { id: string; type: "decision"; actor: Actor; actions: SpotAction[]; split?: Split; pick?: number };
+/**
+ * `pick`: the action hero plays on this line (his default: the first bet).
+ * `eqr`: hero's equity realisation (%) for lines that stop after this node,
+ * instead of the study's; it carries down the branch until another node sets one.
+ */
+export type DecisionNode = { id: string; type: "decision"; actor: Actor; actions: SpotAction[]; split?: Split; pick?: number; eqr?: number };
 /** The next street's card; `next` is hero's or villain's first decision on it. */
 export type CardNode = { id: string; type: "card"; card: string | null; next: string | null };
 export type SpotNode = DecisionNode | CardNode;
@@ -48,7 +53,11 @@ export type Spot = {
   name: string;
   board: string[]; // the flop (3 cards); later cards are card nodes
   hero: string; // "7s6s"
-  villainRange: string; // PokerStove / Pio text
+  villainRange: string; // PokerStove / Pio text: the base range as loaded (older studies: the range itself)
+  /** Villain's preflop range, combo → weight (0–1), as edited on the Range step. Wins over villainRange. */
+  range?: Record<string, number>;
+  /** Where the base range came from ("NL25-50 · BTN · vs 3bet · call"). */
+  rangeName?: string;
   heroIp: boolean;
   potBb: number;
   stackBb: number; // effective, behind
@@ -215,33 +224,106 @@ export function withoutAction(node: DecisionNode, i: number): DecisionNode {
 
 export type VCombo = { combo: string; hand: string; cards: [number, number]; w: number };
 
-export function villainCombos(spot: Pick<Spot, "villainRange" | "board" | "hero">): VCombo[] {
+/** Every combo of the grid, hand by hand (GRID order not needed): combo → its hand label. */
+const HAND_OF = new Map<string, string>();
+for (const h of GRID_HANDS) for (const c of handCombos(h)) HAND_OF.set(c, h);
+export const handOf = (combo: string) => HAND_OF.get(combo) ?? "";
+
+/** A range text (Pio / Flopzilla / PokerStove, with weights and single combos) → combo → weight. */
+export function textToWeights(text: string): Record<string, number> {
+  const out: Record<string, number> = {};
+  const parsed = parseAnyRange(text);
+  if (parsed.entries.length) {
+    for (const e of parsed.entries) {
+      const combos = e.combo ? e.hands : e.hands.flatMap((h) => handCombos(h));
+      for (const c of combos) if (HAND_OF.has(c)) out[c] = Math.max(out[c] ?? 0, Math.min(1, e.weight));
+    }
+    return out;
+  }
+  for (const [hand, f] of parseRange(text)) for (const c of handCombos(hand)) out[c] = Math.max(out[c] ?? 0, Math.min(1, f));
+  return out;
+}
+
+/** Hand → weight (0–1, preflop chart) → combo → weight. */
+export function handsToWeights(hands: Map<string, number>): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const [h, f] of hands) if (f > 0) for (const c of handCombos(h)) out[c] = Math.min(1, f);
+  return out;
+}
+
+/** Villain's preflop range, combo → weight: the edited one, else the text. */
+export function rangeWeights(spot: Pick<Spot, "villainRange" | "range">): Record<string, number> {
+  return spot.range ?? textToWeights(spot.villainRange);
+}
+
+/** Combo weights → Pio text: a whole hand when its combos share a weight, else combo by combo. */
+export function weightsToPio(weights: Record<string, number>): string {
+  const out: string[] = [];
+  const tok = (t: string, w: number) => (w >= 0.99995 ? t : `${t}:${Math.round(w * 10000) / 10000}`);
+  for (const h of GRID_HANDS) {
+    const combos = handCombos(h);
+    const ws = combos.map((c) => weights[c] ?? 0);
+    if (ws.every((w) => w <= 0)) continue;
+    if (ws.every((w) => Math.abs(w - ws[0]) < 1e-6)) out.push(tok(h, ws[0]));
+    else combos.forEach((c, i) => ws[i] > 0 && out.push(tok(c, ws[i])));
+  }
+  return out.join(",");
+}
+
+export function villainCombos(spot: Pick<Spot, "villainRange" | "range" | "board" | "hero">): VCombo[] {
   const dead = new Set([...spot.board, spot.hero.slice(0, 2), spot.hero.slice(2, 4)]);
   const out: VCombo[] = [];
-  for (const [hand, f] of parseRange(spot.villainRange)) {
-    if (f <= 0) continue;
-    for (const c of handCombos(hand)) {
-      const a = c.slice(0, 2);
-      const b = c.slice(2, 4);
-      if (dead.has(a) || dead.has(b)) continue;
-      out.push({ combo: c, hand, cards: [cardId(a), cardId(b)], w: f });
-    }
+  for (const [c, f] of Object.entries(rangeWeights(spot))) {
+    if (!(f > 0)) continue;
+    const a = c.slice(0, 2);
+    const b = c.slice(2, 4);
+    if (dead.has(a) || dead.has(b)) continue;
+    out.push({ combo: c, hand: handOf(c), cards: [cardId(a), cardId(b)], w: f });
   }
   return out;
 }
 
 /* ---------------------------------------------------------------- equity */
 
-const eqCache = new Map<string, Float64Array>();
+/** Hero + board → combo → equity, filled as combos are asked for (editing the range adds a few, not all). */
+const eqByCombo = new Map<string, Map<string, number>>();
+/** Hero + board → the last combo list and its array, so a render asks once. */
+const eqLast = new Map<string, { combos: VCombo[]; out: Float64Array }>();
 
 /**
  * Hero's equity against each combo (wins + ties / 2), exact over every runout
- * of the board. Cached per hero + board + combo list.
+ * of the board; NaN for a combo that shares a card with hero or the board.
  */
 export function comboEquities(hero: string, board: string[], combos: VCombo[]): Float64Array {
-  const key = `${hero}|${board.join("")}|${combos.length}|${combos[0]?.combo ?? ""}|${combos[combos.length - 1]?.combo ?? ""}`;
-  const hit = eqCache.get(key);
-  if (hit) return hit;
+  const key = `${hero}|${board.join("")}`;
+  const last = eqLast.get(key);
+  if (last && last.combos === combos) return last.out;
+  let known = eqByCombo.get(key);
+  if (!known) {
+    if (eqByCombo.size > 300) eqByCombo.clear();
+    known = new Map();
+    eqByCombo.set(key, known);
+  }
+  const out = new Float64Array(combos.length);
+  const todo: number[] = [];
+  combos.forEach((c, k) => {
+    const x = known!.get(c.combo);
+    if (x === undefined) todo.push(k);
+    else out[k] = x;
+  });
+  if (todo.length) {
+    const fresh = equitiesOf(hero, board, todo.map((k) => combos[k]));
+    todo.forEach((k, j) => {
+      out[k] = fresh[j];
+      known!.set(combos[k].combo, fresh[j]);
+    });
+  }
+  if (eqLast.size > 300) eqLast.clear();
+  eqLast.set(key, { combos, out });
+  return out;
+}
+
+function equitiesOf(hero: string, board: string[], combos: VCombo[]): Float64Array {
   const h = [cardId(hero.slice(0, 2)), cardId(hero.slice(2, 4))];
   const b = board.map(cardId);
   const out = new Float64Array(combos.length);
@@ -290,8 +372,6 @@ export function comboEquities(hero: string, board: string[], combos: VCombo[]): 
     used[x] = used[y] = 0;
     out[k] = n ? win / n : 0;
   }
-  if (eqCache.size > 400) eqCache.clear();
-  eqCache.set(key, out);
   return out;
 }
 
@@ -329,6 +409,7 @@ export type State = {
   acted: number; // decisions taken on this street
   w: Float64Array; // villain's range weights
   heroAdded: number; // chips hero put in since the root
+  eqr: number; // % applied if the line stops here before the river
 };
 
 export type Outcome = {
@@ -360,6 +441,7 @@ export function rootState(e: Engine): State {
     acted: 0,
     w: Float64Array.from(e.combos, (c) => c.w),
     heroAdded: 0,
+    eqr: e.spot.eqr,
   };
 }
 
@@ -417,7 +499,7 @@ function showdown(e: Engine, s: State): number {
   const pot = s.pot + s.hero + s.vil;
   const eq = rangeEquity(comboEquities(e.spot.hero, s.board, e.combos), s.w);
   if (Number.isNaN(eq)) return -s.heroAdded;
-  const real = s.board.length < 5 && s.heroBehind > 0 && s.vilBehind > 0 ? e.spot.eqr / 100 : 1;
+  const real = s.board.length < 5 && s.heroBehind > 0 && s.vilBehind > 0 ? s.eqr / 100 : 1;
   return Math.min(1, eq * real) * (pot - rakeOf(pot, e.spot.rake)) - s.heroAdded;
 }
 
@@ -463,9 +545,10 @@ function afterAction(e: Engine, node: DecisionNode, i: number, s: State): number
   return evaluate(e, card.next, ns, first).value;
 }
 
-export function evaluate(e: Engine, id: string, s: State, actor: Actor): Outcome {
+export function evaluate(e: Engine, id: string, s0: State, actor: Actor): Outcome {
   const node = e.spot.nodes[id];
-  if (!node || node.type !== "decision") return { value: stop(e, s, actor) };
+  if (!node || node.type !== "decision") return { value: stop(e, s0, actor) };
+  const s = node.eqr != null ? { ...s0, eqr: node.eqr } : s0;
   if (node.actor === "hero") {
     const values = node.actions.map((_, i) => afterAction(e, node, i, s));
     let best = 0;
@@ -504,6 +587,7 @@ export function walk(e: Engine, path: string[]): PathStep[] {
   for (let k = 0; id; k++) {
     const node: SpotNode | undefined = e.spot.nodes[id];
     if (!node) break;
+    if (node.type === "decision" && node.eqr != null) state = { ...state, eqr: node.eqr };
     steps.push({ id, node, state, actor });
     const nextId = path[k];
     if (nextId === undefined) break;

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { comboEquities, engine, evaluate, newDecision, rangeEquity, rootState, type Spot, villainCombos } from "./spot";
+import { comboEquities, engine, evaluate, newDecision, rangeEquity, rootState, type Spot, textToWeights, villainCombos, weightsToPio } from "./spot";
 
 const base = (over: Partial<Spot>): Spot => {
   const root = newDecision("hero", false, ["Ac", "Qd", "5s"]);
@@ -50,4 +50,27 @@ test("villain folding everything: a bet wins the pot, rake taken", () => {
   const out = evaluate(e, root.id, rootState(e), "hero");
   const i = root.actions.indexOf(bet);
   assert.ok(Math.abs(out.actions![i] - 9.5) < 1e-9, String(out.actions![i]));
+});
+
+test("ranges: text with weights and single combos → combo weights → Pio text", () => {
+  const w = textToWeights("KK,AsKs:0.5,[50]QQ[/50]");
+  assert.equal(w.KsKh, 1);
+  assert.equal(w.AsKs, 0.5);
+  assert.equal(w.AhKh, undefined);
+  assert.equal(w.QsQh, 0.5);
+  assert.equal(weightsToPio(w), "AsKs:0.5,KK,QQ:0.5"); // grid order
+  // An edited range wins over the text.
+  const spot = base({ range: { KsKh: 1 } });
+  assert.deepEqual(villainCombos(spot).map((c) => c.combo), ["KsKh"]);
+});
+
+test("EQR set on a node applies to lines that stop after it", () => {
+  const board = ["Ac", "Qd", "5s"];
+  const root = newDecision("hero", false, board);
+  const spot = base({ root: root.id, nodes: { [root.id]: root }, eqr: 100 });
+  const check = root.actions.findIndex((a) => a.kind === "check");
+  const v100 = evaluate(engine(spot), root.id, rootState(engine(spot)), "hero").actions![check];
+  const half = { ...spot, nodes: { [root.id]: { ...root, eqr: 50 } } };
+  const v50 = evaluate(engine(half), root.id, rootState(engine(half)), "hero").actions![check];
+  assert.ok(v100 > 0 && Math.abs(v50 - v100 / 2) < 1e-9, `${v50} ${v100}`);
 });
