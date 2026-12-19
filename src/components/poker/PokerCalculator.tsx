@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
   EQUITY_FORMULA,
   MAX_OUTS,
@@ -27,6 +27,8 @@ import { Formula, Hint, NumberField, ResultCard, Segmented, Worked } from "./ui"
 
 type Tab = "odds" | "fold";
 
+const subscribeNever = () => () => {};
+
 const TABS: { id: Tab; label: string }[] = [
   { id: "odds", label: "Pot odds" },
   { id: "fold", label: "Fold equity" },
@@ -44,21 +46,26 @@ export function PokerCalculator({
   layout?: "tabs" | "split";
 }) {
   const [tab, setTab] = useState<Tab>("odds");
-  const [selection, setSelection] = useState<RakeSelection>(() =>
-    initialSelection(profiles),
-  );
+  // null until the visitor picks a rake in this tab.
+  const [picked, setPicked] = useState<RakeSelection | null>(null);
 
-  // The stored choice is read after mount rather than during render: the server
-  // has no localStorage, and rendering from it directly would hydrate into a
+  // The stored choice is read only once hydrated: the server has no
+  // localStorage, and rendering from it directly would hydrate into a
   // different menu than the HTML it is matching against.
-  useEffect(() => {
-    const stored = readStoredSelection();
-    if (stored) setSelection(normalizeSelection(stored, profiles));
-  }, [profiles]);
+  const hydrated = useSyncExternalStore(
+    subscribeNever,
+    () => true,
+    () => false,
+  );
+  const selection = useMemo(() => {
+    if (picked) return picked;
+    const stored = hydrated ? readStoredSelection() : null;
+    return stored ? normalizeSelection(stored, profiles) : initialSelection(profiles);
+  }, [picked, hydrated, profiles]);
 
   const update = (next: RakeSelection) => {
     const normalized = normalizeSelection(next, profiles);
-    setSelection(normalized);
+    setPicked(normalized);
     storeSelection(normalized);
   };
 
