@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { RANKS, type Suit, SUIT_COLORS, SUITS } from "@/lib/solver/cards";
 import { fmtBb } from "@/lib/solver/gameState";
 import { type PioAction, pioActions, type PioNode, streetStartId, toStrategyActions } from "@/lib/solver/pio";
+import { copyText } from "../../rangeFormat";
 import { Card, cx } from "../pioShared";
 import { bb, type Ctx, LockIcon, lockNote, type NodeData, type Step } from "./common";
 import { wantReport } from "./runouts";
@@ -73,20 +74,6 @@ function DeckPicker({
       )}
     </div>
   );
-}
-
-/** Copies text, with a fallback for webviews without the async clipboard. */
-async function copyText(text: string): Promise<void> {
-  try {
-    await navigator.clipboard.writeText(text);
-  } catch {
-    const t = document.createElement("textarea");
-    t.value = text;
-    document.body.appendChild(t);
-    t.select();
-    document.execCommand("copy");
-    t.remove();
-  }
 }
 
 /** Right-click menu on a node of the bar: its id, or the save + id (as the MCP tools take them). */

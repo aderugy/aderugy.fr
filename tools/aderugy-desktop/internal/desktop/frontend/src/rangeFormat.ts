@@ -14,7 +14,7 @@
  * stay as written (JcJh), in both.
  */
 
-import { RANKS, SUITS, comboToHand, handCombos } from "@/lib/solver/cards";
+import { GRID_HANDS, RANKS, SUITS, comboToHand, handCombos } from "@/lib/solver/cards";
 import { expand } from "./ranges";
 
 export type RangeEntry = {
@@ -161,4 +161,32 @@ export function rangeGrid(entries: RangeEntry[]): { hands: Map<string, number>; 
   const hands = new Map<string, number>();
   for (const [h, s] of sum) hands.set(h, s / handCombos(h).length);
   return { hands, combos: total };
+}
+
+/**
+ * A chart's hand → frequency map (Ranges page) as entries, in grid order
+ * (AA, AKs, AQs… 22), weights rounded to 0.01 % so float noise from the
+ * computed fold (0.30000000000000004) doesn't leak into the text.
+ */
+export function entriesFromHands(hands: Map<string, number>): RangeEntry[] {
+  const out: RangeEntry[] = [];
+  for (const hand of GRID_HANDS) {
+    const w = Math.min(1, Math.round((hands.get(hand) ?? 0) * 10000) / 10000);
+    if (w > 0) out.push({ token: hand, hands: [hand], combo: false, weight: w });
+  }
+  return out;
+}
+
+/** Copies text, with a fallback for webviews without the async clipboard. */
+export async function copyText(text: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const t = document.createElement("textarea");
+    t.value = text;
+    document.body.appendChild(t);
+    t.select();
+    document.execCommand("copy");
+    t.remove();
+  }
 }
