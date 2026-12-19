@@ -1,0 +1,41 @@
+# Checks the site on every pull request and on main: Next route types, typecheck,
+# lint and unit tests (src/lib, supabase/functions/_shared). Vercel builds the preview;
+# this is what catches a type or lint error before it is merged.
+#
+# No path filter: "Web CI" is a required check on main, and a workflow skipped by
+# its paths never reports, which leaves a desktop-only pull request blocked.
+
+name: Web CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: web-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Web CI
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Route types
+        run: npx next typegen
+      - name: Typecheck
+        run: npx tsc --noEmit
+      - name: Lint
+        run: npx eslint .
+      - name: Unit tests
+        run: npm test

@@ -282,6 +282,7 @@ sends the browser to the Site URL instead and the window never gets signed in.
 | `internal/upi/` | UPI client: start (hidden, job object), `set_end_string`, one command at a time, `show_node` parsing |
 | `internal/bridge/` | config, solver manager (start on demand, reload on change, retry once after a crash, idle stop), HTTP API, status page, the window's API (`app_routes.go`) |
 | `internal/mcp/` | `--mcp`: the MCP server for Claude (JSON-RPC on stdio, tools relaying to the running app's API, summaries) |
+| `internal/equity/` | all-in equity engine (Flopzilla-like range analysis, no PioSOLVER): 7-card evaluator, Pio / Flopzilla range parser, exact enumeration (heads-up sweep with card removal; multiway tuples) or Monte Carlo, 2–10 players; served to the window as `POST /app/equity` (`internal/bridge/equity.go`) |
 | `internal/solve/` | solve specs: range parser, board, betting tree → `add_line` lines and expected node ids |
 | `internal/pt4/` | PokerTracker 4: PostgreSQL client, hand loading and cache, stat catalogue, check against `cash_cache` |
 | `internal/tray/`, `internal/winutil/` | tray icon (the logo, `logo-32.png`, with a state dot) and menu; single instance, start with Windows, open URL / folder, run the installer |
@@ -300,6 +301,10 @@ sends the browser to the Site URL instead and the window never gets signed in.
   updates itself).
 - Working on the pages: `npm run build` in `internal/desktop/frontend`, then `go run ./cmd/devwindow` and open
   `http://127.0.0.1:5180` (or `npm run dev` with devwindow running, for hot reload).
+- Without Windows or PioSOLVER: `npm run mock` in `internal/desktop/frontend` serves the real pages on a fake
+  bridge (`mock/bridge.ts`: generated solver data, sample ranges), and `npm run shots` saves screenshots of
+  Pio, Spread, Ranges, Odds, Converter and Settings into `shots/` (Chrome from `CHROME_PATH`, Playwright or
+  `PATH`). CI keeps them as the `aderugy-desktop-shots` artifact of each run.
 - Tests: they drive the HTTP API against `testdata/replay_pio.py`, which replays the real solver's answers. They
   need `python3` and are skipped without it.
 - What they check:

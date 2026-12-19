@@ -7,7 +7,9 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --tsconfig tsconfig.json --test src/*.test.ts"
+    "test": "tsx --tsconfig tsconfig.json --test src/*.test.ts",
+    "mock": "vite -c vite.mock.config.ts --open /mock.html?page=pio",
+    "shots": "node scripts/shots.mjs"
   },
   "dependencies": {
     "react": "19.2.8",
@@ -19,6 +21,7 @@
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.0",
+    "playwright-core": "^1.66.1",
     "tailwindcss": "4.3.5",
     "tsx": "^4.23.15",
     "typescript": "5.9.3",

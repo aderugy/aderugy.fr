@@ -1,0 +1,93 @@
+// Screenshots of the window's pages on the fake bridge (mock/), for pull
+// requests and for checking a UI change without Windows or PioSOLVER.
+//
+//   npm run shots                      every shot, into shots/
+//   npm run shots -- pio spread        only those
+//   SHOTS_THEME=light npm run shots    light theme (default: dark)
+//
+// Needs a Chrome or Chromium: CHROME_PATH, else Playwright's own browser
+// (npx playwright install chromium), else google-chrome / chromium on PATH.
+import { existsSync, mkdirSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { execFileSync } from "node:child_process";
+import { build, preview } from "vite";
+import { chromium } from "playwright-core";
+
+const here = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const out = path.join(here, "shots");
+const theme = process.env.SHOTS_THEME === "light" ? "light" : "dark";
+const size = { width: 1600, height: 950 };
+
+/** name → how to get there. `popup` clicks a button that opens a second window. */
+const SHOTS = {
+  pio: { page: "pio" },
+  spread: { page: "pio", popup: "Spread" },
+  ranges: { page: "ranges" },
+  odds: { page: "odds" },
+  convert: { page: "convert" },
+  settings: { page: "settings" },
+};
+
+const wanted = process.argv.slice(2);
+for (const w of wanted) if (!SHOTS[w]) throw new Error(`unknown shot "${w}": ${Object.keys(SHOTS).join(", ")}`);
+const names = wanted.length ? wanted : Object.keys(SHOTS);
+
+function browserPath() {
+  if (process.env.CHROME_PATH) return process.env.CHROME_PATH;
+  try {
+    const own = chromium.executablePath();
+    if (own && existsSync(own)) return own;
+  } catch {
+    /* no Playwright browser installed */
+  }
+  for (const bin of ["google-chrome", "chromium", "chromium-browser"]) {
+    try {
+      return execFileSync("which", [bin], { encoding: "utf8" }).trim();
+    } catch {
+      /* next */
+    }
+  }
+  throw new Error("no Chrome found: set CHROME_PATH or run npx playwright install chromium");
+}
+
+process.chdir(here);
+await build({ configFile: path.join(here, "vite.mock.config.ts"), logLevel: "warn" });
+const server = await preview({ configFile: path.join(here, "vite.mock.config.ts"), preview: { port: 0, host: "127.0.0.1" }, logLevel: "warn" });
+const base = server.resolvedUrls.local[0];
+const browser = await chromium.launch({ executablePath: browserPath() });
+mkdirSync(out, { recursive: true });
+
+const settle = async (page) => {
+  await page.waitForLoadState("networkidle");
+  await page.waitForTimeout(800);
+};
+
+try {
+  for (const name of names) {
+    const shot = SHOTS[name];
+    const context = await browser.newContext({ viewport: size, colorScheme: theme });
+    const page = await context.newPage();
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(String(e)));
+    await page.goto(`${base}mock.html?page=${shot.page}&theme=${theme}`);
+    await settle(page);
+    let target = page;
+    if (shot.popup) {
+      const [popup] = await Promise.all([
+        page.waitForEvent("popup"),
+        page.getByRole("button", { name: shot.popup }).first().click(),
+      ]);
+      await popup.setViewportSize({ width: 1360, height: 900 });
+      await settle(popup);
+      target = popup;
+    }
+    const file = path.join(out, `${name}.png`);
+    await target.screenshot({ path: file });
+    console.log(`${name}: ${path.relative(process.cwd(), file)}${errors.length ? `  (page errors: ${errors.join(" | ")})` : ""}`);
+    await context.close();
+  }
+} finally {
+  await browser.close();
+  await new Promise((resolve) => server.httpServer.close(resolve));
+}

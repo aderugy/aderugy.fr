@@ -94,11 +94,12 @@ export function CategoryPicker({
   }, [open]);
 
   // Opening reveals the branch the current value lives in.
-  useEffect(() => {
-    if (!open) return;
+  function openPicker() {
+    if (open) return;
+    setOpen(true);
     setActiveId(value);
     setExpanded(new Set(value ? (ancestors.get(value) ?? []) : []));
-  }, [open, value, ancestors]);
+  }
 
   function toggle(node: CategoryNode) {
     setActiveId(node.id);
@@ -131,13 +132,13 @@ export function CategoryPicker({
         onChange={(e) => {
           setQuery(e.target.value);
           setActiveId(null);
-          setOpen(true);
+          openPicker();
         }}
-        onFocus={() => setOpen(true)}
+        onFocus={openPicker}
         onKeyDown={(e) => {
           if (e.key === "ArrowDown") {
             e.preventDefault();
-            setOpen(true);
+            openPicker();
             move(1);
           } else if (e.key === "ArrowUp") {
             e.preventDefault();
