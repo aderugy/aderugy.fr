@@ -1,16 +1,17 @@
 # Checks the site on every pull request and on main: Next route types, typecheck,
 # lint and unit tests (src/lib, supabase/functions/_shared). Vercel builds the preview;
 # this is what catches a type or lint error before it is merged.
+#
+# No path filter: "Web CI" is a required check on main, and a workflow skipped by
+# its paths never reports, which leaves a desktop-only pull request blocked.
 
 name: Web CI
 
 on:
   pull_request:
     branches: [main]
-    paths-ignore: ["tools/aderugy-desktop/**", "content/**", "docs/**", "**/*.md"]
   push:
     branches: [main]
-    paths-ignore: ["tools/aderugy-desktop/**", "content/**", "docs/**", "**/*.md"]
 
 permissions:
   contents: read

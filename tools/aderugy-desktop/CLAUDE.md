@@ -42,7 +42,11 @@ go run ./cmd/devwindow           # pages + API on http://127.0.0.1:5180, any OS
   `SHOTS_THEME=light` for the light theme; `npm run mock` serves the mockup to click around.
 - When the window calls a new endpoint, or the bridge's answers change shape, update
   `mock/bridge.ts` in the same pull request, or the shots break.
-- `src/pages/Pio.tsx` is very large: read the part you need (search for the component)
-  rather than the whole file.
+- The Pio page is split by area: `src/pages/Pio.tsx` (page, save loading, `SaveView`) and
+  `src/pages/pio/`: `common` (storage keys, `Ctx`, shared types), `files` (saves drawer),
+  `tree` (line bar), `runouts` (turn/river reports, Groups window, card deal), `view`
+  (grid modes, aggregation, totals), `Decision` (the study screen), `grid` (hand grid, spot
+  info, action cards), `sideTabs` (Hands, Summary, Filters, Notes), `Breakdown`, `ranges`
+  (Ranges tab and curves). Read only the module you change. `PioSpread.tsx` is still large.
 - Merging to `main` publishes a release that installed apps update to: see the root
   CLAUDE.md.
