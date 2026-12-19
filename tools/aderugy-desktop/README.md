@@ -296,7 +296,7 @@ sends the browser to the Site URL instead and the window never gets signed in.
 - `./build.sh` (Git Bash / WSL) or `.\build.ps1` (PowerShell): with Docker, `node:22` builds the window's pages,
   then `golang:1.26` runs `go mod tidy`, vet and tests and builds both `.exe` into `dist/`. The exe needs
   `-tags desktop,production` (Wails) and the pages built first (they are embedded).
-- Every push touching the bridge runs `.github/workflows/aderugy-desktop-ci.yml`, which keeps the built exe as the
+- Every pull request touching the bridge (or run by hand from the Actions tab) runs `.github/workflows/aderugy-desktop-ci.yml`, which keeps the built exe as the
   `aderugy-desktop-exe` artifact of the run: a way to try a branch before tagging a release (a `dev` build, it never
   updates itself).
 - Working on the pages: `npm run build` in `internal/desktop/frontend`, then `go run ./cmd/devwindow` and open
