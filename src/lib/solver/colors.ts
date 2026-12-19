@@ -14,6 +14,8 @@ import type { ActionKind, StrategyAction } from "./types";
 
 export const FOLD_COLOR = "#6da2c0";
 export const PASSIVE_COLOR = "#8fbc8b"; // check / call
+/** A range on its own, before any action (preflop range editing): pastel orange. */
+export const PREFLOP_COLOR = "#f2b07e";
 
 export type ActionPaletteId = "pio" | "pastel" | "vivid";
 

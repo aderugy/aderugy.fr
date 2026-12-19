@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { GRID_HANDS, handCombos } from "@/lib/solver/cards";
-import { betRamp, FOLD_COLOR, PASSIVE_COLOR } from "@/lib/solver/colors";
+import { betRamp, FOLD_COLOR, PASSIVE_COLOR, PREFLOP_COLOR } from "@/lib/solver/colors";
 import { api, load, SignedOutError, type SpotRow, store } from "../api";
+import { buildBook, type RangeBook } from "../ranges";
+import { copyText } from "../rangeFormat";
 import { Card, Combo, cx } from "./pioShared";
 import {
   actionLabel,
@@ -14,6 +16,7 @@ import {
   type Engine,
   evaluate,
   freshTree,
+  handsToWeights,
   heroDecision,
   liveCards,
   newDecision,
@@ -22,6 +25,7 @@ import {
   nextStreet,
   RAKE_PRESETS,
   rangeEquity,
+  rangeWeights,
   ROW_ORDER,
   rowLabel,
   rowOf,
@@ -33,17 +37,23 @@ import {
   type SpotNode,
   type State,
   sum,
+  textToWeights,
   walk,
+  weightsToPio,
   withAction,
   withoutAction,
 } from "../spot";
 
 const KEY = "aderugy-desktop.spot.v2";
+const DISPLAY_KEY = "aderugy-desktop.spot.display";
 const fmt = (x: number, d = 2) => (Number.isFinite(x) ? String(Math.round(x * 10 ** d) / 10 ** d) : "–");
-const sgn = (x: number) => (x > 0 ? "+" : "") + fmt(x);
+const sgn = (x: number) => (Number.isFinite(x) ? (x > 0 ? "+" : "") + fmt(x) : "–");
 const pct = (x: number, d = 1) => (Number.isFinite(x) ? `${(x * 100).toFixed(d)}%` : "–");
 const STREET = ["", "", "", "Flop", "Turn", "River"];
 const potOf = (s: State) => s.pot + s.hero + s.vil;
+
+/** What the grid's numbers and the categories show: combos, or % of the range there. Tab switches. */
+type Display = "combos" | "pct";
 
 /** Fold blue, check/call green, bets and raises along the bet ramp, biggest darkest. */
 function colorsOf(actions: SpotAction[]): string[] {
@@ -78,11 +88,30 @@ function follow(e: Engine, path: string[]): string[] {
   return p;
 }
 
+/* ---------------------------------------------------------------- suits */
+
 /**
- * Spot study (mockup v2, Flopzilla-like): one screen with villain's range on
- * the grid, his hand categories with funnels, and the EV of hero's line.
- * Pick an action colour and a frequency, then click hands or funnels to give
- * them that action. Hero bets by default; other branches sit in the ▾ menus.
+ * Suit filter (Flopzilla's): which suit pairs a click paints. Keys: shape and
+ * the two cards' suits, "p:sh" (pair), "s:hh" (suited), "o:sd" (offsuit, high card first).
+ */
+const SUIT_ORDER = "shdc";
+const PAIR_KEYS = ["sh", "sd", "sc", "hd", "hc", "dc"].map((k) => "p:" + k);
+const SUITED_KEYS = ["ss", "hh", "dd", "cc"].map((k) => "s:" + k);
+const OFFSUIT_KEYS = [...SUIT_ORDER].flatMap((a) => [...SUIT_ORDER].filter((b) => b !== a).map((b) => "o:" + a + b));
+const ALL_SUITS = [...PAIR_KEYS, ...SUITED_KEYS, ...OFFSUIT_KEYS];
+const suitKey = (combo: string) => {
+  const a = combo[1];
+  const b = combo[3];
+  if (combo[0] !== combo[2]) return (a === b ? "s:" : "o:") + a + b;
+  return "p:" + (SUIT_ORDER.indexOf(a) < SUIT_ORDER.indexOf(b) ? a + b : b + a);
+};
+
+/**
+ * Spot study, Flopzilla-like. First villain's range (the Range step, pastel
+ * orange): a base range from the range sets on the left, then reworked on the
+ * grid. Then the tree: villain's range split across his actions at each of his
+ * decisions, the EV of each hero action. Pick a colour and a frequency, click
+ * hands or category funnels; the grid shows the range at its real frequency.
  */
 export function SpotPage({ active = true }: { active?: boolean }) {
   const [spot, setSpotRaw] = useState<Spot>(() => {
@@ -90,6 +119,9 @@ export function SpotPage({ active = true }: { active?: boolean }) {
     return s && s.nodes && s.root ? { ...s, id: s.id ?? newUuid() } : sampleSpot();
   });
   const [path, setPath] = useState<string[]>([]);
+  const [mode, setMode] = useState<"range" | "tree">("tree");
+  const [display, setDisplayRaw] = useState<Display>(() => load<Display>(DISPLAY_KEY, "combos"));
+  const [suits, setSuits] = useState<Set<string>>(() => new Set(ALL_SUITS));
   const [save, setSave] = useState<SaveState>({ kind: "idle" });
   const dirty = useRef(false);
   /** Every edit: kept on this PC at once, saved on the account a moment later. */
@@ -99,11 +131,12 @@ export function SpotPage({ active = true }: { active?: boolean }) {
     store(KEY, s);
   };
   /** Another study (opened or new): shown as is, not saved until edited. */
-  const replaceSpot = (s: Spot) => {
+  const replaceSpot = (s: Spot, m: "range" | "tree" = "tree") => {
     dirty.current = false;
     setSpotRaw(s);
     store(KEY, s);
     setPath([]);
+    setMode(m);
     setSave((x) => (x.kind === "local" ? x : { kind: "idle" }));
   };
   useEffect(() => {
@@ -119,19 +152,32 @@ export function SpotPage({ active = true }: { active?: boolean }) {
     }, 800);
     return () => clearTimeout(t);
   }, [spot]);
-  // Ctrl+N (as in Flopzilla): clear everything, i.e. a new study with an empty tree.
+
+  // Ctrl+N (as in Flopzilla): clear everything, i.e. a new study with an empty tree, from its range.
+  // Tab: combos ↔ % of the range.
   const latest = useRef(spot);
   latest.current = spot;
   useEffect(() => {
     if (!active) return;
     const key = (ev: KeyboardEvent) => {
+      const typing = ev.target instanceof HTMLElement && /^(INPUT|TEXTAREA|SELECT)$/.test(ev.target.tagName);
+      if (ev.key === "Tab" && !ev.ctrlKey && !ev.altKey && !ev.metaKey && !typing) {
+        ev.preventDefault();
+        setDisplayRaw((d) => {
+          const n = d === "combos" ? "pct" : "combos";
+          store(DISPLAY_KEY, n);
+          return n;
+        });
+        return;
+      }
       if (!ev.ctrlKey || ev.altKey || ev.metaKey || ev.shiftKey || ev.key.toLowerCase() !== "n") return;
       ev.preventDefault();
-      replaceSpot(newFrom(latest.current));
+      replaceSpot(newFrom(latest.current), "range");
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, [active]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const e = useMemo(() => engine(spot), [spot]);
   const full = useMemo(() => follow(e, path), [e, path]);
   const steps = useMemo(() => walk(e, full), [e, full]);
@@ -167,6 +213,7 @@ export function SpotPage({ active = true }: { active?: boolean }) {
     if (!r.child) return;
     putNodes({ [r.node.id]: r.node, ...r.extra });
     setPath([...full.slice(0, k), r.child]);
+    setMode("tree");
   };
 
   /** Hero plays action i at step k on this line. */
@@ -175,6 +222,7 @@ export function SpotPage({ active = true }: { active?: boolean }) {
     const r = ensure({ ...(s.node as DecisionNode), pick: i }, i, s.state);
     putNodes({ [r.node.id]: r.node, ...r.extra });
     setPath(full.slice(0, k));
+    setMode("tree");
   };
 
   const deal = (k: number, card: string) => {
@@ -190,7 +238,16 @@ export function SpotPage({ active = true }: { active?: boolean }) {
     }
     putNodes({ [node.id]: { ...node, card, next }, ...extra });
     setPath(full.slice(0, k));
+    setMode("tree");
   };
+
+  /** A new flop: the tree no longer fits it, it starts over (range kept). */
+  const setBoard = (board: string[]) => {
+    setSpot({ ...spot, board, ...freshTree(board, spot.heroIp) });
+    setPath([]);
+  };
+  const setRange = (range: Record<string, number>, rangeName?: string) =>
+    setSpot({ ...spot, range, rangeName: rangeName ?? spot.rangeName, villainRange: rangeName ? weightsToPio(range) : spot.villainRange });
 
   const heroStep = [...steps].reverse().find((s) => s.node.type === "decision" && s.node.actor === "hero");
 
@@ -200,7 +257,11 @@ export function SpotPage({ active = true }: { active?: boolean }) {
         saves={<SavesMenu spot={spot} save={save} onOpen={replaceSpot} onRename={(name) => setSpot({ ...spot, name })} />}
         e={e}
         steps={steps}
-        onGo={(k) => setPath(full.slice(0, k))}
+        mode={mode}
+        onRange={() => setMode("range")}
+        onBoard={setBoard}
+        onHand={(hero) => setSpot({ ...spot, hero })}
+        onGo={(k) => (setPath(full.slice(0, k)), setMode("tree"))}
         onVillain={playVillain}
         onHero={pickHero}
         onDeal={deal}
@@ -210,20 +271,41 @@ export function SpotPage({ active = true }: { active?: boolean }) {
           setPath([]);
         }}
       />
-      <div className="min-h-0 flex-1 overflow-hidden">
-        {cur.node.type === "card" ? (
-          <div className="p-4">
-            <div className="mb-2 text-[13px] font-semibold">{STREET[cur.state.board.length + 1]}: pick the card</div>
-            <Deck e={e} state={cur.state} current={null} onPick={(c) => deal(steps.length - 1, c)} />
-          </div>
-        ) : cur.node.actor === "villain" ? (
-          <VillainScreen e={e} node={cur.node} state={cur.state} heroStep={heroStep} steps={steps} onChange={(n) => putNodes({ [n.id]: n })} onHero={pickHero} />
-        ) : (
-          <div className="p-6 text-[13px] text-muted">Hero folds: the hand ends here. Pick another action in the ▾ menu above.</div>
-        )}
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        <RangeTree active={active} current={spot.rangeName} onPick={(name, hands) => (setRange(handsToWeights(hands), name), setMode("range"))} />
+        <div className="min-w-0 flex-1 overflow-hidden">
+          {mode === "range" ? (
+            <RangeScreen e={e} display={display} suits={suits} onSuits={setSuits} onRange={setRange} />
+          ) : cur.node.type === "card" ? (
+            <div className="p-4">
+              <div className="mb-2 text-[13px] font-semibold">{STREET[cur.state.board.length + 1]}: pick the card</div>
+              {sum(cur.state.w) <= 0 && <Unreached />}
+              <Deck e={e} state={cur.state} current={null} onPick={(c) => deal(steps.length - 1, c)} />
+            </div>
+          ) : cur.node.actor === "villain" ? (
+            <VillainScreen
+              e={e}
+              node={cur.node}
+              state={cur.state}
+              heroStep={heroStep}
+              steps={steps}
+              display={display}
+              suits={suits}
+              onSuits={setSuits}
+              onChange={(n) => putNodes({ [n.id]: n })}
+              onHero={pickHero}
+            />
+          ) : (
+            <div className="p-6 text-[13px] text-muted">Hero folds: the hand ends here. Pick another action in the ▾ menu above.</div>
+          )}
+        </div>
       </div>
     </div>
   );
+}
+
+function Unreached() {
+  return <div className="mb-3 rounded-md bg-inset px-3 py-2 text-[12px] text-muted">Villain never gets here: no hand of his range takes this line. Give some hands this action earlier on the line.</div>;
 }
 
 /* ------------------------------------------------------------- line bar */
@@ -257,6 +339,10 @@ function LineBar({
   saves,
   e,
   steps,
+  mode,
+  onRange,
+  onBoard,
+  onHand,
   onGo,
   onVillain,
   onHero,
@@ -267,6 +353,10 @@ function LineBar({
   saves: React.ReactNode;
   e: Engine;
   steps: ReturnType<typeof walk>;
+  mode: "range" | "tree";
+  onRange: () => void;
+  onBoard: (cards: string[]) => void;
+  onHand: (combo: string) => void;
   onGo: (k: number) => void;
   onVillain: (k: number, i: number) => void;
   onHero: (k: number, i: number) => void;
@@ -276,28 +366,42 @@ function LineBar({
 }) {
   const [menu, setMenu] = useState<string | null>(null);
   const close = () => setMenu(null);
+  const toggle = (id: string) => setMenu(menu === id ? null : id);
   const last = steps.length - 1;
+  const hero = [e.spot.hero.slice(0, 2), e.spot.hero.slice(2, 4)];
+  const rangeCombos = sum(Float64Array.from(e.combos, (c) => c.w));
   return (
     <div className="relative flex h-10 shrink-0 items-center gap-1 border-b border-line bg-surface px-3 text-[12px]">
       {saves}
       <span className="mx-1 h-5 w-px bg-line" />
       <span className="relative">
-        <button type="button" onClick={() => setMenu(menu === "spot" ? null : "spot")} className="flex items-center gap-1.5 rounded-md px-1.5 py-1 hover:bg-inset" title="Spot settings">
-          <span className="flex gap-0.5">
-            {e.spot.board.map((c) => (
-              <Card key={c} card={c} />
-            ))}
-          </span>
-          <Combo combo={e.spot.hero} />
-          <span className="text-muted">
-            {fmt(e.spot.potBb)} · {fmt(e.spot.stackBb)}
-          </span>
-          <span className="text-[10px] text-muted">▾</span>
+        <button type="button" onClick={() => toggle("board")} className="flex items-center gap-0.5 rounded-md px-1 py-1 hover:bg-inset" title="Flop: click to change">
+          {e.spot.board.map((c) => (
+            <Card key={c} card={c} />
+          ))}
         </button>
-        <Pop open={menu === "spot"} onClose={close} className="left-0 w-[300px] p-3">
-          <SpotForm spot={e.spot} onChange={onSpot} />
+        <Pop open={menu === "board"} onClose={close} className="left-0">
+          <CardPicker count={3} value={e.spot.board} dead={hero} title="Flop" onDone={(cards) => (close(), onBoard(cards))} />
         </Pop>
       </span>
+      <span className="relative">
+        <button type="button" onClick={() => toggle("hand")} className="rounded-md px-1.5 py-1 hover:bg-inset" title="Hero's hand: click to change">
+          <Combo combo={e.spot.hero} />
+        </button>
+        <Pop open={menu === "hand"} onClose={close} className="left-0">
+          <CardPicker count={2} value={hero} dead={e.spot.board} title="Hero's hand" onDone={(cards) => (close(), onHand(cards.join("")))} />
+        </Pop>
+      </span>
+      <button
+        type="button"
+        onClick={onRange}
+        className={cx("ml-1 flex items-center gap-1.5 rounded px-1.5 py-0.5 font-medium text-[#1a1a19]", mode === "range" ? "ring-2 ring-foreground/70" : "opacity-80 hover:opacity-100")}
+        style={{ backgroundColor: PREFLOP_COLOR }}
+        title={`Villain's range${e.spot.rangeName ? `: ${e.spot.rangeName}` : ""}`}
+      >
+        Range
+        <span className="tabular-nums opacity-70">{fmt(rangeCombos, 0)}</span>
+      </button>
 
       {steps.map((s, k) => {
         if (s.node.type === "card") {
@@ -305,7 +409,7 @@ function LineBar({
           return (
             <span key={s.id} className="relative flex items-center gap-1">
               <span className="text-muted/60">›</span>
-              <button type="button" onClick={() => setMenu(menu === s.id ? null : s.id)} className="flex items-center gap-1 rounded px-1 py-0.5 hover:bg-inset">
+              <button type="button" onClick={() => toggle(s.id)} className="flex items-center gap-1 rounded px-1 py-0.5 hover:bg-inset">
                 {node.card ? <Card card={node.card} /> : <span className="font-semibold text-accent">{STREET[s.state.board.length + 1]} ?</span>}
                 <span className="text-[10px] text-muted">▾</span>
               </button>
@@ -325,7 +429,7 @@ function LineBar({
               <span className="text-muted/60">›</span>
               <button
                 type="button"
-                onClick={() => setMenu(menu === s.id ? null : s.id)}
+                onClick={() => toggle(s.id)}
                 className="flex items-center gap-1 rounded px-1.5 py-0.5 font-medium text-[#1a1a19]"
                 style={{ backgroundColor: colors[pick] }}
                 title="Hero's action on this line: ▾ for the other branches"
@@ -381,6 +485,63 @@ function LineBar({
           </span>
         );
       })}
+
+      <span className="relative ml-auto">
+        <button type="button" onClick={() => toggle("spot")} className="flex items-center gap-1.5 rounded-md px-1.5 py-1 text-muted hover:bg-inset hover:text-foreground" title="Pot, stacks, position, rake, EQR">
+          <span className="tabular-nums">
+            Pot {fmt(e.spot.potBb)} · {fmt(e.spot.stackBb)} · {e.spot.heroIp ? "IP" : "OOP"}
+          </span>
+          <span className="text-[10px]">▾</span>
+        </button>
+        <Pop open={menu === "spot"} onClose={close} className="right-0 w-[300px] p-3">
+          <SpotForm spot={e.spot} onChange={onSpot} />
+        </Pop>
+      </span>
+    </div>
+  );
+}
+
+/** Pick `count` cards (flop, hero's hand): click them in turn; done when there are enough. */
+function CardPicker({ count, value, dead, title, onDone }: { count: number; value: string[]; dead: string[]; title: string; onDone: (cards: string[]) => void }) {
+  const [sel, setSel] = useState<string[]>([]);
+  const deadSet = new Set(dead);
+  const click = (c: string) => {
+    const next = sel.includes(c) ? sel.filter((x) => x !== c) : [...sel, c];
+    if (next.length === count) onDone(next);
+    else setSel(next);
+  };
+  return (
+    <div className="p-1">
+      <div className="mb-1.5 flex items-center justify-between px-0.5 text-[11px] text-muted">
+        <span>
+          {title}: pick {count - sel.length} more
+        </span>
+        <span className="flex gap-0.5 opacity-60">
+          {value.map((c) => (
+            <Card key={c} card={c} />
+          ))}
+        </span>
+      </div>
+      <div className="inline-grid gap-0.5" style={{ gridTemplateColumns: "repeat(13, 28px)" }}>
+        {"shdc".split("").map((s) =>
+          "AKQJT98765432".split("").map((r) => {
+            const c = `${r}${s}`;
+            const off = deadSet.has(c);
+            const on = sel.includes(c);
+            return (
+              <button
+                key={c}
+                type="button"
+                disabled={off}
+                onClick={() => click(c)}
+                className={cx("flex justify-center rounded py-0.5", on ? "bg-accent/30 ring-2 ring-accent" : off ? "opacity-15" : value.includes(c) && !sel.length ? "ring-1 ring-foreground/40" : "hover:bg-inset")}
+              >
+                <Card card={c} />
+              </button>
+            );
+          }),
+        )}
+      </div>
     </div>
   );
 }
@@ -564,43 +725,6 @@ function HeroMenu({
   );
 }
 
-function Deck({ e, state, current, small = false, onPick }: { e: Engine; state: State; current: string | null; small?: boolean; onPick: (c: string) => void }) {
-  const live = useMemo(() => new Set(liveCards(e.spot, state.board)), [e, state.board]);
-  const eqByCard = useMemo(() => {
-    const m = new Map<string, number>();
-    for (const c of live) {
-      const ns = nextStreet(state, c, e.combos);
-      m.set(c, rangeEquity(comboEquities(e.spot.hero, ns.board, e.combos), ns.w));
-    }
-    return m;
-  }, [e, state, live]);
-  return (
-    <div className="inline-grid gap-0.5" style={{ gridTemplateColumns: `repeat(13, ${small ? 34 : 46}px)` }}>
-      {"shdc".split("").map((s) =>
-        "AKQJT98765432".split("").map((r) => {
-          const c = `${r}${s}`;
-          const eq = eqByCard.get(c);
-          const on = eq != null;
-          return (
-            <button
-              key={c}
-              type="button"
-              disabled={!on}
-              onClick={() => onPick(c)}
-              title={on ? `Hero eq ${pct(eq, 1)}` : ""}
-              className={cx("flex flex-col items-center gap-0.5 rounded py-0.5", current === c ? "ring-2 ring-accent" : "", on ? "hover:ring-1 hover:ring-accent" : "opacity-15")}
-              style={on ? { backgroundColor: `hsl(${Math.round(Math.max(0, Math.min(1, eq * 2)) * 125)} 55% 40% / 0.3)` } : undefined}
-            >
-              <Card card={c} />
-              <span className="text-[9px] tabular-nums text-muted">{on ? Math.round(eq * 100) : ""}</span>
-            </button>
-          );
-        }),
-      )}
-    </div>
-  );
-}
-
 /* --------------------------------------------------------- main screen */
 
 function Funnel({ color }: { color: string }) {
@@ -611,12 +735,485 @@ function Funnel({ color }: { color: string }) {
   );
 }
 
+/* ----------------------------------------------------------- range sets */
+
+/**
+ * The range sets of the Ranges page, as a tree: set › position › situation ›
+ * action. Clicking an action loads that range (absolute weights) as villain's
+ * base range, to rework on the Range step.
+ */
+function RangeTree({ active, current, onPick }: { active: boolean; current?: string; onPick: (name: string, hands: Map<string, number>) => void }) {
+  const [book, setBook] = useState<RangeBook | null>(null);
+  const [state, setState] = useState<"loading" | "signed_out" | "error" | "ok">("loading");
+  const [open, setOpen] = useState<Set<string>>(() => new Set(load<string[]>("aderugy-desktop.spot.tree", [])));
+  const asked = useRef(false);
+  useEffect(() => {
+    if (!active || asked.current) return;
+    asked.current = true;
+    api
+      .ranges()
+      .then((rows) => (setBook(buildBook(rows)), setState("ok")))
+      .catch((x) => setState(x instanceof SignedOutError ? "signed_out" : "error"));
+  }, [active]);
+  const flip = (k: string) => {
+    const n = new Set(open);
+    if (n.has(k)) n.delete(k);
+    else n.add(k);
+    setOpen(n);
+    store("aderugy-desktop.spot.tree", [...n]);
+  };
+  const tree = useMemo(() => {
+    if (!book) return [];
+    return book.collections.map((col) => {
+      const charts = book.charts.filter((c) => c.collection === col);
+      const positions = book.positions.filter((p) => charts.some((c) => c.hero === p));
+      return { col, positions: positions.map((p) => ({ p, charts: charts.filter((c) => c.hero === p) })) };
+    });
+  }, [book]);
+  const head = (k: string, label: React.ReactNode, depth: number, extra?: React.ReactNode) => (
+    <button type="button" onClick={() => flip(k)} className="flex w-full items-center gap-1 rounded py-0.5 pr-1 text-left hover:bg-inset" style={{ paddingLeft: 4 + depth * 10 }}>
+      <span className={cx("inline-block w-2.5 text-[9px] text-muted transition-transform", open.has(k) && "rotate-90")}>▶</span>
+      <span className="min-w-0 flex-1 truncate">{label}</span>
+      {extra}
+    </button>
+  );
+  return (
+    <div className="flex w-[220px] shrink-0 flex-col border-r border-line bg-surface/40 text-[12px]">
+      <div className="px-3 pb-1 pt-2.5 text-[11px] text-muted">Ranges</div>
+      <div className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-3">
+        {state === "loading" && <div className="px-2 py-1 text-muted">Loading…</div>}
+        {state === "signed_out" && <div className="px-2 py-1 text-muted">Sign in to aderugy.fr (Settings) to see your range sets.</div>}
+        {state === "error" && <div className="px-2 py-1 text-muted">Couldn't load the range sets.</div>}
+        {tree.map(({ col, positions }) => (
+          <div key={col}>
+            {head(col, <span className="font-semibold">{col}</span>, 0)}
+            {open.has(col) &&
+              positions.map(({ p, charts }) => (
+                <div key={p}>
+                  {head(`${col}|${p}`, p, 1)}
+                  {open.has(`${col}|${p}`) &&
+                    charts.map((c) => {
+                      const k = `${col}|${p}|${c.villain ?? ""}|${c.situation}`;
+                      const label = `${c.situation}${c.villain ? ` vs ${c.villain}` : ""}`;
+                      return (
+                        <div key={k}>
+                          {head(k, label, 2)}
+                          {open.has(k) &&
+                            c.actions.map((a) => {
+                              const name = `${col} · ${p} ${label} · ${a.name}`;
+                              const combos = [...a.hands].reduce((s, [h, f]) => s + handCombos(h).length * Math.min(1, f), 0);
+                              return (
+                                <button
+                                  key={a.name}
+                                  type="button"
+                                  onClick={() => onPick(name, a.hands)}
+                                  title={`Load as villain's range (${fmt(combos, 0)} combos)`}
+                                  className={cx("flex w-full items-center gap-1.5 rounded py-0.5 pr-1 text-left hover:bg-inset", current === name && "bg-accent/15 text-accent")}
+                                  style={{ paddingLeft: 4 + 3 * 10 + 10 }}
+                                >
+                                  <span className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ backgroundColor: a.color }} />
+                                  <span className="flex-1 capitalize">{a.name}</span>
+                                  <span className="tabular-nums text-[10px] text-muted">{fmt(combos, 0)}</span>
+                                </button>
+                              );
+                            })}
+                        </div>
+                      );
+                    })}
+                </div>
+              ))}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/* ---------------------------------------------------------- suit filter */
+
+const SYM: Record<string, string> = { s: "♠", h: "♥", d: "♦", c: "♣" };
+function SuitPair({ k }: { k: string }) {
+  return (
+    <span className="inline-flex leading-none">
+      {[k[2], k[3]].map((x, i) => (
+        <span key={i} style={{ color: `var(--suit-${x})` }}>
+          {SYM[x]}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+/** Flopzilla's suit selection: a click on the grid paints only the suit pairs switched on here. */
+function SuitPicker({ suits, onChange }: { suits: Set<string>; onChange: (s: Set<string>) => void }) {
+  const flip = (k: string) => {
+    const n = new Set(suits);
+    if (n.has(k)) n.delete(k);
+    else n.add(k);
+    onChange(n);
+  };
+  const group = (label: string, keys: string[]) => {
+    const all = keys.every((k) => suits.has(k));
+    return (
+      <div className="flex items-center gap-0.5">
+        <button
+          type="button"
+          onClick={() => {
+            const n = new Set(suits);
+            keys.forEach((k) => (all ? n.delete(k) : n.add(k)));
+            onChange(n);
+          }}
+          className={cx("mr-0.5 rounded px-1 py-0.5 text-[10px]", all ? "text-foreground" : "text-muted")}
+          title={all ? "None of these" : "All of these"}
+        >
+          {label}
+        </button>
+        {keys.map((k) => (
+          <button key={k} type="button" onClick={() => flip(k)} className={cx("rounded px-0.5 py-0.5 text-[11px]", suits.has(k) ? "bg-inset ring-1 ring-line" : "opacity-25 hover:opacity-60")}>
+            <SuitPair k={k} />
+          </button>
+        ))}
+      </div>
+    );
+  };
+  const every = suits.size === ALL_SUITS.length;
+  return (
+    <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
+      <button type="button" onClick={() => onChange(new Set(ALL_SUITS))} className={cx("rounded px-1.5 py-0.5", every ? "text-muted" : "bg-accent/15 text-accent")} title="Paint every combo">
+        Suits{every ? "" : " ×"}
+      </button>
+      {group("Pairs", PAIR_KEYS)}
+      {group("Suited", SUITED_KEYS)}
+      {group("Offsuit", OFFSUIT_KEYS)}
+    </div>
+  );
+}
+
+/* ----------------------------------------------------------------- grid */
+
+type Cell = { w: number; full: number; segs: number[]; eq: number };
+
+/**
+ * The 13×13 grid at real frequency: a hand's colours fill the share of its
+ * combos that is there at this point (half of top pair called → half-empty
+ * cells after). Click or drag paints, right-click takes the hand out.
+ */
+function HandGrid({
+  cells,
+  colors,
+  total,
+  display,
+  onPaint,
+  onUnpaint,
+}: {
+  cells: Map<string, Cell>;
+  colors: string[];
+  total: number;
+  display: Display;
+  onPaint: (h: string) => void;
+  onUnpaint: (h: string) => void;
+}) {
+  const painting = useRef(false);
+  useEffect(() => {
+    const up = () => (painting.current = false);
+    window.addEventListener("mouseup", up);
+    return () => window.removeEventListener("mouseup", up);
+  }, []);
+  return (
+    <div
+      className="grid select-none gap-px overflow-hidden rounded-md bg-line"
+      style={{ gridTemplateColumns: "repeat(13, minmax(0, 1fr))", maxWidth: "calc((100vh - 150px) * 1.3)" }}
+      onMouseLeave={() => (painting.current = false)}
+    >
+      {GRID_HANDS.map((h) => {
+        const a = cells.get(h);
+        const live = !!a && a.full > 0;
+        const on = live && a.w > 1e-9;
+        return (
+          <div
+            key={h}
+            onMouseDown={(ev) => {
+              if (!live || ev.button !== 0) return;
+              painting.current = true;
+              onPaint(h);
+            }}
+            onMouseEnter={() => live && painting.current && onPaint(h)}
+            onContextMenu={(ev) => {
+              ev.preventDefault();
+              if (live) onUnpaint(h);
+            }}
+            title={on ? `${h} · ${fmt(a.w, 2)} of ${a.full} combos · ${pct(a.w / total, 1)} of the range · hero eq ${pct(a.eq, 0)}` : h}
+            className={cx("relative aspect-[1.3] cursor-pointer overflow-hidden", live ? "bg-surface" : "bg-inset")}
+          >
+            {on && (
+              <span className="absolute inset-0 flex">
+                {a.segs.map((x, i) => (
+                  <span key={i} className="h-full" style={{ width: `${Math.min(100, (x / a.full) * 100)}%`, backgroundColor: colors[i] }} />
+                ))}
+              </span>
+            )}
+            <span className={cx("absolute left-1 top-0.5 text-[11px] font-semibold leading-none", on ? "text-[#1a1a19]" : "text-muted/40")}>{h}</span>
+            {on && (
+              <span className="absolute bottom-0.5 right-1 text-[10px] leading-none tabular-nums text-[#1a1a19]/70">{display === "pct" ? fmt((a.w / total) * 100, 1) : fmt(a.w, 2)}</span>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+type Row = { id: string; w: number; segs: number[] };
+
+/** Hand categories with their funnel: click = give them the colour and frequency picked; right-click = only them on the grid. */
+function Categories({
+  rows,
+  colors,
+  total,
+  display,
+  filter,
+  onFilter,
+  onFunnel,
+  funnelTitle,
+}: {
+  rows: Row[];
+  colors: string[];
+  total: number;
+  display: Display;
+  filter: string | null;
+  onFilter: (r: string | null) => void;
+  onFunnel: (r: string) => void;
+  funnelTitle: (r: string) => string;
+}) {
+  return (
+    <div className="flex w-[280px] shrink-0 flex-col overflow-y-auto">
+      <div className="mb-1.5 flex items-center justify-between text-[11px] text-muted">
+        <span title="Click a funnel: those hands take the colour and frequency picked. Right-click a row: only them on the grid. Tab: combos ↔ %.">Categories</span>
+        <span className="tabular-nums">{fmt(total, 1)} combos</span>
+      </div>
+      {rows.map((r) => {
+        const main = r.segs.indexOf(Math.max(...r.segs));
+        return (
+          <div
+            key={r.id}
+            onContextMenu={(ev) => {
+              ev.preventDefault();
+              onFilter(filter === r.id ? null : r.id);
+            }}
+            className={cx("group flex items-center gap-1.5 rounded px-1 py-[3px] text-[12px]", filter === r.id ? "bg-accent/15" : "hover:bg-inset")}
+          >
+            <button type="button" onClick={() => onFunnel(r.id)} aria-label={`Paint ${rowLabel(r.id)}`} title={funnelTitle(r.id)} className="flex h-4 w-4 items-center justify-center rounded hover:bg-surface">
+              <Funnel color={colors[main] ?? PREFLOP_COLOR} />
+            </button>
+            <button type="button" onClick={() => onFilter(filter === r.id ? null : r.id)} className="w-[100px] truncate text-left" title="Only these hands on the grid">
+              {rowLabel(r.id)}
+            </button>
+            <span className="relative h-3.5 flex-1 overflow-hidden rounded-sm bg-inset">
+              <span className="absolute inset-y-0 left-0 flex" style={{ width: `${Math.min(100, (r.w / total) * 100 * 2.2)}%` }}>
+                {r.segs.map((x, i) => (
+                  <span key={i} className="h-full" style={{ width: `${(x / r.w) * 100}%`, backgroundColor: colors[i] }} />
+                ))}
+              </span>
+            </span>
+            <span className="w-11 text-right tabular-nums text-muted">{display === "pct" ? pct(r.w / total, 1) : fmt(r.w, 1)}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function FilterTag({ filter, onClear }: { filter: string | null; onClear: () => void }) {
+  if (!filter) return null;
+  return (
+    <div className="mb-1.5 flex items-center gap-2 text-[11px]">
+      <span className="rounded bg-accent/15 px-1.5 py-0.5 text-accent">{rowLabel(filter)} only</span>
+      <button type="button" onClick={onClear} className="text-muted hover:text-foreground">
+        × show all
+      </button>
+    </div>
+  );
+}
+
+function FreqSlider({ freq, onChange, title }: { freq: number; onChange: (x: number) => void; title: string }) {
+  return (
+    <label className="ml-2 flex items-center gap-2 text-muted" title={title}>
+      <input type="range" min={0} max={100} step={5} value={freq} onChange={(ev) => onChange(Number(ev.target.value))} className="w-28 accent-[var(--accent)]" />
+      <span className="w-9 tabular-nums text-foreground">{freq}%</span>
+    </label>
+  );
+}
+
+/** Live combos per hand (not blocked by the board or hero's cards): a full cell. */
+function liveCount(e: Engine, board: string[]): Map<string, number> {
+  const dead = new Set([...board, e.spot.hero.slice(0, 2), e.spot.hero.slice(2, 4)]);
+  return new Map(GRID_HANDS.map((h) => [h, handCombos(h).filter((c) => !dead.has(c.slice(0, 2)) && !dead.has(c.slice(2, 4))).length]));
+}
+
+/* ------------------------------------------------------------ range step */
+
+/** Villain's range before any action: load a base range (tree on the left, or paste), then paint it. */
+function RangeScreen({
+  e,
+  display,
+  suits,
+  onSuits,
+  onRange,
+}: {
+  e: Engine;
+  display: Display;
+  suits: Set<string>;
+  onSuits: (s: Set<string>) => void;
+  onRange: (w: Record<string, number>, name?: string) => void;
+}) {
+  const [freq, setFreq] = useState(100);
+  const [filter, setFilter] = useState<string | null>(null);
+  const [paste, setPaste] = useState("");
+  const [copied, setCopied] = useState(false);
+  const board = e.spot.board;
+  const weights = useMemo(() => rangeWeights(e.spot), [e.spot]);
+  const rowOfCombo = useMemo(() => e.combos.map((c) => rowOf(c.combo, board)), [e, board]);
+  const eqs = comboEquities(e.spot.hero, board, e.combos);
+  const w0 = useMemo(() => Float64Array.from(e.combos, (c) => c.w), [e]);
+  const total = sum(w0);
+  const live = useMemo(() => liveCount(e, board), [e, board]);
+  const dead = useMemo(() => new Set([...board, e.spot.hero.slice(0, 2), e.spot.hero.slice(2, 4)]), [e, board]);
+  const rowCache = useRef(new Map<string, string>());
+  const rowOfAny = (c: string) => {
+    let r = rowCache.current.get(c + board.join(""));
+    if (!r) {
+      r = rowOf(c, board);
+      rowCache.current.set(c + board.join(""), r);
+    }
+    return r;
+  };
+
+  const cells = useMemo(() => {
+    const m = new Map<string, Cell>();
+    for (const h of GRID_HANDS) m.set(h, { w: 0, full: live.get(h) ?? 0, segs: [0], eq: 0 });
+    e.combos.forEach((c, k) => {
+      if (filter && rowOfCombo[k] !== filter) return;
+      const cell = m.get(c.hand)!;
+      cell.w += c.w;
+      cell.segs[0] += c.w;
+      cell.eq += c.w * eqs[k];
+    });
+    for (const cell of m.values()) cell.eq = cell.w > 0 ? cell.eq / cell.w : NaN;
+    return m;
+  }, [e, filter, rowOfCombo, eqs, live]);
+
+  const rows = useMemo(() => {
+    const m = new Map<string, number>();
+    e.combos.forEach((c, k) => m.set(rowOfCombo[k], (m.get(rowOfCombo[k]) ?? 0) + c.w));
+    return ROW_ORDER.filter((r) => m.has(r)).map((r) => ({ id: r, w: m.get(r)!, segs: [m.get(r)!] }));
+  }, [e, rowOfCombo]);
+
+  const set = (combos: string[], x: number) => {
+    const next = { ...weights };
+    for (const c of combos) {
+      if (x > 0) next[c] = x;
+      else delete next[c];
+    }
+    onRange(next);
+  };
+  const ofHand = (h: string) => handCombos(h).filter((c) => suits.has(suitKey(c)) && !dead.has(c.slice(0, 2)) && !dead.has(c.slice(2, 4)) && (!filter || rowOfAny(c) === filter));
+
+  return (
+    <div className="flex h-full min-h-0 gap-4 p-4">
+      <div className="flex min-w-0 flex-[1.35] flex-col">
+        <div className="mb-2 flex flex-wrap items-center gap-1.5 text-[12px]">
+          <span className="rounded-md px-2 py-1 font-medium text-[#1a1a19] ring-2 ring-foreground/80" style={{ backgroundColor: PREFLOP_COLOR }} title="Villain's range before any action">
+            Range <span className="tabular-nums opacity-70">{fmt(total, 0)}</span>
+          </span>
+          <FreqSlider freq={freq} onChange={setFreq} title="Weight of the hands you click (0: take them out)" />
+          <button
+            type="button"
+            onClick={() => onRange(Object.fromEntries(GRID_HANDS.flatMap((h) => handCombos(h)).map((c) => [c, 1])))}
+            className="ml-auto rounded px-2 py-1 text-muted hover:bg-inset hover:text-foreground"
+            title="Every hand in the range"
+          >
+            All
+          </button>
+          <button type="button" onClick={() => onRange({})} className="rounded px-2 py-1 text-muted hover:bg-inset hover:text-foreground" title="Empty the range">
+            Clear
+          </button>
+        </div>
+        <SuitPicker suits={suits} onChange={onSuits} />
+        <FilterTag filter={filter} onClear={() => setFilter(null)} />
+        <HandGrid cells={cells} colors={[PREFLOP_COLOR]} total={total} display={display} onPaint={(h) => set(ofHand(h), freq / 100)} onUnpaint={(h) => set(ofHand(h), 0)} />
+      </div>
+
+      <Categories
+        rows={rows}
+        colors={[PREFLOP_COLOR]}
+        total={total}
+        display={display}
+        filter={filter}
+        onFilter={setFilter}
+        onFunnel={(r) => set(e.combos.filter((c) => rowOfAny(c.combo) === r && suits.has(suitKey(c.combo))).map((c) => c.combo), freq / 100)}
+        funnelTitle={(r) => `${rowLabel(r)}: weight ${freq}%`}
+      />
+
+      <div className="flex w-[300px] shrink-0 flex-col gap-3 overflow-y-auto">
+        <div className="rounded-lg border border-line bg-surface p-3 text-[12px]">
+          <div className="mb-1 flex items-center justify-between text-muted">
+            <span>Villain range</span>
+            <button
+              type="button"
+              onClick={() => copyText(weightsToPio(weights)).then(() => (setCopied(true), setTimeout(() => setCopied(false), 1200)))}
+              className="rounded px-1.5 py-0.5 hover:bg-inset hover:text-foreground"
+              title="Copy in Pio format"
+            >
+              {copied ? "Copied" : "Copy Pio"}
+            </button>
+          </div>
+          <div className="truncate font-medium" title={e.spot.rangeName}>
+            {e.spot.rangeName ?? "Custom"}
+          </div>
+          <div className="mt-1.5 flex justify-between tabular-nums">
+            <span className="text-muted">Combos</span>
+            <span>
+              {fmt(total, 1)} · {pct(total / 1326, 1)}
+            </span>
+          </div>
+          <div className="flex justify-between tabular-nums">
+            <span className="flex items-center gap-1 text-muted">
+              <Combo combo={e.spot.hero} /> equity
+            </span>
+            <span className="font-semibold">{pct(rangeEquity(eqs, w0), 2)}</span>
+          </div>
+        </div>
+        <div className="rounded-lg border border-line bg-surface p-3 text-[12px]">
+          <div className="mb-1 text-muted">Paste a range</div>
+          <textarea value={paste} onChange={(ev) => setPaste(ev.target.value)} rows={3} placeholder="Pio, Flopzilla or PokerStove" className="w-full rounded border border-line bg-inset px-2 py-1 font-mono text-[11px]" />
+          <button
+            type="button"
+            disabled={!paste.trim()}
+            onClick={() => {
+              onRange(textToWeights(paste), "Pasted");
+              setPaste("");
+            }}
+            className="mt-1 w-full rounded bg-inset py-1 text-muted hover:text-foreground disabled:opacity-40"
+          >
+            Load
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* --------------------------------------------------------- villain step */
+
 function VillainScreen({
   e,
   node,
   state,
   heroStep,
   steps,
+  display,
+  suits,
+  onSuits,
   onChange,
   onHero,
 }: {
@@ -625,6 +1222,9 @@ function VillainScreen({
   state: State;
   heroStep: ReturnType<typeof walk>[number] | undefined;
   steps: ReturnType<typeof walk>;
+  display: Display;
+  suits: Set<string>;
+  onSuits: (s: Set<string>) => void;
   onChange: (n: DecisionNode) => void;
   onHero: (k: number, i: number) => void;
 }) {
@@ -635,47 +1235,42 @@ function VillainScreen({
   const brush = Math.min(brushRaw, node.actions.length - 1);
   const [freq, setFreq] = useState(100);
   const [filter, setFilter] = useState<string | null>(null);
-  const painting = useRef(false);
-  useEffect(() => {
-    const up = () => (painting.current = false);
-    window.addEventListener("mouseup", up);
-    return () => window.removeEventListener("mouseup", up);
-  }, []);
 
   const freqs = useMemo(() => splitFor(node, e.combos, state.board), [node, e, state.board]);
   const eqs = comboEquities(e.spot.hero, state.board, e.combos);
   const rowOfCombo = useMemo(() => e.combos.map((c) => rowOf(c.combo, state.board)), [e, state.board]);
   const total = sum(state.w);
   const out = useMemo(() => evaluate(e, node.id, state, "villain"), [e, node, state]);
+  const live = useMemo(() => liveCount(e, state.board), [e, state.board]);
 
   const rows = useMemo(() => {
-    const m = new Map<string, { w: number; f: number[] }>();
+    const m = new Map<string, Row>();
     e.combos.forEach((_, k) => {
       const w = state.w[k];
       if (w <= 0) return;
       const r = rowOfCombo[k];
-      const cur = m.get(r) ?? { w: 0, f: node.actions.map(() => 0) };
+      const cur = m.get(r) ?? { id: r, w: 0, segs: node.actions.map(() => 0) };
       cur.w += w;
-      freqs[k].forEach((x, i) => (cur.f[i] += w * x));
+      freqs[k].forEach((x, i) => (cur.segs[i] += w * x));
       m.set(r, cur);
     });
-    return ROW_ORDER.filter((r) => m.has(r)).map((r) => ({ id: r, ...m.get(r)! }));
+    return ROW_ORDER.filter((r) => m.has(r)).map((r) => m.get(r)!);
   }, [e, state, node, freqs, rowOfCombo]);
 
-  const hands = useMemo(() => {
-    const m = new Map<string, { w: number; f: number[]; full: number; eq: number }>();
+  const cells = useMemo(() => {
+    const m = new Map<string, Cell>();
+    for (const h of GRID_HANDS) m.set(h, { w: 0, full: live.get(h) ?? 0, segs: node.actions.map(() => 0), eq: 0 });
     e.combos.forEach((c, k) => {
       const w = filter && rowOfCombo[k] !== filter ? 0 : state.w[k];
-      const cur = m.get(c.hand) ?? { w: 0, f: node.actions.map(() => 0), full: handCombos(c.hand).length, eq: 0 };
-      if (w > 0) {
-        cur.w += w;
-        cur.eq += w * eqs[k];
-        freqs[k].forEach((x, i) => (cur.f[i] += w * x));
-      }
-      m.set(c.hand, cur);
+      if (w <= 0) return;
+      const cell = m.get(c.hand)!;
+      cell.w += w;
+      cell.eq += w * eqs[k];
+      freqs[k].forEach((x, i) => (cell.segs[i] += w * x));
     });
+    for (const cell of m.values()) cell.eq = cell.w > 0 ? cell.eq / cell.w : NaN;
     return m;
-  }, [e, state, node, freqs, filter, rowOfCombo, eqs]);
+  }, [e, state, node, freqs, filter, rowOfCombo, eqs, live]);
 
   const vector = () => {
     const f = node.actions.map(() => 0);
@@ -688,14 +1283,14 @@ function VillainScreen({
     const v = vector();
     const combos = { ...node.split!.combos };
     e.combos.forEach((c, k) => {
-      if (state.w[k] > 0 && test(k)) combos[c.combo] = v;
+      if (state.w[k] > 0 && suits.has(suitKey(c.combo)) && test(k)) combos[c.combo] = v;
     });
     onChange({ ...node, split: { rows: node.split!.rows, combos } });
   };
   const paintHand = (h: string) => assign((k) => e.combos[k].hand === h && (!filter || rowOfCombo[k] === filter));
   const unpaintHand = (h: string) => {
     const combos = { ...node.split!.combos };
-    for (const c of handCombos(h)) delete combos[c];
+    for (const c of handCombos(h)) if (suits.has(suitKey(c))) delete combos[c];
     onChange({ ...node, split: { rows: node.split!.rows, combos } });
   };
   const clearAll = () => {
@@ -712,7 +1307,6 @@ function VillainScreen({
 
   return (
     <div className="flex h-full min-h-0 gap-4 p-4">
-      {/* Grid + brush */}
       <div className="flex min-w-0 flex-[1.35] flex-col">
         <div className="mb-2 flex flex-wrap items-center gap-1.5 text-[12px]">
           {node.actions.map((a, i) => (
@@ -728,10 +1322,7 @@ function VillainScreen({
               <span className="tabular-nums opacity-70">{pct(out.parts![i].freq, 0)}</span>
             </button>
           ))}
-          <label className="ml-2 flex items-center gap-2 text-muted" title="Share of the hands you click that takes this action (the rest folds)">
-            <input type="range" min={0} max={100} step={5} value={freq} onChange={(ev) => setFreq(Number(ev.target.value))} className="w-28 accent-[var(--accent)]" />
-            <span className="w-9 tabular-nums text-foreground">{freq}%</span>
-          </label>
+          <FreqSlider freq={freq} onChange={setFreq} title="Share of the hands you click that takes this action (the rest folds)" />
           <button
             type="button"
             onClick={clearAll}
@@ -741,96 +1332,23 @@ function VillainScreen({
             Clear
           </button>
         </div>
-        {filter && (
-          <div className="mb-1.5 flex items-center gap-2 text-[11px]">
-            <span className="rounded bg-accent/15 px-1.5 py-0.5 text-accent">{rowLabel(filter)} only</span>
-            <button type="button" onClick={() => setFilter(null)} className="text-muted hover:text-foreground">
-              × show all
-            </button>
-          </div>
-        )}
-        <div
-          className="grid select-none gap-px overflow-hidden rounded-md bg-line"
-          style={{ gridTemplateColumns: "repeat(13, minmax(0, 1fr))", maxWidth: "calc((100vh - 140px) * 1.3)" }}
-          onMouseLeave={() => (painting.current = false)}
-        >
-          {GRID_HANDS.map((h) => {
-            const a = hands.get(h);
-            const on = !!a && a.w > 0;
-            return (
-              <div
-                key={h}
-                onMouseDown={(ev) => {
-                  if (!on || ev.button !== 0) return;
-                  painting.current = true;
-                  paintHand(h);
-                }}
-                onMouseEnter={() => on && painting.current && paintHand(h)}
-                onContextMenu={(ev) => {
-                  ev.preventDefault();
-                  if (on) unpaintHand(h);
-                }}
-                title={on ? `${h} · ${fmt(a.w, 1)} combos · hero eq ${pct(a.eq / a.w, 0)}\nClick: paint · right-click: back to its category` : h}
-                className={cx("relative aspect-[1.3] cursor-pointer overflow-hidden", on ? "bg-surface" : "bg-inset")}
-              >
-                {on && (
-                  <span className="absolute inset-0 flex">
-                    {a.f.map((x, i) => (
-                      <span key={i} className="h-full" style={{ width: `${(x / a.w) * 100}%`, backgroundColor: colors[i], opacity: 0.35 + 0.65 * Math.min(1, a.w / a.full) }} />
-                    ))}
-                  </span>
-                )}
-                <span className={cx("absolute left-1 top-0.5 text-[11px] font-semibold leading-none", on ? "text-[#1a1a19]" : "text-muted/35")}>{h}</span>
-                {on && <span className="absolute bottom-0.5 right-1 text-[10px] leading-none tabular-nums text-[#1a1a19]/70">{fmt(a.w, 2)}</span>}
-              </div>
-            );
-          })}
-        </div>
+        <SuitPicker suits={suits} onChange={onSuits} />
+        <FilterTag filter={filter} onClear={() => setFilter(null)} />
+        {total <= 0 && <Unreached />}
+        <HandGrid cells={cells} colors={colors} total={total} display={display} onPaint={(h) => cells.get(h)!.w > 0 && paintHand(h)} onUnpaint={unpaintHand} />
       </div>
 
-      {/* Categories with funnels */}
-      <div className="flex w-[290px] shrink-0 flex-col overflow-y-auto">
-        <div className="mb-1.5 flex items-center justify-between text-[11px] text-muted">
-          <span title="Click a funnel: those hands take the action and frequency picked. Right-click a row: show only them on the grid.">Categories</span>
-          <span className="tabular-nums">{fmt(total, 1)} combos</span>
-        </div>
-        {rows.map((r) => {
-          const main = r.f.indexOf(Math.max(...r.f));
-          return (
-            <div
-              key={r.id}
-              onContextMenu={(ev) => {
-                ev.preventDefault();
-                setFilter(filter === r.id ? null : r.id);
-              }}
-              className={cx("group flex items-center gap-1.5 rounded px-1 py-[3px] text-[12px]", filter === r.id ? "bg-accent/15" : "hover:bg-inset")}
-            >
-              <button
-                type="button"
-                onClick={() => assign((k) => rowOfCombo[k] === r.id)}
-                aria-label={`Paint ${rowLabel(r.id)}`}
-                title={`${rowLabel(r.id)}: ${freq}% ${actionLabel(node.actions[brush]).toLowerCase()}`}
-                className="flex h-4 w-4 items-center justify-center rounded hover:bg-surface"
-              >
-                <Funnel color={colors[main]} />
-              </button>
-              <button type="button" onClick={() => setFilter(filter === r.id ? null : r.id)} className="w-[104px] truncate text-left" title="Show only these hands on the grid">
-                {rowLabel(r.id)}
-              </button>
-              <span className="relative h-3.5 flex-1 overflow-hidden rounded-sm bg-inset">
-                <span className="absolute inset-y-0 left-0 flex" style={{ width: `${Math.min(100, (r.w / total) * 100 * 2.2)}%` }}>
-                  {r.f.map((x, i) => (
-                    <span key={i} className="h-full" style={{ width: `${(x / r.w) * 100}%`, backgroundColor: colors[i] }} />
-                  ))}
-                </span>
-              </span>
-              <span className="w-11 text-right tabular-nums text-muted">{pct(r.w / total, 1)}</span>
-            </div>
-          );
-        })}
-      </div>
+      <Categories
+        rows={rows}
+        colors={colors}
+        total={total}
+        display={display}
+        filter={filter}
+        onFilter={setFilter}
+        onFunnel={(r) => assign((k) => rowOfCombo[k] === r)}
+        funnelTitle={(r) => `${rowLabel(r)}: ${freq}% ${actionLabel(node.actions[brush]).toLowerCase()}`}
+      />
 
-      {/* Result */}
       <div className="flex w-[300px] shrink-0 flex-col gap-3 overflow-y-auto">
         {heroNode && heroOut && (
           <div className="rounded-lg border border-line bg-surface p-3">
@@ -890,8 +1408,23 @@ function VillainScreen({
               {fmt(potOf(state))} · {fmt(Math.min(state.heroBehind, state.vilBehind))}
             </span>
           </div>
+          <label className="mt-1.5 flex items-center justify-between gap-2" title="Hero's equity realisation for lines that stop after this node, before the river. Empty: the one before (study default in ▾ Pot).">
+            <span className="text-muted">EQR here</span>
+            <span className="flex items-center gap-1">
+              <input
+                type="number"
+                min={0}
+                max={200}
+                value={node.eqr ?? ""}
+                placeholder={String(state.eqr)}
+                onChange={(ev) => onChange({ ...node, eqr: ev.target.value === "" ? undefined : Math.max(0, Number(ev.target.value)) })}
+                className="w-14 rounded border border-line bg-inset px-1.5 py-0.5 text-right tabular-nums"
+              />
+              %
+            </span>
+          </label>
           <div className="mt-1.5 text-[10px] leading-snug text-muted">
-            Rake {e.spot.rake.pct}% cap {e.spot.rake.capBb}bb · EQR {e.spot.eqr}% when a line stops before the river
+            Rake {e.spot.rake.pct}% cap {e.spot.rake.capBb}bb
           </div>
         </div>
       </div>
@@ -899,40 +1432,65 @@ function VillainScreen({
   );
 }
 
+/* ----------------------------------------------------------------- deck */
+
+function Deck({ e, state, current, small = false, onPick }: { e: Engine; state: State; current: string | null; small?: boolean; onPick: (c: string) => void }) {
+  const live = useMemo(() => new Set(liveCards(e.spot, state.board)), [e, state.board]);
+  const eqByCard = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const c of live) {
+      const ns = nextStreet(state, c, e.combos);
+      m.set(c, rangeEquity(comboEquities(e.spot.hero, ns.board, e.combos), ns.w));
+    }
+    return m;
+  }, [e, state, live]);
+  return (
+    <div className="inline-grid gap-0.5" style={{ gridTemplateColumns: `repeat(13, ${small ? 34 : 46}px)` }}>
+      {"shdc".split("").map((s) =>
+        "AKQJT98765432".split("").map((r) => {
+          const c = `${r}${s}`;
+          const on = live.has(c);
+          const eq = eqByCard.get(c) ?? NaN;
+          const known = Number.isFinite(eq);
+          return (
+            <button
+              key={c}
+              type="button"
+              disabled={!on}
+              onClick={() => onPick(c)}
+              title={on ? (known ? `Hero eq ${pct(eq, 1)}` : "No villain hand left here") : ""}
+              className={cx("flex flex-col items-center gap-0.5 rounded py-0.5", current === c ? "ring-2 ring-accent" : "", on ? "hover:ring-1 hover:ring-accent" : "opacity-15")}
+              style={on && known ? { backgroundColor: `hsl(${Math.round(Math.max(0, Math.min(1, eq * 2)) * 125)} 55% 40% / 0.3)` } : undefined}
+            >
+              <Card card={c} />
+              <span className="text-[9px] tabular-nums text-muted">{on ? (known ? Math.round(eq * 100) : "–") : ""}</span>
+            </button>
+          );
+        }),
+      )}
+    </div>
+  );
+}
+
 /* ------------------------------------------------------------ settings */
 
 function SpotForm({ spot, onChange }: { spot: Spot; onChange: (s: Spot) => void }) {
-  const [board, setBoard] = useState(spot.board.join(" "));
   const field = "w-full rounded border border-line bg-inset px-2 py-1 text-[12px]";
   const label = "mb-0.5 mt-2 block text-[11px] text-muted";
-  const num = (k: "potBb" | "stackBb") => <input type="number" value={spot[k]} onChange={(ev) => onChange({ ...spot, [k]: Number(ev.target.value) || 0 })} className={field} />;
+  const num = (value: number, set: (x: number) => void, step = 1) => (
+    <input type="number" step={step} value={value} onChange={(ev) => set(Math.max(0, Number(ev.target.value) || 0))} className={field} />
+  );
   const fresh = (heroIp: boolean) => freshTree(spot.board, heroIp);
   return (
     <div className="text-[12px]">
       <div className="grid grid-cols-2 gap-x-2">
         <div>
-          <span className={label}>Flop</span>
-          <input
-            value={board}
-            onChange={(ev) => setBoard(ev.target.value)}
-            onBlur={() => {
-              const cards = board.match(/[2-9TJQKA][shdc]/gi)?.map((c) => c[0].toUpperCase() + c[1].toLowerCase()) ?? [];
-              if (cards.length === 3) onChange({ ...spot, board: cards });
-            }}
-            className={field}
-          />
+          <span className={label}>Pot (bb)</span>
+          {num(spot.potBb, (x) => onChange({ ...spot, potBb: x }))}
         </div>
         <div>
-          <span className={label}>Hero</span>
-          <input defaultValue={spot.hero} onBlur={(ev) => /^([2-9TJQKA][shdc]){2}$/.test(ev.target.value) && onChange({ ...spot, hero: ev.target.value })} className={field} />
-        </div>
-        <div>
-          <span className={label}>Pot</span>
-          {num("potBb")}
-        </div>
-        <div>
-          <span className={label}>Stack</span>
-          {num("stackBb")}
+          <span className={label}>Stack behind (bb)</span>
+          {num(spot.stackBb, (x) => onChange({ ...spot, stackBb: x }))}
         </div>
       </div>
       <span className={label}>Hero position</span>
@@ -961,10 +1519,18 @@ function SpotForm({ spot, onChange }: { spot: Spot; onChange: (s: Spot) => void 
           </button>
         ))}
       </div>
-      <span className={label}>EQR {spot.eqr}%</span>
+      <div className="mt-1 grid grid-cols-2 gap-x-2">
+        <label className="flex items-center gap-1 text-[11px] text-muted">
+          {num(spot.rake.pct, (x) => onChange({ ...spot, rake: { ...spot.rake, pct: Math.min(100, x) } }), 0.5)}%
+        </label>
+        <label className="flex items-center gap-1 text-[11px] text-muted">
+          cap {num(spot.rake.capBb, (x) => onChange({ ...spot, rake: { ...spot.rake, capBb: x } }), 0.5)}bb
+        </label>
+      </div>
+      <span className={label} title="Hero's equity realisation when a line stops before the river. Each villain node can set its own (EQR here).">
+        EQR default {spot.eqr}%
+      </span>
       <input type="range" min={40} max={130} value={spot.eqr} onChange={(ev) => onChange({ ...spot, eqr: Number(ev.target.value) })} className="w-full accent-[var(--accent)]" />
-      <span className={label}>Villain range</span>
-      <textarea value={spot.villainRange} onChange={(ev) => onChange({ ...spot, villainRange: ev.target.value })} rows={4} className={cx(field, "font-mono text-[11px]")} />
       <button type="button" onClick={() => onChange({ ...spot, ...fresh(spot.heroIp) })} className="mt-2 w-full rounded bg-inset py-1 text-muted hover:text-foreground">
         Reset the tree
       </button>
