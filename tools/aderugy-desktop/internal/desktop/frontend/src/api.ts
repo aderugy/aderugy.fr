@@ -38,6 +38,8 @@ export type BridgeStatus = {
   gameMode: boolean;
 };
 
+export type SpotRow = { id: string; name: string; updated_at: string };
+
 export class ApiError extends Error {}
 export class SignedOutError extends ApiError {}
 
@@ -54,6 +56,7 @@ async function req<T>(method: string, path: string, body?: unknown): Promise<T> 
     throw new ApiError(String(e));
   }
   const data = (await res.json().catch(() => null)) as (T & { message?: string }) | null;
+  if (res.status === 401) throw new SignedOutError(data?.message ?? "Not signed in");
   if (!res.ok || !data) throw new ApiError(data?.message ?? (res.ok ? `aderugy-desktop sent an unreadable answer (HTTP ${res.status})` : `aderugy-desktop answered ${res.status}`));
   return data;
 }
@@ -88,6 +91,11 @@ export const api = {
   /** Adds or removes a PT4 tag on a hand; the hand's tags afterwards. */
   setHandTag: (hand: number, tag: number, on: boolean) =>
     req<{ tags: number[] }>("POST", "/pt4/hand-tags", { hand, tag, on }),
+  /** Spot studies saved on the account, most recent first (throw SignedOutError when signed out). */
+  spots: () => req<SpotRow[]>("GET", "/app/spots"),
+  spot: (id: string) => req<SpotRow & { data: unknown }>("GET", `/app/spots/${id}`),
+  saveSpot: (id: string, name: string, data: unknown) => req<SpotRow>("PUT", `/app/spots/${id}`, { name, data }),
+  deleteSpot: (id: string) => req<{ ok: boolean }>("DELETE", `/app/spots/${id}`),
   /** The user's ranges (poker_ranges rows). Throws SignedOutError when not signed in. */
   ranges: async (): Promise<RangeRow[]> => {
     const res = await fetch("/app/ranges", { cache: "no-store" });

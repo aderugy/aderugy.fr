@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { GRID_HANDS, handCombos } from "@/lib/solver/cards";
 import { betRamp, FOLD_COLOR, PASSIVE_COLOR } from "@/lib/solver/colors";
-import { load, store } from "../api";
+import { api, load, SignedOutError, type SpotRow, store } from "../api";
 import { Card, Combo, cx } from "./pioShared";
 import {
   actionLabel,
@@ -13,10 +13,12 @@ import {
   engine,
   type Engine,
   evaluate,
+  freshTree,
   heroDecision,
   liveCards,
   newDecision,
   newId,
+  newUuid,
   nextStreet,
   RAKE_PRESETS,
   rangeEquity,
@@ -25,6 +27,7 @@ import {
   rowOf,
   sampleSpot,
   splitFor,
+  spotName,
   type Spot,
   type SpotAction,
   type SpotNode,
@@ -84,13 +87,38 @@ function follow(e: Engine, path: string[]): string[] {
 export function SpotPage() {
   const [spot, setSpotRaw] = useState<Spot>(() => {
     const s = load<Spot | null>(KEY, null);
-    return s && s.nodes && s.root ? s : sampleSpot();
+    return s && s.nodes && s.root ? { ...s, id: s.id ?? newUuid() } : sampleSpot();
   });
   const [path, setPath] = useState<string[]>([]);
+  const [save, setSave] = useState<SaveState>({ kind: "idle" });
+  const dirty = useRef(false);
+  /** Every edit: kept on this PC at once, saved on the account a moment later. */
   const setSpot = (s: Spot) => {
+    dirty.current = true;
     setSpotRaw(s);
     store(KEY, s);
   };
+  /** Another study (opened or new): shown as is, not saved until edited. */
+  const replaceSpot = (s: Spot) => {
+    dirty.current = false;
+    setSpotRaw(s);
+    store(KEY, s);
+    setPath([]);
+    setSave((x) => (x.kind === "local" ? x : { kind: "idle" }));
+  };
+  useEffect(() => {
+    if (!dirty.current) return;
+    setSave((x) => (x.kind === "local" ? x : { kind: "pending" }));
+    const t = setTimeout(() => {
+      dirty.current = false;
+      setSave((x) => (x.kind === "local" ? x : { kind: "saving" }));
+      api
+        .saveSpot(spot.id!, spotName(spot), spot)
+        .then(() => setSave({ kind: "saved" }))
+        .catch((err) => setSave(err instanceof SignedOutError ? { kind: "local" } : { kind: "error", message: String(err.message ?? err) }));
+    }, 800);
+    return () => clearTimeout(t);
+  }, [spot]);
   const e = useMemo(() => engine(spot), [spot]);
   const full = useMemo(() => follow(e, path), [e, path]);
   const steps = useMemo(() => walk(e, full), [e, full]);
@@ -156,6 +184,7 @@ export function SpotPage() {
   return (
     <div className="flex h-full min-h-0 flex-col">
       <LineBar
+        saves={<SavesMenu spot={spot} save={save} onOpen={replaceSpot} onRename={(name) => setSpot({ ...spot, name })} />}
         e={e}
         steps={steps}
         onGo={(k) => setPath(full.slice(0, k))}
@@ -212,6 +241,7 @@ function Pop({ open, onClose, children, className }: { open: boolean; onClose: (
 }
 
 function LineBar({
+  saves,
   e,
   steps,
   onGo,
@@ -221,6 +251,7 @@ function LineBar({
   onChangeNode,
   onSpot,
 }: {
+  saves: React.ReactNode;
   e: Engine;
   steps: ReturnType<typeof walk>;
   onGo: (k: number) => void;
@@ -235,6 +266,8 @@ function LineBar({
   const last = steps.length - 1;
   return (
     <div className="relative flex h-10 shrink-0 items-center gap-1 border-b border-line bg-surface px-3 text-[12px]">
+      {saves}
+      <span className="mx-1 h-5 w-px bg-line" />
       <span className="relative">
         <button type="button" onClick={() => setMenu(menu === "spot" ? null : "spot")} className="flex items-center gap-1.5 rounded-md px-1.5 py-1 hover:bg-inset" title="Spot settings">
           <span className="flex gap-0.5">
@@ -337,6 +370,128 @@ function LineBar({
       })}
     </div>
   );
+}
+
+/* ------------------------------------------------------------- saves */
+
+type SaveState = { kind: "idle" | "pending" | "saving" | "saved" | "local" } | { kind: "error"; message: string };
+
+function ago(iso: string): string {
+  const s = (Date.now() - new Date(iso).getTime()) / 1000;
+  if (!Number.isFinite(s)) return "";
+  if (s < 60) return "now";
+  if (s < 3600) return `${Math.floor(s / 60)} min`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h`;
+  return new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+}
+
+function FolderIcon() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden>
+      <path d="M1.75 4.25c0-.69.56-1.25 1.25-1.25h3.2l1.5 1.5H13c.69 0 1.25.56 1.25 1.25v6.5c0 .69-.56 1.25-1.25 1.25H3c-.69 0-1.25-.56-1.25-1.25z" />
+    </svg>
+  );
+}
+
+/**
+ * The study's name and where it is kept; the menu lists the saved studies
+ * (open, delete), renames this one and starts a new one. Saving is automatic.
+ */
+function SavesMenu({ spot, save, onOpen, onRename }: { spot: Spot; save: SaveState; onOpen: (s: Spot) => void; onRename: (name: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const [list, setList] = useState<SpotRow[] | "signed_out" | null>(null);
+  const [err, setErr] = useState("");
+  const [confirm, setConfirm] = useState<string | null>(null);
+  const refresh = () =>
+    api
+      .spots()
+      .then((rows) => (setList(rows), setErr("")))
+      .catch((x) => (x instanceof SignedOutError ? setList("signed_out") : setErr(String(x.message ?? x))));
+  useEffect(() => {
+    if (open) refresh();
+  }, [open, save.kind === "saved"]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const openRow = (row: SpotRow) =>
+    api
+      .spot(row.id)
+      .then((r) => {
+        const data = r.data as Spot;
+        if (!data?.nodes || !data.root) throw new Error("This study can't be read");
+        onOpen({ ...data, id: r.id, name: r.name });
+        setOpen(false);
+      })
+      .catch((x) => setErr(String(x.message ?? x)));
+  const remove = (row: SpotRow) =>
+    api
+      .deleteSpot(row.id)
+      .then(() => {
+        setConfirm(null);
+        if (row.id === spot.id) onOpen(newFrom(spot));
+        refresh();
+      })
+      .catch((x) => setErr(String(x.message ?? x)));
+
+  const status =
+    save.kind === "local"
+      ? { dot: "bg-amber-400", text: "On this PC only: sign in (Settings) to save on aderugy.fr" }
+      : save.kind === "error"
+        ? { dot: "bg-red-500", text: `Not saved: ${save.message}` }
+        : save.kind === "pending" || save.kind === "saving"
+          ? { dot: "bg-muted animate-pulse", text: "Saving…" }
+          : { dot: "bg-emerald-500", text: save.kind === "saved" ? "Saved on aderugy.fr" : "Saved automatically" };
+  const field = "w-full rounded border border-line bg-inset px-2 py-1 text-[12px]";
+  return (
+    <span className="relative">
+      <button type="button" onClick={() => setOpen(!open)} className="flex max-w-[220px] items-center gap-1.5 rounded-md px-1.5 py-1 hover:bg-inset" title={status.text}>
+        <FolderIcon />
+        <span className="truncate font-medium">{spotName(spot)}</span>
+        <span className={cx("h-1.5 w-1.5 shrink-0 rounded-full", status.dot)} />
+      </button>
+      <Pop open={open} onClose={() => (setOpen(false), setConfirm(null))} className="left-0 w-[300px] p-2">
+        <input key={spot.id} defaultValue={spot.name} placeholder={spotName(spot)} onChange={(ev) => onRename(ev.target.value)} className={field} title="Name" />
+        <div className="mt-1 flex items-center gap-1.5 px-0.5 text-[10px] text-muted">
+          <span className={cx("h-1.5 w-1.5 rounded-full", status.dot)} />
+          {status.text}
+        </div>
+        <div className="mt-2 max-h-[300px] overflow-auto border-t border-line pt-1">
+          {list === "signed_out" ? (
+            <div className="p-2 text-[11px] text-muted">Sign in to aderugy.fr (Settings) to keep your studies.</div>
+          ) : list === null ? (
+            <div className="p-2 text-[11px] text-muted">Loading…</div>
+          ) : list.length === 0 ? (
+            <div className="p-2 text-[11px] text-muted">No saved study yet.</div>
+          ) : (
+            list.map((row) => (
+              <div key={row.id} className={cx("group flex items-center gap-1 rounded px-1.5 py-1 hover:bg-inset", row.id === spot.id && "bg-accent/10")}>
+                <button type="button" onClick={() => openRow(row)} className="min-w-0 flex-1 truncate text-left" title="Open">
+                  {row.name || "Untitled"}
+                </button>
+                <span className="shrink-0 text-[10px] text-muted">{ago(row.updated_at)}</span>
+                {confirm === row.id ? (
+                  <button type="button" onClick={() => remove(row)} className="shrink-0 rounded bg-red-500/15 px-1.5 text-[10px] font-semibold text-red-400">
+                    Delete?
+                  </button>
+                ) : (
+                  <button type="button" onClick={() => setConfirm(row.id)} className="shrink-0 px-1 text-muted opacity-0 hover:text-red-400 group-hover:opacity-100" title="Delete">
+                    ×
+                  </button>
+                )}
+              </div>
+            ))
+          )}
+        </div>
+        {err && <div className="mt-1 px-1 text-[11px] text-red-400">{err}</div>}
+        <button type="button" onClick={() => (onOpen(newFrom(spot)), setOpen(false))} className="mt-1.5 w-full rounded bg-inset py-1 text-muted hover:text-foreground">
+          + New study
+        </button>
+      </Pop>
+    </span>
+  );
+}
+
+/** A new study with this one's settings (board, hand, range, pot, rake…) and an empty tree. */
+function newFrom(s: Spot): Spot {
+  return { ...s, id: newUuid(), name: "", ...freshTree(s.board, s.heroIp) };
 }
 
 function HeroMenu({
@@ -738,14 +893,7 @@ function SpotForm({ spot, onChange }: { spot: Spot; onChange: (s: Spot) => void 
   const field = "w-full rounded border border-line bg-inset px-2 py-1 text-[12px]";
   const label = "mb-0.5 mt-2 block text-[11px] text-muted";
   const num = (k: "potBb" | "stackBb") => <input type="number" value={spot[k]} onChange={(ev) => onChange({ ...spot, [k]: Number(ev.target.value) || 0 })} className={field} />;
-  const fresh = (heroIp: boolean) => {
-    if (heroIp) {
-      const root = newDecision("villain", false, spot.board);
-      return { root: root.id, nodes: { [root.id]: root } as Record<string, SpotNode> };
-    }
-    const made = heroDecision(false, spot.board);
-    return { root: made[0].id, nodes: Object.fromEntries(made.map((n) => [n.id, n])) };
-  };
+  const fresh = (heroIp: boolean) => freshTree(spot.board, heroIp);
   return (
     <div className="text-[12px]">
       <div className="grid grid-cols-2 gap-x-2">

@@ -25,6 +25,7 @@ const SHOTS = {
   spot: { page: "spot" },
   "spot-filter": { page: "spot", rightClicks: [/^Top pair$/] },
   "spot-turn": { page: "spot", clicks: [/^Call 15/, /^4\s*32$/] },
+  "spot-saves": { page: "spot", clicks: [/AQ5r · 76s/] },
   spread: { page: "pio", popup: "Spread" },
   ranges: { page: "ranges" },
   odds: { page: "odds" },

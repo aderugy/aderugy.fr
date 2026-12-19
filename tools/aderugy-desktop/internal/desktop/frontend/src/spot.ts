@@ -43,6 +43,8 @@ export const RAKE_PRESETS: { id: string; label: string; rake: Rake }[] = [
 ];
 
 export type Spot = {
+  /** The saved study's id (a UUID, picked here so a save never waits for the server). */
+  id?: string;
   name: string;
   board: string[]; // the flop (3 cards); later cards are card nodes
   hero: string; // "7s6s"
@@ -55,6 +57,18 @@ export type Spot = {
   root: string;
   nodes: Record<string, SpotNode>;
 };
+
+/** A random UUID v4 (crypto.randomUUID needs a secure context; getRandomValues doesn't). */
+export function newUuid(): string {
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  b[6] = (b[6] & 0x0f) | 0x40;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  const h = Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+
+/** The name shown for a study: its own, or board · hand. */
+export const spotName = (s: Spot) => s.name.trim() || `${s.board.join("")} · ${s.hero}`;
 
 /* ------------------------------------------------------------------ build */
 
@@ -524,12 +538,19 @@ export function liveCards(spot: Spot, board: string[]): string[] {
 
 /* ---------------------------------------------------------------- sample */
 
+/** An empty tree for this flop: hero's first decision (OOP) or villain's (hero IP). */
+export function freshTree(board: string[], heroIp: boolean): { root: string; nodes: Record<string, SpotNode> } {
+  const made = heroIp ? [newDecision("villain", false, board)] : heroDecision(false, board);
+  return { root: made[0].id, nodes: Object.fromEntries(made.map((n) => [n.id, n])) };
+}
+
 export function sampleSpot(): Spot {
   const board = ["Ac", "Qd", "5s"];
   const made = heroDecision(false, board);
   const nodes: Record<string, SpotNode> = Object.fromEntries(made.map((n) => [n.id, n]));
   const root = made[0];
   return {
+    id: newUuid(),
     name: "3BP SB vs BTN · AQ5r · 76s",
     board,
     hero: "7s6s",
