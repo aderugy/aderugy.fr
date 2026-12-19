@@ -1085,9 +1085,10 @@ function HandGrid({
             className={cx("relative aspect-[1.3] cursor-pointer overflow-hidden", live ? "bg-surface" : "bg-inset")}
           >
             {on && (
-              <span className="absolute inset-0 flex">
+              // Like the Pio grid: the height is the share of the hand still there, filled from the bottom; actions split it across.
+              <span className="absolute inset-x-0 bottom-0 flex" style={{ height: `${Math.min(100, (a.w / a.full) * 100)}%` }}>
                 {a.segs.map((x, i) => (
-                  <span key={i} className="h-full" style={{ width: `${Math.min(100, (x / a.full) * 100)}%`, backgroundColor: colors[i] }} />
+                  <span key={i} className="h-full" style={{ width: `${(x / a.w) * 100}%`, backgroundColor: colors[i] }} />
                 ))}
               </span>
             )}
