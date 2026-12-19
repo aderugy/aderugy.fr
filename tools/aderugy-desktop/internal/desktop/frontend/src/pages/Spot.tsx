@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { GRID_HANDS, handCombos } from "@/lib/solver/cards";
+import { GRID_HANDS, handCombos, SUIT_COLORS, SUIT_SYMBOLS, type Suit } from "@/lib/solver/cards";
 import { betRamp, foldColor, passiveColor, PREFLOP_COLOR } from "@/lib/solver/colors";
 import { api, load, SignedOutError, type SpotRow, store } from "../api";
 import { buildBook, type RangeBook } from "../ranges";
@@ -180,6 +180,8 @@ export function SpotPage({ active = true }: { active?: boolean }) {
   }, [active]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const e = useMemo(() => engine(spot), [spot]);
+  const [preview, setPreview] = useState<{ name: string; hands: Map<string, number> } | null>(null);
+  const pe = useMemo(() => (preview ? engine({ ...spot, range: handsToWeights(preview.hands), rangeName: preview.name }) : null), [preview, spot]);
   const full = useMemo(() => follow(e, path), [e, path]);
   const steps = useMemo(() => walk(e, full), [e, full]);
   const cur = steps[steps.length - 1];
@@ -278,9 +280,16 @@ export function SpotPage({ active = true }: { active?: boolean }) {
         }}
       />
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        <RangeTree active={active} current={spot.rangeName} onPick={(name, hands) => (setRange(handsToWeights(hands), name), setMode("range"))} />
+        <RangeTree
+          active={active}
+          current={spot.rangeName}
+          onPick={(name, hands) => (setRange(handsToWeights(hands), name), setMode("range"), setPreview(null))}
+          onPreview={setPreview}
+        />
         <div className="min-w-0 flex-1 overflow-hidden">
-          {mode === "range" ? (
+          {pe ? (
+            <RangeScreen e={pe} display={display} preview onRange={() => {}} onNext={() => {}} />
+          ) : mode === "range" ? (
             <RangeScreen e={e} display={display} onRange={setRange} onNext={() => setMode("tree")} />
           ) : !ready(spot) ? (
             <Setup spot={spot} onBoard={setBoard} onHand={setHand} />
@@ -569,27 +578,73 @@ function CardPicker({ count, value, dead, title, onDone, big = false }: { count:
           ))}
         </span>
       </div>
-      <div className="inline-grid gap-0.5" style={{ gridTemplateColumns: `repeat(13, ${big ? 36 : 28}px)` }}>
+      <div className="inline-grid gap-1" style={{ gridTemplateColumns: `repeat(13, ${big ? 40 : 30}px)` }}>
         {"shdc".split("").map((s) =>
           "AKQJT98765432".split("").map((r) => {
             const c = `${r}${s}`;
-            const off = deadSet.has(c);
-            const on = sel.includes(c);
             return (
-              <button
+              <PickCard
                 key={c}
-                type="button"
-                disabled={off}
+                card={c}
+                big={big}
+                on={sel.includes(c)}
+                off={deadSet.has(c)}
+                current={!sel.length && value.includes(c)}
                 onClick={() => click(c)}
-                className={cx("flex justify-center rounded py-0.5", on ? "bg-accent/30 ring-2 ring-accent" : off ? "opacity-15" : value.includes(c) && !sel.length ? "ring-1 ring-foreground/40" : "hover:bg-inset")}
-              >
-                <Card card={c} big={big} />
-              </button>
+              />
             );
           }),
         )}
       </div>
     </div>
+  );
+}
+
+/** One card of a picker: a face with the rank over the suit in the suit's colour; picked = filled with that colour. */
+function PickCard({
+  card,
+  big = false,
+  on = false,
+  off = false,
+  current = false,
+  title,
+  foot,
+  onClick,
+}: {
+  card: string;
+  big?: boolean;
+  on?: boolean;
+  off?: boolean;
+  current?: boolean;
+  title?: string;
+  foot?: React.ReactNode;
+  onClick: () => void;
+}) {
+  const suit = card[1] as Suit;
+  const fill = suit === "s" ? "#52525b" : SUIT_COLORS[suit];
+  return (
+    <button
+      type="button"
+      disabled={off}
+      onClick={onClick}
+      title={title}
+      aria-label={card}
+      className={cx(
+        "flex flex-col items-center rounded-md border text-center leading-none transition-[transform,border-color] duration-75",
+        big ? "pb-1 pt-1.5" : "pb-0.5 pt-1",
+        off ? "border-transparent opacity-[0.12]" : on ? "border-white/80 shadow-md" : "border-line bg-surface hover:-translate-y-px hover:border-foreground/50",
+        current && !on && "ring-2 ring-accent",
+      )}
+      style={on ? { backgroundColor: fill } : undefined}
+    >
+      <span className={cx("font-bold", big ? "text-[15px]" : "text-[12px]")} style={{ color: on ? "#fff" : `var(--suit-${suit})` }}>
+        {card[0]}
+      </span>
+      <span className={cx(big ? "mt-0.5 text-[13px]" : "text-[10px]")} style={{ color: on ? "#fff" : `var(--suit-${suit})` }}>
+        {SUIT_SYMBOLS[suit]}
+      </span>
+      {foot && <span className="w-full px-0.5">{foot}</span>}
+    </button>
   );
 }
 
@@ -789,7 +844,30 @@ function Funnel({ color }: { color: string }) {
  * action. Clicking an action loads that range (absolute weights) as villain's
  * base range, to rework on the Range step.
  */
-function RangeTree({ active, current, onPick }: { active: boolean; current?: string; onPick: (name: string, hands: Map<string, number>) => void }) {
+type TreeLeaf = { kind: "leaf"; key: string; label: string; name: string; hands: Map<string, number>; color: string; combos: number };
+type TreeFolder = { kind: "folder"; key: string; label: string; children: TreeNode[] };
+type TreeNode = TreeLeaf | TreeFolder;
+
+/** A folder with a single child is merged into it ("BB › vs open vs BTN"), and a folder holding one range becomes that range. */
+function squash(n: TreeNode): TreeNode {
+  if (n.kind === "leaf") return n;
+  const children = n.children.map(squash);
+  if (children.length !== 1) return { ...n, children };
+  const [c] = children;
+  return { ...c, label: `${n.label} › ${c.label}` };
+}
+
+function RangeTree({
+  active,
+  current,
+  onPick,
+  onPreview,
+}: {
+  active: boolean;
+  current?: string;
+  onPick: (name: string, hands: Map<string, number>) => void;
+  onPreview: (p: { name: string; hands: Map<string, number> } | null) => void;
+}) {
   const [book, setBook] = useState<RangeBook | null>(null);
   const [state, setState] = useState<"loading" | "signed_out" | "error" | "ok">("loading");
   const [open, setOpen] = useState<Set<string>>(() => new Set(load<string[]>("aderugy-desktop.spot.tree", [])));
@@ -809,68 +887,79 @@ function RangeTree({ active, current, onPick }: { active: boolean; current?: str
     setOpen(n);
     store("aderugy-desktop.spot.tree", [...n]);
   };
-  const tree = useMemo(() => {
+  const tree = useMemo<TreeNode[]>(() => {
     if (!book) return [];
     return book.collections.map((col) => {
       const charts = book.charts.filter((c) => c.collection === col);
       const positions = book.positions.filter((p) => charts.some((c) => c.hero === p));
-      return { col, positions: positions.map((p) => ({ p, charts: charts.filter((c) => c.hero === p) })) };
+      const kids: TreeNode[] = positions.map((p) => ({
+        kind: "folder",
+        key: `${col}|${p}`,
+        label: p,
+        children: charts
+          .filter((c) => c.hero === p)
+          .map((c): TreeNode => {
+            const k = `${col}|${p}|${c.villain ?? ""}|${c.situation}`;
+            const label = `${c.situation}${c.villain ? ` vs ${c.villain}` : ""}`;
+            return {
+              kind: "folder",
+              key: k,
+              label,
+              children: c.actions.map((a) => ({
+                kind: "leaf",
+                key: `${k}|${a.name}`,
+                label: a.name,
+                name: `${col} · ${p} ${label} · ${a.name}`,
+                hands: a.hands,
+                color: a.color,
+                combos: [...a.hands].reduce((s, [h, f]) => s + handCombos(h).length * Math.min(1, f), 0),
+              })),
+            };
+          }),
+      }));
+      // The set keeps its own row; everything below it is squashed.
+      return { kind: "folder", key: col, label: col, children: kids.map(squash) };
     });
   }, [book]);
-  const head = (k: string, label: React.ReactNode, depth: number, extra?: React.ReactNode) => (
-    <button type="button" onClick={() => flip(k)} className="flex w-full items-center gap-1 rounded py-0.5 pr-1 text-left hover:bg-inset" style={{ paddingLeft: 4 + depth * 10 }}>
-      <span className={cx("inline-block w-2.5 text-[9px] text-muted transition-transform", open.has(k) && "rotate-90")}>▶</span>
-      <span className="min-w-0 flex-1 truncate">{label}</span>
-      {extra}
-    </button>
-  );
+  const render = (n: TreeNode, depth: number): React.ReactNode => {
+    const pad = { paddingLeft: 4 + depth * 10 };
+    if (n.kind === "leaf")
+      return (
+        <button
+          key={n.key}
+          type="button"
+          onClick={() => onPick(n.name, n.hands)}
+          onMouseEnter={() => onPreview({ name: n.name, hands: n.hands })}
+          onMouseLeave={() => onPreview(null)}
+          title={`${n.label}: click to load as villain's range (${fmt(n.combos, 0)} combos)`}
+          className={cx("flex w-full items-center gap-1.5 rounded py-0.5 pr-1 text-left hover:bg-inset", current === n.name && "bg-accent/15 text-accent")}
+          style={pad}
+        >
+          <span className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ backgroundColor: n.color }} />
+          <span className="min-w-0 flex-1 truncate first-letter:uppercase">{n.label}</span>
+          <span className="tabular-nums text-[10px] text-muted">{fmt(n.combos, 0)}</span>
+        </button>
+      );
+    return (
+      <div key={n.key}>
+        <button type="button" onClick={() => flip(n.key)} title={n.label} className="flex w-full items-center gap-1 rounded py-0.5 pr-1 text-left hover:bg-inset" style={pad}>
+          <span className={cx("inline-block w-2.5 text-[9px] text-muted transition-transform", open.has(n.key) && "rotate-90")}>▶</span>
+          <span className={cx("min-w-0 flex-1 truncate", depth === 0 && "font-semibold")}>{n.label}</span>
+        </button>
+        {open.has(n.key) && n.children.map((c) => render(c, depth + 1))}
+      </div>
+    );
+  };
   return (
-    <div className="flex w-[220px] shrink-0 flex-col border-r border-line bg-surface/40 text-[12px]">
-      <div className="px-3 pb-1 pt-2.5 text-[11px] text-muted">Ranges</div>
+    <div className="flex w-[220px] shrink-0 flex-col border-r border-line bg-surface/40 text-[12px]" onMouseLeave={() => onPreview(null)}>
+      <div className="px-3 pb-1 pt-2.5 text-[11px] text-muted" title="Hover a range: preview it. Click: load it.">
+        Ranges
+      </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-3">
         {state === "loading" && <div className="px-2 py-1 text-muted">Loading…</div>}
         {state === "signed_out" && <div className="px-2 py-1 text-muted">Sign in to aderugy.fr (Settings) to see your range sets.</div>}
-        {state === "error" && <div className="px-2 py-1 text-muted">Couldn't load the range sets.</div>}
-        {tree.map(({ col, positions }) => (
-          <div key={col}>
-            {head(col, <span className="font-semibold">{col}</span>, 0)}
-            {open.has(col) &&
-              positions.map(({ p, charts }) => (
-                <div key={p}>
-                  {head(`${col}|${p}`, p, 1)}
-                  {open.has(`${col}|${p}`) &&
-                    charts.map((c) => {
-                      const k = `${col}|${p}|${c.villain ?? ""}|${c.situation}`;
-                      const label = `${c.situation}${c.villain ? ` vs ${c.villain}` : ""}`;
-                      return (
-                        <div key={k}>
-                          {head(k, label, 2)}
-                          {open.has(k) &&
-                            c.actions.map((a) => {
-                              const name = `${col} · ${p} ${label} · ${a.name}`;
-                              const combos = [...a.hands].reduce((s, [h, f]) => s + handCombos(h).length * Math.min(1, f), 0);
-                              return (
-                                <button
-                                  key={a.name}
-                                  type="button"
-                                  onClick={() => onPick(name, a.hands)}
-                                  title={`Load as villain's range (${fmt(combos, 0)} combos)`}
-                                  className={cx("flex w-full items-center gap-1.5 rounded py-0.5 pr-1 text-left hover:bg-inset", current === name && "bg-accent/15 text-accent")}
-                                  style={{ paddingLeft: 4 + 3 * 10 + 10 }}
-                                >
-                                  <span className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ backgroundColor: a.color }} />
-                                  <span className="flex-1 capitalize">{a.name}</span>
-                                  <span className="tabular-nums text-[10px] text-muted">{fmt(combos, 0)}</span>
-                                </button>
-                              );
-                            })}
-                        </div>
-                      );
-                    })}
-                </div>
-              ))}
-          </div>
-        ))}
+        {state === "error" && <div className="px-2 py-1 text-muted">Couldn&apos;t load the range sets.</div>}
+        {tree.map((n) => render(n, 0))}
       </div>
     </div>
   );
@@ -1119,11 +1208,14 @@ function liveCount(e: Engine, board: string[]): Map<string, number> {
 function RangeScreen({
   e,
   display,
+  preview = false,
   onRange,
   onNext,
 }: {
   e: Engine;
   display: Display;
+  /** Hovered in the range tree: read-only, the loaded range is untouched. */
+  preview?: boolean;
   onNext: () => void;
   onRange: (w: Record<string, number>, name?: string) => void;
 }) {
@@ -1187,6 +1279,12 @@ function RangeScreen({
           <span className="rounded-md px-2 py-1 font-medium text-[#1a1a19] ring-2 ring-foreground/80" style={{ backgroundColor: PREFLOP_COLOR }} title="Villain's range before any action">
             Range <span className="tabular-nums opacity-70">{fmt(total, 0)}</span>
           </span>
+          {preview ? (
+            <span className="rounded-md border border-dashed border-muted/60 px-2 py-1 text-muted" title="Hovered range, not loaded. Click it in the tree to load it.">
+              Preview · click to load
+            </span>
+          ) : (
+            <>
           <FreqSlider freq={freq} onChange={setFreq} title="Weight of the hands you click (0: take them out)" />
           <button
             type="button"
@@ -1202,6 +1300,8 @@ function RangeScreen({
           <button type="button" onClick={onNext} className="rounded bg-accent px-2.5 py-1 font-semibold text-white hover:opacity-90" title="Range done: on to the flop and the tree">
             {!e.spot.board.length ? "Flop ›" : !e.spot.hero ? "Hand ›" : "Tree ›"}
           </button>
+            </>
+          )}
         </div>
         <FilterTag filter={filter} onClear={() => setFilter(null)} />
         <HandGrid cells={cells} colors={[PREFLOP_COLOR]} total={total} display={display} onPaint={(h) => set(ofHand(h), freq / 100)} onUnpaint={(h) => set(ofHand(h), 0)} />
@@ -1247,6 +1347,7 @@ function RangeScreen({
             <span className="font-semibold">{pct(rangeEquity(eqs, w0), 2)}</span>
           </div>
         </div>
+        {!preview && (
         <div className="rounded-lg border border-line bg-surface p-3 text-[12px]">
           <div className="mb-1 text-muted">Paste a range</div>
           <textarea value={paste} onChange={(ev) => setPaste(ev.target.value)} rows={3} placeholder="Pio, Flopzilla or PokerStove" className="w-full rounded border border-line bg-inset px-2 py-1 font-mono text-[11px]" />
@@ -1262,6 +1363,7 @@ function RangeScreen({
             Load
           </button>
         </div>
+        )}
       </div>
     </div>
   );
@@ -1521,7 +1623,7 @@ function Deck({ e, state, current, small = false, onPick }: { e: Engine; state: 
     return m;
   }, [e, state, live]);
   return (
-    <div className="inline-grid gap-0.5" style={{ gridTemplateColumns: `repeat(13, ${small ? 34 : 46}px)` }}>
+    <div className="inline-grid gap-1" style={{ gridTemplateColumns: `repeat(13, ${small ? 30 : 40}px)` }}>
       {"shdc".split("").map((s) =>
         "AKQJT98765432".split("").map((r) => {
           const c = `${r}${s}`;
@@ -1529,18 +1631,25 @@ function Deck({ e, state, current, small = false, onPick }: { e: Engine; state: 
           const eq = eqByCard.get(c) ?? NaN;
           const known = Number.isFinite(eq);
           return (
-            <button
+            <PickCard
               key={c}
-              type="button"
-              disabled={!on}
+              card={c}
+              big={!small}
+              off={!on}
+              current={current === c}
               onClick={() => onPick(c)}
               title={on ? (known ? `Hero eq ${pct(eq, 1)}` : "No villain hand left here") : ""}
-              className={cx("flex flex-col items-center gap-0.5 rounded py-0.5", current === c ? "ring-2 ring-accent" : "", on ? "hover:ring-1 hover:ring-accent" : "opacity-15")}
-              style={on && known ? { backgroundColor: `hsl(${Math.round(Math.max(0, Math.min(1, eq * 2)) * 125)} 55% 40% / 0.3)` } : undefined}
-            >
-              <Card card={c} />
-              <span className="text-[9px] tabular-nums text-muted">{on ? (known ? Math.round(eq * 100) : "–") : ""}</span>
-            </button>
+              foot={
+                on && (
+                  <span
+                    className="mt-0.5 block rounded-sm text-[9px] font-semibold tabular-nums text-foreground/90"
+                    style={known ? { backgroundColor: `hsl(${Math.round(Math.max(0, Math.min(1, eq * 2)) * 125)} 55% 40% / 0.55)` } : undefined}
+                  >
+                    {known ? Math.round(eq * 100) : "–"}
+                  </span>
+                )
+              }
+            />
           );
         }),
       )}

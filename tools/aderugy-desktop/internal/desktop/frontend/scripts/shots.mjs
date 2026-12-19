@@ -24,9 +24,12 @@ const SHOTS = {
   pio: { page: "pio" },
   spot: { page: "spot" },
   "spot-filter": { page: "spot", rightClicks: [/^Top pair$/] },
-  "spot-turn": { page: "spot", clicks: [/^Call 15/, /^4\s*32$/] },
+  "spot-turn": { page: "spot", clicks: [/^Call 15/, /^4h$/] },
   "spot-saves": { page: "spot", clicks: [/AQ5r · 76s/] },
-  "spot-range": { page: "spot", clicks: [/^▶\s*Sample$/, /^▶\s*BB$/, /^▶\s*vs open vs BTN$/, /^call\s*340$/i] },
+  "spot-range": { page: "spot", clicks: [/^▶\s*Sample$/, /^▶\s*BB › vs open vs BTN$/, /^call\s*340$/i] },
+  "spot-preview": { page: "spot", clicks: [/^▶\s*Sample$/, /^▶\s*BB › vs open vs BTN$/], hovers: [/^3bet\s*60$/i] },
+  "spot-deck": { page: "spot", clicks: [/^Call\s*›/] },
+  "spot-picker": { page: "spot&spot=empty", clicks: [/^Ah$/, /^Qd$/] },
   "spot-new": { page: "spot", keys: ["Control+n"] },
   "spot-board": { page: "spot", clicks: [/^A\s*Q\s*5$/] },
   spread: { page: "pio", popup: "Spread" },
@@ -90,6 +93,10 @@ try {
     }
     for (const name of shot.rightClicks ?? []) {
       await page.getByRole("button", { name }).first().click({ button: "right" });
+      await settle(page);
+    }
+    for (const name of shot.hovers ?? []) {
+      await page.getByRole("button", { name }).first().hover();
       await settle(page);
     }
     let target = page;
