@@ -84,7 +84,7 @@ export function App() {
       </div>
 
       <div className={page === "spot" ? "min-h-0 flex-1 overflow-hidden" : "hidden"}>
-        <SpotPage />
+        <SpotPage active={page === "spot"} />
       </div>
 
       <div className={page === "pio" ? "min-h-0 flex-1 overflow-hidden" : "hidden"}>

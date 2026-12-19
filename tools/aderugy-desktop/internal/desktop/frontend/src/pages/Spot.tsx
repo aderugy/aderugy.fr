@@ -84,7 +84,7 @@ function follow(e: Engine, path: string[]): string[] {
  * Pick an action colour and a frequency, then click hands or funnels to give
  * them that action. Hero bets by default; other branches sit in the ▾ menus.
  */
-export function SpotPage() {
+export function SpotPage({ active = true }: { active?: boolean }) {
   const [spot, setSpotRaw] = useState<Spot>(() => {
     const s = load<Spot | null>(KEY, null);
     return s && s.nodes && s.root ? { ...s, id: s.id ?? newUuid() } : sampleSpot();
@@ -119,6 +119,19 @@ export function SpotPage() {
     }, 800);
     return () => clearTimeout(t);
   }, [spot]);
+  // Ctrl+N (as in Flopzilla): clear everything, i.e. a new study with an empty tree.
+  const latest = useRef(spot);
+  latest.current = spot;
+  useEffect(() => {
+    if (!active) return;
+    const key = (ev: KeyboardEvent) => {
+      if (!ev.ctrlKey || ev.altKey || ev.metaKey || ev.shiftKey || ev.key.toLowerCase() !== "n") return;
+      ev.preventDefault();
+      replaceSpot(newFrom(latest.current));
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [active]); // eslint-disable-line react-hooks/exhaustive-deps
   const e = useMemo(() => engine(spot), [spot]);
   const full = useMemo(() => follow(e, path), [e, path]);
   const steps = useMemo(() => walk(e, full), [e, full]);
@@ -481,7 +494,7 @@ function SavesMenu({ spot, save, onOpen, onRename }: { spot: Spot; save: SaveSta
           )}
         </div>
         {err && <div className="mt-1 px-1 text-[11px] text-red-400">{err}</div>}
-        <button type="button" onClick={() => (onOpen(newFrom(spot)), setOpen(false))} className="mt-1.5 w-full rounded bg-inset py-1 text-muted hover:text-foreground">
+        <button type="button" onClick={() => (onOpen(newFrom(spot)), setOpen(false))} className="mt-1.5 w-full rounded bg-inset py-1 text-muted hover:text-foreground" title="Ctrl+N">
           + New study
         </button>
       </Pop>
