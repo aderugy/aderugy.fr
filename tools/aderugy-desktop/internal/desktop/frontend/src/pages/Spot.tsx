@@ -872,6 +872,23 @@ function RangeTree({
   const [state, setState] = useState<"loading" | "signed_out" | "error" | "ok">("loading");
   const [open, setOpen] = useState<Set<string>>(() => new Set(load<string[]>("aderugy-desktop.spot.tree", [])));
   const asked = useRef(false);
+  const [width, setWidth] = useState(() => load<number>("aderugy-desktop.spot.treeW", 220));
+  const drag = (ev: React.MouseEvent) => {
+    ev.preventDefault();
+    const x0 = ev.clientX;
+    const w0 = width;
+    let w = w0;
+    const move = (m: MouseEvent) => setWidth((w = Math.max(160, Math.min(600, w0 + m.clientX - x0))));
+    const up = () => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+      document.body.style.cursor = "";
+      store("aderugy-desktop.spot.treeW", w);
+    };
+    document.body.style.cursor = "col-resize";
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+  };
   useEffect(() => {
     if (!active || asked.current) return;
     asked.current = true;
@@ -951,7 +968,13 @@ function RangeTree({
     );
   };
   return (
-    <div className="flex w-[220px] shrink-0 flex-col border-r border-line bg-surface/40 text-[12px]" onMouseLeave={() => onPreview(null)}>
+    <div className="relative flex shrink-0 flex-col border-r border-line bg-surface/40 text-[12px]" style={{ width }} onMouseLeave={() => onPreview(null)}>
+      <div
+        onMouseDown={drag}
+        onDoubleClick={() => (setWidth(220), store("aderugy-desktop.spot.treeW", 220))}
+        title="Drag to resize · double-click: default width"
+        className="absolute -right-1 top-0 z-10 h-full w-2 cursor-col-resize hover:bg-accent/40"
+      />
       <div className="px-3 pb-1 pt-2.5 text-[11px] text-muted" title="Hover a range: preview it. Click: load it.">
         Ranges
       </div>
@@ -1085,9 +1108,10 @@ function HandGrid({
             className={cx("relative aspect-[1.3] cursor-pointer overflow-hidden", live ? "bg-surface" : "bg-inset")}
           >
             {on && (
-              <span className="absolute inset-0 flex">
+              // Like the Pio grid: the height is the share of the hand still there, filled from the bottom; actions split it across.
+              <span className="absolute inset-x-0 bottom-0 flex" style={{ height: `${Math.min(100, (a.w / a.full) * 100)}%` }}>
                 {a.segs.map((x, i) => (
-                  <span key={i} className="h-full" style={{ width: `${Math.min(100, (x / a.full) * 100)}%`, backgroundColor: colors[i] }} />
+                  <span key={i} className="h-full" style={{ width: `${(x / a.w) * 100}%`, backgroundColor: colors[i] }} />
                 ))}
               </span>
             )}
@@ -1712,10 +1736,6 @@ function SpotForm({ spot, onChange }: { spot: Spot; onChange: (s: Spot) => void 
           cap {num(spot.rake.capBb, (x) => onChange({ ...spot, rake: { ...spot.rake, capBb: x } }), 0.5)}bb
         </label>
       </div>
-      <span className={label} title="Hero's equity realisation when a line stops before the river. Each villain node can set its own (EQR here).">
-        EQR default {spot.eqr}%
-      </span>
-      <input type="range" min={40} max={130} value={spot.eqr} onChange={(ev) => onChange({ ...spot, eqr: Number(ev.target.value) })} className="w-full accent-[var(--accent)]" />
       <button type="button" onClick={() => onChange({ ...spot, ...fresh(spot.heroIp) })} className="mt-2 w-full rounded bg-inset py-1 text-muted hover:text-foreground">
         Reset the tree
       </button>

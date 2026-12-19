@@ -62,7 +62,7 @@ export type Spot = {
   potBb: number;
   stackBb: number; // effective, behind
   rake: Rake;
-  eqr: number; // %, applied when a branch stops before the river
+  eqr: number; // unused: equity is realised at 100 % unless a node sets its own EQR (kept so old saves load)
   root: string;
   nodes: Record<string, SpotNode>;
 };
@@ -151,46 +151,13 @@ export function rowLabel(row: string): string {
   return MADE_LABELS[v as MadeClass];
 }
 
-const STRONG = ["m:straight_flush", "m:quads", "m:full_house", "m:flush", "m:straight", "m:set", "m:trips", "m:two_pair"];
-const GOOD = ["m:overpair", "m:top_pair"];
-const MID = ["m:pp_below_top", "m:2nd_pair", "d:combo_draw", "d:flush_draw", "d:oesd"];
-
-/** A plausible starting split, by row: Arthur edits it. */
+/** A new villain node starts with every hand on the passive action (fold, else check): Arthur paints the rest. */
 export function defaultSplit(actions: SpotAction[], board: string[]): Split {
   void board;
-  const idx = (k: ActKind) => actions.findIndex((a) => a.kind === k);
-  const freq = (pairs: [number, number][]) => {
-    const f = actions.map(() => 0);
-    for (const [i, x] of pairs) if (i >= 0) f[i] += x;
-    const left = 1 - f.reduce((s, x) => s + x, 0);
-    const passive = idx("fold") >= 0 ? idx("fold") : idx("check");
-    if (left > 1e-9 && passive >= 0) f[passive] += left;
-    return f;
-  };
+  const fold = actions.findIndex((a) => a.kind === "fold");
+  const passive = fold >= 0 ? fold : Math.max(0, actions.findIndex((a) => a.kind === "check"));
   const rows: Record<string, number[]> = {};
-  const facing = idx("fold") >= 0;
-  for (const row of ROW_ORDER) {
-    if (facing) {
-      const raise = idx("raise");
-      const call = idx("call");
-      rows[row] = STRONG.includes(row)
-        ? freq([[raise, 0.7], [call, 0.3]])
-        : GOOD.includes(row)
-          ? freq([[call, 1]])
-          : MID.includes(row)
-            ? freq([[call, row === "d:combo_draw" ? 0.6 : 0.8], [raise, row === "d:combo_draw" ? 0.4 : 0]])
-            : row === "d:gutshot" || row === "m:pp_below_2nd" || row === "m:3rd_pair"
-              ? freq([[call, 0.4]])
-              : freq([]);
-    } else {
-      const bet = idx("bet");
-      rows[row] = STRONG.includes(row) || GOOD.includes(row) || row === "d:combo_draw"
-        ? freq([[bet, 0.8]])
-        : row === "d:flush_draw" || row === "d:oesd"
-          ? freq([[bet, 0.5]])
-          : freq([[bet, row === "m:nothing" ? 0.25 : 0]]);
-    }
-  }
+  for (const row of ROW_ORDER) rows[row] = actions.map((_, i) => (i === passive ? 1 : 0));
   return { rows, combos: {} };
 }
 
@@ -450,7 +417,7 @@ export function rootState(e: Engine): State {
     acted: 0,
     w: Float64Array.from(e.combos, (c) => c.w),
     heroAdded: 0,
-    eqr: e.spot.eqr,
+    eqr: 100,
   };
 }
 
@@ -654,7 +621,7 @@ export function emptySpot(prev?: Spot): Spot {
     potBb: prev?.potBb ?? 6,
     stackBb: prev?.stackBb ?? 97,
     rake: prev?.rake ?? RAKE_PRESETS[0].rake,
-    eqr: prev?.eqr ?? 80,
+    eqr: 100,
     ...freshTree([], heroIp),
   };
 }
@@ -662,6 +629,13 @@ export function emptySpot(prev?: Spot): Spot {
 export function sampleSpot(): Spot {
   const board = ["Ac", "Qd", "5s"];
   const made = heroDecision(false, board);
+  // Painted like a real study (a new node starts all fold): strong hands raise, pairs and draws call.
+  const raise = new Set(["m:straight_flush", "m:quads", "m:full_house", "m:flush", "m:straight", "m:set", "m:trips", "m:two_pair"]);
+  const call = new Set(["m:overpair", "m:top_pair", "m:pp_below_top", "m:2nd_pair", "d:combo_draw", "d:flush_draw", "d:oesd"]);
+  for (const n of made) {
+    if (n.type !== "decision" || n.actor !== "villain" || !n.split || n.actions[0].kind !== "fold") continue;
+    for (const row of ROW_ORDER) n.split.rows[row] = raise.has(row) ? [0, 0.3, 0.7] : call.has(row) ? [0.2, 0.8, 0] : row === "d:gutshot" ? [0.6, 0.4, 0] : [1, 0, 0];
+  }
   const nodes: Record<string, SpotNode> = Object.fromEntries(made.map((n) => [n.id, n]));
   const root = made[0];
   return {
@@ -674,7 +648,7 @@ export function sampleSpot(): Spot {
     potBb: 20,
     stackBb: 90,
     rake: RAKE_PRESETS[0].rake,
-    eqr: 80,
+    eqr: 100,
     root: root.id,
     nodes,
   };
