@@ -62,7 +62,7 @@ export type Spot = {
   potBb: number;
   stackBb: number; // effective, behind
   rake: Rake;
-  eqr: number; // %, applied when a branch stops before the river
+  eqr: number; // unused: equity is realised at 100 % unless a node sets its own EQR (kept so old saves load)
   root: string;
   nodes: Record<string, SpotNode>;
 };
@@ -417,7 +417,7 @@ export function rootState(e: Engine): State {
     acted: 0,
     w: Float64Array.from(e.combos, (c) => c.w),
     heroAdded: 0,
-    eqr: e.spot.eqr,
+    eqr: 100,
   };
 }
 
@@ -621,7 +621,7 @@ export function emptySpot(prev?: Spot): Spot {
     potBb: prev?.potBb ?? 6,
     stackBb: prev?.stackBb ?? 97,
     rake: prev?.rake ?? RAKE_PRESETS[0].rake,
-    eqr: prev?.eqr ?? 80,
+    eqr: 100,
     ...freshTree([], heroIp),
   };
 }
@@ -648,7 +648,7 @@ export function sampleSpot(): Spot {
     potBb: 20,
     stackBb: 90,
     rake: RAKE_PRESETS[0].rake,
-    eqr: 80,
+    eqr: 100,
     root: root.id,
     nodes,
   };

@@ -1736,10 +1736,6 @@ function SpotForm({ spot, onChange }: { spot: Spot; onChange: (s: Spot) => void 
           cap {num(spot.rake.capBb, (x) => onChange({ ...spot, rake: { ...spot.rake, capBb: x } }), 0.5)}bb
         </label>
       </div>
-      <span className={label} title="Hero's equity realisation when a line stops before the river. Each villain node can set its own (EQR here).">
-        EQR default {spot.eqr}%
-      </span>
-      <input type="range" min={40} max={130} value={spot.eqr} onChange={(ev) => onChange({ ...spot, eqr: Number(ev.target.value) })} className="w-full accent-[var(--accent)]" />
       <button type="button" onClick={() => onChange({ ...spot, ...fresh(spot.heroIp) })} className="mt-2 w-full rounded bg-inset py-1 text-muted hover:text-foreground">
         Reset the tree
       </button>
