@@ -31,6 +31,8 @@ const SHOTS = {
   "spot-deck": { page: "spot", clicks: [/^Call\s*›/] },
   "spot-hero": { page: "spot&spot=empty", clicks: [/^Ah$/, /^Qd$/, /^5s$/, /^7s$/, /^6s$/] },
   "spot-copy": { page: "spot", rightClicks: [/^Call\s*\d+%$/] },
+  "spot-size-edit": { page: "spot", dblClicks: [/^Raise 3x\s*\d+%$/] },
+  "spot-size": { page: "spot", dblClicks: [/^Raise 3x\s*\d+%$/], keys: ["4", "Enter"] },
   "spot-picker": { page: "spot&spot=empty", clicks: [/^Ah$/, /^Qd$/] },
   "spot-new": { page: "spot", keys: ["Control+n"] },
   "spot-board": { page: "spot", clicks: [/^A\s*Q\s*5$/] },
@@ -87,6 +89,10 @@ try {
     await settle(page);
     for (const name of shot.clicks ?? []) {
       await page.getByRole("button", { name }).first().click();
+      await settle(page);
+    }
+    for (const name of shot.dblClicks ?? []) {
+      await page.getByRole("button", { name }).first().dblclick();
       await settle(page);
     }
     for (const key of shot.keys ?? []) {
