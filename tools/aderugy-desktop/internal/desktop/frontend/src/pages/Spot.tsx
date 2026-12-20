@@ -46,10 +46,12 @@ import {
   weightsToPio,
   withAction,
   withoutAction,
+  withSize,
 } from "../spot";
 
 const KEY = "aderugy-desktop.spot.v2";
 const DISPLAY_KEY = "aderugy-desktop.spot.display";
+const UNSAVED_KEY = "aderugy-desktop.spot.unsaved";
 const fmt = (x: number, d = 2) => (Number.isFinite(x) ? String(Math.round(x * 10 ** d) / 10 ** d) : "–");
 const sgn = (x: number) => (Number.isFinite(x) ? (x > 0 ? "+" : "") + fmt(x) : "–");
 const pct = (x: number, d = 1) => (Number.isFinite(x) ? `${(x * 100).toFixed(d)}%` : "–");
@@ -132,36 +134,36 @@ export function SpotPage({ active = true }: { active?: boolean }) {
   const [mode, setMode] = useState<"range" | "tree">("tree");
   const [display, setDisplayRaw] = useState<Display>(() => load<Display>(DISPLAY_KEY, "combos"));
   const [suits, setSuits] = useState<Set<string>>(() => new Set(ALL_SUITS));
-  const [save, setSave] = useState<SaveState>({ kind: "idle" });
-  const dirty = useRef(false);
-  /** Every edit: kept on this PC at once, saved on the account a moment later. */
+  // Manual save (Arthur): edits stay on this PC (draft in localStorage, so nothing is lost on a restart)
+  // until Save or Ctrl+S writes the study on the account.
+  const [save, setSave] = useState<SaveState>(() => (load<boolean>(UNSAVED_KEY, false) ? { kind: "pending" } : { kind: "idle" }));
   const setSpot = (s: Spot) => {
-    dirty.current = true;
     setSpotRaw(s);
     store(KEY, s);
+    store(UNSAVED_KEY, true);
+    setSave({ kind: "pending" });
   };
-  /** Another study (opened or new): shown as is, not saved until edited. */
+  /** Another study (opened or new): shown as is, nothing to save until edited. */
   const replaceSpot = (s: Spot, m: "range" | "tree" = "tree") => {
-    dirty.current = false;
     setSpotRaw(s);
     store(KEY, s);
+    store(UNSAVED_KEY, false);
     setPath([]);
     setMode(m);
-    setSave((x) => (x.kind === "local" ? x : { kind: "idle" }));
+    setSave({ kind: "idle" });
   };
-  useEffect(() => {
-    if (!dirty.current) return;
-    setSave((x) => (x.kind === "local" ? x : { kind: "pending" }));
-    const t = setTimeout(() => {
-      dirty.current = false;
-      setSave((x) => (x.kind === "local" ? x : { kind: "saving" }));
-      api
-        .saveSpot(spot.id!, spotName(spot), spot)
-        .then(() => setSave({ kind: "saved" }))
-        .catch((err) => setSave(err instanceof SignedOutError ? { kind: "local" } : { kind: "error", message: String(err.message ?? err) }));
-    }, 800);
-    return () => clearTimeout(t);
-  }, [spot]);
+  const saveNow = (s: Spot) => {
+    setSave({ kind: "saving" });
+    api
+      .saveSpot(s.id!, spotName(s), s)
+      .then(() => {
+        // Edited again while saving: still unsaved.
+        if (latest.current !== s) return setSave({ kind: "pending" });
+        store(UNSAVED_KEY, false);
+        setSave({ kind: "saved" });
+      })
+      .catch((err) => setSave(err instanceof SignedOutError ? { kind: "local" } : { kind: "error", message: String(err.message ?? err) }));
+  };
 
   // Ctrl+N (as in Flopzilla): clear everything, i.e. a new study with an empty tree, from its range.
   // Tab: combos ↔ % of the range.
@@ -180,9 +182,15 @@ export function SpotPage({ active = true }: { active?: boolean }) {
         });
         return;
       }
-      if (!ev.ctrlKey || ev.altKey || ev.metaKey || ev.shiftKey || ev.key.toLowerCase() !== "n") return;
-      ev.preventDefault();
-      replaceSpot(newFrom(latest.current), "range");
+      if (!ev.ctrlKey || ev.altKey || ev.metaKey || ev.shiftKey) return;
+      const k = ev.key.toLowerCase();
+      if (k === "s") {
+        ev.preventDefault();
+        saveNow(latest.current);
+      } else if (k === "n") {
+        ev.preventDefault();
+        replaceSpot(newFrom(latest.current), "range");
+      }
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
@@ -333,7 +341,7 @@ export function SpotPage({ active = true }: { active?: boolean }) {
       {copyAt && <CopyMenu at={copyAt} onClose={() => setCopyAt(null)} />}
       <LineBar
         evOff={evOff}
-        saves={<SavesMenu spot={spot} save={save} onOpen={replaceSpot} onRename={(name) => setSpot({ ...spot, name })} />}
+        saves={<SavesMenu spot={spot} save={save} onOpen={replaceSpot} onSave={() => saveNow(spot)} onRename={(name) => setSpot({ ...spot, name })} />}
         e={e}
         steps={steps}
         mode={mode}
@@ -807,13 +815,34 @@ function FolderIcon() {
 
 /**
  * The study's name and where it is kept; the menu lists the saved studies
- * (open, delete), renames this one and starts a new one. Saving is automatic.
+ * (open, delete), renames this one and starts a new one. Saving is manual: the Save
+ * button beside it (or Ctrl+S); opening another study with unsaved edits asks first.
  */
-function SavesMenu({ spot, save, onOpen, onRename }: { spot: Spot; save: SaveState; onOpen: (s: Spot, mode?: "range" | "tree") => void; onRename: (name: string) => void }) {
+function SavesMenu({
+  spot,
+  save,
+  onOpen,
+  onSave,
+  onRename,
+}: {
+  spot: Spot;
+  save: SaveState;
+  onOpen: (s: Spot, mode?: "range" | "tree") => void;
+  onSave: () => void;
+  onRename: (name: string) => void;
+}) {
   const [open, setOpen] = useState(false);
   const [list, setList] = useState<SpotRow[] | "signed_out" | null>(null);
   const [err, setErr] = useState("");
   const [confirm, setConfirm] = useState<string | null>(null);
+  /** Row id (or "new") clicked while the study has unsaved edits: the next click discards them. */
+  const [discard, setDiscard] = useState<string | null>(null);
+  const unsaved = save.kind === "pending" || save.kind === "error";
+  const guard = (id: string, go: () => void) => {
+    if (unsaved && id !== spot.id && discard !== id) return setDiscard(id);
+    setDiscard(null);
+    go();
+  };
   const refresh = () =>
     api
       .spots()
@@ -848,18 +877,31 @@ function SavesMenu({ spot, save, onOpen, onRename }: { spot: Spot; save: SaveSta
       ? { dot: "bg-amber-400", text: "On this PC only: sign in (Settings) to save on aderugy.fr" }
       : save.kind === "error"
         ? { dot: "bg-red-500", text: `Not saved: ${save.message}` }
-        : save.kind === "pending" || save.kind === "saving"
-          ? { dot: "bg-muted animate-pulse", text: "Saving…" }
-          : { dot: "bg-emerald-500", text: save.kind === "saved" ? "Saved on aderugy.fr" : "Saved automatically" };
+        : save.kind === "pending"
+          ? { dot: "bg-amber-400", text: "Unsaved changes (Ctrl+S)" }
+          : save.kind === "saving"
+            ? { dot: "bg-muted animate-pulse", text: "Saving…" }
+            : { dot: "bg-emerald-500", text: save.kind === "saved" ? "Saved on aderugy.fr" : "No changes" };
   const field = "w-full rounded border border-line bg-inset px-2 py-1 text-[12px]";
   return (
-    <span className="relative">
+    <span className="relative flex items-center">
       <button type="button" onClick={() => setOpen(!open)} className="flex max-w-[220px] items-center gap-1.5 rounded-md px-1.5 py-1 hover:bg-inset" title={status.text}>
         <FolderIcon />
         <span className="truncate font-medium">{spotName(spot)}</span>
         <span className={cx("h-1.5 w-1.5 shrink-0 rounded-full", status.dot)} />
       </button>
-      <Pop open={open} onClose={() => (setOpen(false), setConfirm(null))} className="left-0 w-[300px] p-2">
+      {(unsaved || save.kind === "saving") && (
+        <button
+          type="button"
+          onClick={onSave}
+          disabled={save.kind === "saving"}
+          className="ml-1 rounded-md bg-accent/15 px-2 py-0.5 text-[11px] font-semibold text-accent hover:bg-accent/25 disabled:opacity-60"
+          title="Save on aderugy.fr (Ctrl+S)"
+        >
+          {save.kind === "saving" ? "Saving…" : "Save"}
+        </button>
+      )}
+      <Pop open={open} onClose={() => (setOpen(false), setConfirm(null), setDiscard(null))} className="left-0 w-[300px] p-2">
         <input key={spot.id} defaultValue={spot.name} placeholder={spotName(spot)} onChange={(ev) => onRename(ev.target.value)} className={field} title="Name" />
         <div className="mt-1 flex items-center gap-1.5 px-0.5 text-[10px] text-muted">
           <span className={cx("h-1.5 w-1.5 rounded-full", status.dot)} />
@@ -875,9 +917,10 @@ function SavesMenu({ spot, save, onOpen, onRename }: { spot: Spot; save: SaveSta
           ) : (
             list.map((row) => (
               <div key={row.id} className={cx("group flex items-center gap-1 rounded px-1.5 py-1 hover:bg-inset", row.id === spot.id && "bg-accent/10")}>
-                <button type="button" onClick={() => openRow(row)} className="min-w-0 flex-1 truncate text-left" title="Open">
+                <button type="button" onClick={() => guard(row.id, () => openRow(row))} className="min-w-0 flex-1 truncate text-left" title="Open">
                   {row.name || "Untitled"}
                 </button>
+                {discard === row.id && <span className="shrink-0 rounded bg-amber-400/15 px-1.5 text-[10px] font-semibold text-amber-400">Discard changes? Click again</span>}
                 <span className="shrink-0 text-[10px] text-muted">{ago(row.updated_at)}</span>
                 {confirm === row.id ? (
                   <button type="button" onClick={() => remove(row)} className="shrink-0 rounded bg-red-500/15 px-1.5 text-[10px] font-semibold text-red-400">
@@ -893,8 +936,8 @@ function SavesMenu({ spot, save, onOpen, onRename }: { spot: Spot; save: SaveSta
           )}
         </div>
         {err && <div className="mt-1 px-1 text-[11px] text-red-400">{err}</div>}
-        <button type="button" onClick={() => (onOpen(newFrom(spot), "range"), setOpen(false))} className="mt-1.5 w-full rounded bg-inset py-1 text-muted hover:text-foreground" title="Ctrl+N">
-          + New study
+        <button type="button" onClick={() => guard("new", () => (onOpen(newFrom(spot), "range"), setOpen(false)))} className="mt-1.5 w-full rounded bg-inset py-1 text-muted hover:text-foreground" title="Ctrl+N">
+          {discard === "new" ? "Discard changes? Click again" : "+ New study"}
         </button>
       </Pop>
     </span>
@@ -905,6 +948,38 @@ function SavesMenu({ spot, save, onOpen, onRename }: { spot: Spot; save: SaveSta
 function newFrom(s: Spot): Spot {
   return emptySpot(s);
 }
+
+/** Inline sizing editor: Enter saves, Escape or blur cancels, empty = no sizing. */
+function SizeInput({ action, onSave, onCancel }: { action: SpotAction; onSave: (size: number | undefined) => void; onCancel: () => void }) {
+  const [v, setV] = useState(action.size == null ? "" : String(action.size));
+  const save = () => {
+    const t = v.trim().replace(",", ".");
+    if (!t) return onSave(undefined);
+    const x = Number(t);
+    if (x > 0) onSave(x);
+  };
+  return (
+    <span className="flex items-center gap-1" onClick={(ev) => ev.stopPropagation()}>
+      <span>{action.kind === "raise" ? "Raise ×" : "Bet %"}</span>
+      <input
+        autoFocus
+        value={v}
+        onChange={(ev) => setV(ev.target.value)}
+        onKeyDown={(ev) => {
+          ev.stopPropagation();
+          if (ev.key === "Enter") save();
+          if (ev.key === "Escape") onCancel();
+        }}
+        onBlur={onCancel}
+        onFocus={(ev) => ev.target.select()}
+        placeholder={action.kind === "raise" ? "3" : "75"}
+        className="w-12 rounded border border-line bg-inset px-1 py-0 text-foreground"
+      />
+    </span>
+  );
+}
+
+const resizable = (a: SpotAction) => a.kind === "bet" || a.kind === "raise";
 
 function HeroMenu({
   node,
@@ -926,6 +1001,7 @@ function HeroMenu({
   onAdd: (a: SpotAction) => void;
 }) {
   const [size, setSize] = useState("");
+  const [editing, setEditing] = useState<number | null>(null);
   const add = () => {
     const x = Number(size);
     if (!(x > 0)) return;
@@ -937,11 +1013,29 @@ function HeroMenu({
     <div className="text-[12px]">
       {node.actions.map((a, i) => (
         <div key={a.id} className={cx("group flex items-center gap-2 rounded px-2 py-1 hover:bg-inset", (node.pick ?? 0) === i && "bg-inset")}>
-          <button type="button" onClick={() => onPick(i)} className="flex flex-1 items-center gap-2 text-left">
-            <span className="h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: colors[i] }} />
-            <span className={cx(i === best && "font-semibold")}>{actionLabel(a)}</span>
-            <span className="ml-auto tabular-nums text-muted">{sgn(values[i])}</span>
-          </button>
+          {editing === i ? (
+            <span className="flex flex-1 items-center gap-2">
+              <span className="h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: colors[i] }} />
+              <SizeInput action={a} onSave={(x) => (setEditing(null), onChange(withSize(node, i, x)))} onCancel={() => setEditing(null)} />
+            </span>
+          ) : (
+            <button
+              type="button"
+              onClick={() => onPick(i)}
+              onDoubleClick={() => resizable(a) && setEditing(i)}
+              className="flex flex-1 items-center gap-2 text-left"
+              title={resizable(a) ? "Play this line · double-click: change its sizing" : "Play this line"}
+            >
+              <span className="h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: colors[i] }} />
+              <span className={cx(i === best && "font-semibold")}>{actionLabel(a)}</span>
+              <span className="ml-auto tabular-nums text-muted">{sgn(values[i])}</span>
+            </button>
+          )}
+          {resizable(a) && editing !== i && (
+            <button type="button" title="Change sizing" onClick={() => setEditing(i)} className="invisible text-muted hover:text-foreground group-hover:visible">
+              ✎
+            </button>
+          )}
           {node.actions.length > 1 && (
             <button type="button" title="Remove" onClick={() => onChange(withoutAction(node, i))} className="invisible text-muted hover:text-foreground group-hover:visible">
               ×
@@ -1568,6 +1662,7 @@ function VillainScreen({
   const passive = passiveOf(node);
   const firstActive = node.actions.findIndex((a) => a.kind === "call" || a.kind === "bet");
   const [brushRaw, setBrush] = useState(firstActive >= 0 ? firstActive : 0);
+  const [sizing, setSizing] = useState<number | null>(null);
   const askCopy = useContext(CopyCtx);
   const brush = Math.min(brushRaw, node.actions.length - 1);
   const [freq, setFreq] = useState(100);
@@ -1654,20 +1749,27 @@ function VillainScreen({
     <div className="flex h-full min-h-0 gap-4 p-4">
       <div className="flex min-w-0 flex-[1.35] flex-col">
         <div className="mb-2 flex flex-wrap items-center gap-1.5 text-[12px]">
-          {node.actions.map((a, i) => (
+          {node.actions.map((a, i) =>
+            sizing === i ? (
+              <span key={a.id} className="flex items-center rounded-md px-2 py-1 font-medium text-[#1a1a19] ring-2 ring-foreground/80" style={{ backgroundColor: colors[i] }}>
+                <SizeInput action={a} onSave={(x) => (setSizing(null), onChange(withSize(node, i, x)))} onCancel={() => setSizing(null)} />
+              </span>
+            ) : (
             <button
               key={a.id}
               type="button"
               onClick={() => setBrush(i)}
+              onDoubleClick={() => resizable(a) && setSizing(i)}
               onContextMenu={(ev) => askCopy(ev, `Villain ${actionLabel(a).toLowerCase()}`, () => stateWeights(e, state, node, i))}
-              title="Paint with this action · right-click: copy its range"
+              title={resizable(a) ? "Paint with this action · double-click: change its sizing · right-click: copy its range" : "Paint with this action · right-click: copy its range"}
               className={cx("flex items-center gap-1.5 rounded-md px-2 py-1 font-medium text-[#1a1a19]", brush === i ? "ring-2 ring-foreground/80" : "opacity-60 hover:opacity-90")}
               style={{ backgroundColor: colors[i] }}
             >
               {actionLabel(a)}
               <span className="tabular-nums opacity-70">{pct(out.parts![i].freq, 0)}</span>
             </button>
-          ))}
+            ),
+          )}
           <FreqSlider freq={freq} onChange={setFreq} title="Share of the hands you click that takes this action (the rest folds)" />
           <button
             type="button"

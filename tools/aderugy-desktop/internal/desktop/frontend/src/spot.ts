@@ -183,6 +183,11 @@ export function withAction(node: DecisionNode, a: SpotAction): DecisionNode {
   return { ...node, actions: [...node.actions, a], split };
 }
 
+/** A bet or raise resized after the fact (undefined = unsized, Flopzilla mode). The tree under it is kept. */
+export function withSize(node: DecisionNode, i: number, size: number | undefined): DecisionNode {
+  return { ...node, actions: node.actions.map((a, j) => (j === i ? { ...a, size } : a)) };
+}
+
 /** An action removed: its share goes to the passive action (fold, else check). */
 export function withoutAction(node: DecisionNode, i: number): DecisionNode {
   const passive = node.actions.findIndex((a, j) => j !== i && (a.kind === "fold" || a.kind === "check"));
