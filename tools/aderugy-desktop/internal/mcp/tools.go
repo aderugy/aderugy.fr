@@ -213,6 +213,7 @@ func (t *Tools) List() []toolDef {
 		if d.Annotations == nil {
 			d.Annotations = readOnly
 		}
+		d.Description = strings.ReplaceAll(d.Description, appURL, t.Base)
 		out[i] = d
 	}
 	return out

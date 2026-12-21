@@ -69,6 +69,13 @@ func Run(app *bridge.App, background bool) error {
 	}
 
 	app.SetWindow(func() { go show() }, visible.Load)
+	// A link to a hand (bridge/replay.go): the page goes and takes it.
+	app.SetReplay(func() {
+		go func() {
+			<-ready
+			runtime.EventsEmit(ctx, "replay")
+		}()
+	})
 	app.SetOpener(winutil.OpenURL) // signing in to aderugy.fr happens in the browser
 	app.SetInstaller(func(installer string) error {
 		logPath := filepath.Join(bridge.DataDir(), "update-install.log")

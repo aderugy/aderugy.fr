@@ -34,6 +34,7 @@ import (
 //	GET  /app/prefs         the user's settings kept on the aderugy.fr account {palette, custom}
 //	POST /app/prefs         {palette, custom?}: save them there
 //	POST /app/equity        all-in equities of hands / ranges, 2–10 players (equity.go)
+//	POST /app/replay/take   the hands a link asked to replay, once (replay.go)
 //	     /app/spots…        spot studies saved on the account (spots.go)
 func (a *App) AppHandler() http.Handler {
 	mux := http.NewServeMux()
@@ -51,6 +52,7 @@ func (a *App) AppHandler() http.Handler {
 	mux.HandleFunc("GET /app/prefs", a.appPrefs)
 	mux.HandleFunc("POST /app/prefs", a.appSavePrefs)
 	mux.HandleFunc("POST /app/equity", a.appEquity)
+	mux.HandleFunc("POST /app/replay/take", a.takeReplay)
 	a.spotRoutes(mux)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t0 := time.Now()

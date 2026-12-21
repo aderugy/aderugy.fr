@@ -7,7 +7,7 @@
 
 import { OFFLINE_MESSAGE, DESKTOP_APP_URL, DesktopAppError } from "@/lib/solver/desktopApp";
 import { filterParams } from "./format";
-import type { HudFilters, PlayerHud, Pt4AutoNote, Pt4Hand, Pt4Limit, Pt4Note, Pt4Player, Pt4Status } from "./types";
+import type { HudFilters, PlayerHud, Pt4AutoNote, Pt4Hand, Pt4HandSummary, Pt4Limit, Pt4Note, Pt4Player, Pt4Status } from "./types";
 
 /** Saving a note PT4 changed meanwhile: `current` is PT4's version. */
 export class NoteConflictError extends DesktopAppError {
@@ -54,6 +54,29 @@ async function saveNote(player: number, color: number, text: string, expected: s
   return body.note;
 }
 
+/** A POST whose answer is only read (JSON, so the bridge can tell a site from a form). */
+async function post<T>(path: string, data: unknown, signal?: AbortSignal): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(DESKTOP_APP_URL + path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+      cache: "no-store",
+      signal,
+      targetAddressSpace: "loopback",
+    } as RequestInit);
+  } catch (e) {
+    if (signal?.aborted) throw e;
+    throw new DesktopAppError("offline", OFFLINE_MESSAGE);
+  }
+  const body = (await res.json().catch(() => null)) as (T & { error?: string; message?: string }) | null;
+  if (!res.ok || !body) {
+    throw new DesktopAppError(body?.error ?? `http_${res.status}`, body?.message ?? `aderugy-desktop answered ${res.status}`);
+  }
+  return body;
+}
+
 /** Makes the bridge forget its cached hands and read PT4 again. */
 async function reload(): Promise<number> {
   let res: Response;
@@ -98,4 +121,9 @@ export const pt4 = {
   /** One cash hand for the replayer: by PT4's id_hand, or by the room's hand number. */
   hand: (ref: { id: number } | { no: string }, signal?: AbortSignal) =>
     call<Pt4Hand>("/pt4/hand", "id" in ref ? { id: String(ref.id) } : { no: ref.no }, signal),
+  /** One line per hand of a list (ids or room numbers); hands PT4 doesn't have are absent. */
+  handList: (refs: string[], signal?: AbortSignal) =>
+    post<{ hands: Pt4HandSummary[] }>("/pt4/hands", { refs }, signal).then((r) => r.hands),
+  /** Opens hands in the app's own Replayer page and brings its window up. */
+  openInApp: (refs: string[]) => post<{ ok: boolean }>("/app/replay", { refs }),
 };

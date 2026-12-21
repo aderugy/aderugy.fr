@@ -621,3 +621,28 @@ func TestReadOnlyRefuses(t *testing.T) {
 		}
 	}
 }
+
+func TestHandListRefs(t *testing.T) {
+	s := NewService("")
+	// Nothing usable to look for: no query at all.
+	if hs, err := s.HandList([]string{"", "a b", "1' OR 1=1"}); err != nil || len(hs) != 0 {
+		t.Fatalf("%+v %v", hs, err)
+	}
+	if _, err := s.HandList(make([]string, MaxHandList+1)); err == nil {
+		t.Fatal("too many hands accepted")
+	}
+}
+
+func TestHandListIntegration(t *testing.T) {
+	dsn := os.Getenv("PT4_TEST_DSN")
+	if dsn == "" {
+		t.Skip("PT4_TEST_DSN not set")
+	}
+	// In the order asked, by id or number; unknown hands left out. The
+	// fixture's players aren't the user's: no cards, no result.
+	hs, err := NewService(dsn).HandList([]string{"104", "h101", "999", "102"})
+	if err != nil || len(hs) != 3 || hs[0].ID != 104 || hs[0].Limit != "NL100" || hs[1].Ref != "h101" || hs[1].ID != 101 ||
+		hs[2].ID != 102 || len(hs[1].Cards) != 0 || hs[1].Won != 0 {
+		t.Fatalf("%+v %v", hs, err)
+	}
+}

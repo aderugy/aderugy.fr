@@ -1,5 +1,5 @@
 /* Mockup only: opening state, read from the address before the window starts.
-   ?page=pio|ranges|odds|hands|convert|hud|settings opens that page;
+   ?page=pio|spot|replayer|ranges|odds|hands|convert|hud|settings opens that page;
    ?theme=light|dark sets the theme. The Pio page opens on a sample save. */
 import { sampleSpot } from "../src/spot";
 
@@ -30,6 +30,10 @@ if (missing("aderugy-desktop.pio.file")) put("aderugy-desktop.pio.file", "SRP/BB
 
 // The Spot page opens on a sample study (a real start is empty; ?spot=empty shows it).
 if (page === "spot" && params.get("spot") !== "empty" && missing("aderugy-desktop.spot.v2")) put("aderugy-desktop.spot.v2", sampleSpot());
+
+// The Replayer opens on a sample list (?list=empty shows a real start).
+if (page === "replayer" && params.get("list") !== "empty" && missing("aderugy.replayer.list"))
+  put("aderugy.replayer.list", { refs: ["384120", "384127", "384139", "384999"], current: "384120" });
 
 const theme = params.get("theme");
 if (theme === "light" || theme === "dark") {

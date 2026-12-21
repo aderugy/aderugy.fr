@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"sync"
 
 	"aderugy.fr/aderugy-desktop/internal/jsonsafe"
@@ -44,7 +45,7 @@ const instructions = `Interface to the user's PioSOLVER and PokerTracker 4 datab
 - Accuracy: unless the user says otherwise, accuracyPct 0.25 (% of the pot) in a single-raised pot and 0.1 in a 3bet pot (and 4bet pots).
 - Rake: a tree has rake only when rakePct and rakeCap are given (set_rake on the final pot). If the user did not say whether to use rake, ask them before planning whether to apply the NL100 default rake: 5.5 % capped at 40 chips (4 bb).
 - If a tool answers that game mode is on, PioSOLVER is off on purpose while the user plays: do not retry; tell them.
-- PokerTracker 4 (the user's hand database, ~400k cash hands on Winamax and Betclic, accounts aderugx and aderugy): pt4_query runs one read-only SELECT (its description has the schema), pt4_hand reads one hand. When you show hands, give each one's replayer link, https://aderugy.fr/poker/replayer/<id_hand>, and a one-line summary (date, stake, position, cards, result in bb). Game mode doesn't block these.`
+- PokerTracker 4 (the user's hand database, ~400k cash hands on Winamax and Betclic, accounts aderugx and aderugy): pt4_query runs one read-only SELECT (its description has the schema), pt4_hand reads one hand. When you show hands, give each one's replayer link, {app}/replay/<id_hand> (opens it in the app), and a one-line summary (date, stake, position, cards, result in bb); for several hands, add one link that opens the whole list, {app}/replay/<id>,<id>,<id> (at most 500). Game mode doesn't block these.`
 
 // Server answers MCP requests with the tools in tools.go.
 type Server struct {
@@ -179,7 +180,7 @@ func (s *Server) dispatch(ctx context.Context, req request) (any, *rpcError) {
 				"title":   "aderugy-desktop (PioSOLVER)",
 				"version": s.Version,
 			},
-			"instructions": instructions,
+			"instructions": strings.ReplaceAll(instructions, appURL, s.Tools.Base),
 		}, nil
 	case "ping":
 		return map[string]any{}, nil

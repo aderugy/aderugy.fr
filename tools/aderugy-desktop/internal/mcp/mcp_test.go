@@ -146,6 +146,14 @@ func TestProtocol(t *testing.T) {
 		if tool["inputSchema"].(map[string]any)["type"] != "object" || ro == writes[tool["name"].(string)] {
 			t.Errorf("tool %v", tool)
 		}
+		// Hand links open the running app, on its own port.
+		d := tool["description"].(string)
+		if strings.Contains(d, appURL) || (tool["name"] == "pt4_query" && !strings.Contains(d, base+"/replay/")) {
+			t.Errorf("app links in %v: %s", tool["name"], d)
+		}
+	}
+	if in := res["instructions"].(string); strings.Contains(in, appURL) || !strings.Contains(in, base+"/replay/") {
+		t.Errorf("app links in the instructions: %s", in)
 	}
 
 	text, isErr := s.call(3, "pio_status", map[string]any{})

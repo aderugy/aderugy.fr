@@ -41,6 +41,11 @@ type App struct {
 
 	jobs jobStore // solve jobs (jobs.go)
 
+	// Hands a link asked to replay, until the window's page takes them (replay.go).
+	replayMu     sync.Mutex
+	replayRefs   []string
+	replayNotify func()
+
 	logMu   sync.Mutex
 	reqs    []ReqLog
 	logTail []string

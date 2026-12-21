@@ -130,6 +130,111 @@ WHERE g.id_x = ` + hid + ` AND g.enum_type = 'H' AND NOT g.flg_tournament ORDER 
 	return h, nil
 }
 
+/* ------------------------------------------------- a list of hands at once */
+
+// MaxHandList is how many hands one list can hold.
+const MaxHandList = 500
+
+// heroAccounts: the user's own players (lower case).
+const heroAccounts = "'aderugx', 'aderugy'"
+
+// HandSummary is one line of the replayer's list of hands.
+type HandSummary struct {
+	Ref      string  `json:"ref"` // as asked for
+	ID       int64   `json:"id"`
+	HandNo   string  `json:"handNo"`
+	Played   string  `json:"played"`
+	Limit    string  `json:"limit"`
+	BB       float64 `json:"bb"`
+	Position string  `json:"position"` // the user's, "" if they weren't dealt in
+	Cards    []int   `json:"cards"`    // the user's, 1…52
+	Won      float64 `json:"won"`      // the user's result, in money
+	Board    []int   `json:"board"`
+}
+
+var idHand = regexp.MustCompile(`^\d{1,10}$`)
+
+// ValidHandRef: an id_hand (up to 10 digits) or a room's hand number.
+func ValidHandRef(ref string) bool { return handNoRe.MatchString(ref) }
+
+// HandList reads the summary of up to MaxHandList hands, each given by PT4's
+// id_hand or by the room's hand number, in the order asked. Hands PT4 doesn't
+// have are left out.
+func (s *Service) HandList(refs []string) ([]HandSummary, error) {
+	if len(refs) > MaxHandList {
+		return nil, fmt.Errorf("at most %d hands", MaxHandList)
+	}
+	var ids, nos []string
+	for _, ref := range refs {
+		switch {
+		case idHand.MatchString(ref):
+			ids = append(ids, ref+"::bigint")
+		case ValidHandRef(ref):
+			nos = append(nos, Literal(NormalizeHandNo(ref)))
+		}
+	}
+	var where []string
+	if len(ids) > 0 {
+		where = append(where, "h.id_hand IN ("+strings.Join(ids, ", ")+")")
+	}
+	if len(nos) > 0 {
+		where = append(where, "h.hand_no IN ("+strings.Join(nos, ", ")+")")
+	}
+	if len(where) == 0 {
+		return []HandSummary{}, nil
+	}
+	r, err := s.query(`SELECT h.id_hand, h.hand_no, to_char(h.date_played, 'YYYY-MM-DD"T"HH24:MI:SS'),
+  coalesce(l.limit_name, ''), coalesce(l.amt_bb, 0), coalesce(lp.description, ''),
+  coalesce(s.holecard_1, 0), coalesce(s.holecard_2, 0), coalesce(s.amt_won, 0),
+  coalesce(h.card_1, 0), coalesce(h.card_2, 0), coalesce(h.card_3, 0), coalesce(h.card_4, 0), coalesce(h.card_5, 0)
+FROM cash_hand_summary h
+LEFT JOIN cash_limit l ON l.id_limit = h.id_limit
+LEFT JOIN cash_hand_player_statistics s ON s.id_hand = h.id_hand
+  AND s.id_player IN (SELECT id_player FROM player WHERE lower(player_name) IN (` + heroAccounts + `))
+LEFT JOIN lookup_positions lp ON lp.cnt_players = s.cnt_players_lookup_position AND lp.position = s.position
+WHERE ` + strings.Join(where, " OR ") + `
+ORDER BY h.id_hand DESC`)
+	if err != nil {
+		return nil, err
+	}
+	byID, byNo := map[string]HandSummary{}, map[string]HandSummary{}
+	for _, v := range r.Values {
+		h := HandSummary{ID: atoi(v[0]), HandNo: string(v[1]), Played: string(v[2]), Limit: string(v[3]), BB: atof(v[4]),
+			Position: string(v[5]), Cards: cardList(v[6:8]), Won: atof(v[8]), Board: cardList(v[9:14])}
+		byID[string(v[0])] = h
+		// The latest hand first, as Hand does when a number is there twice.
+		if _, dup := byNo[h.HandNo]; !dup {
+			byNo[h.HandNo] = h
+		}
+	}
+	out := make([]HandSummary, 0, len(refs))
+	for _, ref := range refs {
+		var h HandSummary
+		var ok bool
+		if idHand.MatchString(ref) {
+			n, _ := strconv.ParseInt(ref, 10, 64)
+			h, ok = byID[strconv.FormatInt(n, 10)]
+		} else {
+			h, ok = byNo[NormalizeHandNo(ref)]
+		}
+		if ok {
+			h.Ref = ref
+			out = append(out, h)
+		}
+	}
+	return out, nil
+}
+
+func cardList(vs [][]byte) []int {
+	out := []int{}
+	for _, c := range vs {
+		if n := int(atoi(c)); ValidCard(n) {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
 /* ------------------------------------------------------- read-only SQL */
 
 // QueryResult is what ReadOnly returns: column names and text values (nil =
