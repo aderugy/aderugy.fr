@@ -107,7 +107,8 @@ export function ReplayTable({
               {button === s.seat && (
                 <span
                   className={`${AT} z-10 flex size-[1.5em] items-center justify-center rounded-full bg-[#f4f1e8] text-[0.8em] font-bold text-black shadow`}
-                  style={at(i, n, 0.7, 0.18)}
+                  // The bottom seat's cards stand on the felt: further aside.
+                  style={at(i, n, 0.7, i === 0 ? 0.3 : 0.18)}
                   aria-label="Button"
                 >
                   D
