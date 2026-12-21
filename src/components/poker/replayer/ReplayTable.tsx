@@ -18,6 +18,8 @@ export type ReplaySeat = {
   action: { label: string; color: string } | null;
   /** Collected from the pot. */
   won: number;
+  /** Share of the pot on average (0…1), once all-in with every hand known. */
+  equity: number | null;
 };
 
 /** Seat i of n, clockwise from the bottom, on an ellipse of radii rx, ry (% of the table). */
@@ -125,9 +127,12 @@ export function ReplayTable({
   );
 }
 
+/** "81.3%", "100%". */
+const percent = (x: number) => `${Math.round(x * 1000) / 10}%`;
+
 function Seat({ s, active, money }: { s: ReplaySeat; active: boolean; money: (x: number) => string }) {
   return (
-    <div className={`relative flex w-[8.6em] flex-col items-center ${s.folded ? "opacity-45" : ""}`}>
+    <div className={`relative flex ${s.equity === null ? "w-[8.6em]" : "w-[9.8em]"} flex-col items-center ${s.folded ? "opacity-45" : ""}`}>
       {/* Their lower edge goes behind the plate. */}
       <span className={`-mb-[0.07em] flex h-[1.4em] gap-[0.08em] ${s.hero ? "text-[2.7em]" : "text-[2.25em]"}`}>
         {s.cards
@@ -155,9 +160,17 @@ function Seat({ s, active, money }: { s: ReplaySeat; active: boolean; money: (x:
             </span>
           )}
         </div>
-        <div className="truncate font-semibold leading-[1.35] tabular-nums">
-          {s.won > 0 ? <span className="text-emerald-400">+{money(s.won)}</span> : s.allIn && s.stack <= 0 ? "All-in" : money(s.stack)}
+        <div className="flex items-baseline justify-between gap-[0.4em] font-semibold leading-[1.35] tabular-nums">
+          <span className="truncate">
+            {s.won > 0 ? <span className="text-emerald-400">+{money(s.won)}</span> : s.allIn && s.stack <= 0 ? "All-in" : money(s.stack)}
+          </span>
+          {s.equity !== null && <span title="Equity">{percent(s.equity)}</span>}
         </div>
+        {s.equity !== null && (
+          <div className="mb-[0.15em] mt-[0.2em] h-[0.28em] overflow-hidden rounded-full bg-white/12">
+            <div className="h-full rounded-full bg-emerald-400 transition-[width] duration-300" style={{ width: `${s.equity * 100}%` }} />
+          </div>
+        )}
       </div>
       {/* Its height is always there, so nothing moves when someone acts. */}
       <span className="mt-[0.25em] h-[1.4em]">

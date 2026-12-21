@@ -43,7 +43,7 @@ const SHOTS = {
   "replayer-start": { page: "replayer" },
   "replayer-flop": { page: "replayer", keys: Array(9).fill("ArrowRight") },
   "replayer-fold": { page: "replayer", keys: ["ArrowDown", ...Array(12).fill("ArrowRight")] },
-  "replayer-4way": { page: "replayer", keys: ["ArrowDown", "ArrowDown", ...Array(5).fill("ArrowRight")] },
+  "replayer-allin": { page: "replayer", keys: ["ArrowDown", "ArrowDown", ...Array(6).fill("ArrowRight")] },
   "replayer-empty": { page: "replayer&list=empty" },
   convert: { page: "convert" },
   settings: { page: "settings" },
