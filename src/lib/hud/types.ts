@@ -135,3 +135,19 @@ export type Pt4Hand = {
   prev: number;
   next: number;
 };
+
+/** One line of the replayer's list (/pt4/hands): the hand from the user's seat. */
+export type Pt4HandSummary = {
+  /** The id or number it was asked by. */
+  ref: string;
+  id: number;
+  handNo: string;
+  played: string;
+  limit: string;
+  bb: number;
+  /** "" when the user wasn't dealt in. */
+  position: string;
+  cards: number[];
+  won: number;
+  board: number[];
+};

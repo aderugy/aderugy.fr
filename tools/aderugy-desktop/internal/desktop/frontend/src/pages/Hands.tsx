@@ -25,7 +25,7 @@ const WINDOWS = [1, 6, 24];
  * hands with those cards around the time it was noted, nearest first, and
  * the one picked gets PT4's own tags. Noted hands stay in this window only.
  */
-export function HandsPage({ active }: { active: boolean }) {
+export function HandsPage({ active, onReplay }: { active: boolean; onReplay: (hands: string[]) => void }) {
   const [noted, setNoted] = useState<NotedHand[]>(() => load<NotedHand[]>(KEY, []));
   const [selected, setSelected] = useState<string | null>(null);
   const [text, setText] = useState("");
@@ -161,6 +161,16 @@ export function HandsPage({ active }: { active: boolean }) {
           {reviewed > 0 && (
             <button
               type="button"
+              onClick={() => onReplay(noted.flatMap((h) => (h.hand ? [String(h.hand)] : [])))}
+              className="ml-auto mr-3 text-[11px] text-accent hover:underline"
+              title="Open the hands found in PT4 as a list in the Replayer"
+            >
+              ▶ Replay
+            </button>
+          )}
+          {reviewed > 0 && (
+            <button
+              type="button"
               onClick={() => {
                 save(noted.filter((h) => !h.hand));
                 if (current?.hand) setSelected(null);
@@ -217,6 +227,7 @@ export function HandsPage({ active }: { active: boolean }) {
             tagsError={tagsError}
             onPick={(hand) => update(current.id, { hand })}
             onNote={(n) => update(current.id, { note: n })}
+            onReplay={(id) => onReplay([String(id)])}
           />
         ) : (
           <p className="pt-8 text-center text-sm text-muted">
@@ -253,12 +264,14 @@ function Review({
   tagsError,
   onPick,
   onNote,
+  onReplay,
 }: {
   noted: NotedHand;
   tags: HandTag[] | null;
   tagsError: string | null;
   onPick: (hand: number | undefined) => void;
   onNote: (note: string) => void;
+  onReplay: (hand: number) => void;
 }) {
   const [hours, setHours] = useState<number>(() => load(WINDOW_KEY, 6));
   const [hands, setHands] = useState<FoundHand[] | null>(null);
@@ -389,6 +402,14 @@ function Review({
                   >
                     {bb === null ? h.won.toFixed(2) : `${bb > 0 ? "+" : ""}${Number(bb.toFixed(1))} bb`}
                   </span>
+                  <button
+                    type="button"
+                    onClick={() => onReplay(h.id)}
+                    className="rounded-md border border-line px-2 py-0.5 text-xs hover:bg-inset"
+                    title="Open in the Replayer"
+                  >
+                    ▶ Replay
+                  </button>
                   {mine ? (
                     <button
                       type="button"

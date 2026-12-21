@@ -9,10 +9,18 @@ import (
 )
 
 // PokerTracker 4 tools: Claude searches the user's hands with SQL (read-only)
-// and links them to the site's replayer.
+// and links them to the app's replayer.
 
-// ReplayerURL is the site's replayer; the hand's id_hand goes at the end.
-const ReplayerURL = "https://aderugy.fr/poker/replayer/"
+// SiteReplayerURL is the site's replayer; the hand's id_hand goes at the end.
+const SiteReplayerURL = "https://aderugy.fr/poker/replayer/"
+
+// replayerURL: the link that opens hands in the app's Replayer page
+// (bridge/replay.go), id_hand or several separated by commas at the end.
+func (t *Tools) replayerURL() string { return t.Base + "/replay/" }
+
+// appURL stands for the running app's address in the tools' descriptions
+// (List fills it in: the port is a setting).
+const appURL = "{app}"
 
 const pt4Schema = `PokerTracker 4 database (PostgreSQL 16), cash games on Winamax and Betclic (the site: player.id_site / cash_hand_summary.id_site → lookup_sites.site_name, ILIKE '%betclic%'). Main tables:
 - cash_hand_summary h (one row per hand): id_hand, hand_no (the room's hand number), id_site, id_limit, id_table, date_played (Europe/Paris wall time, not UTC), cnt_players, cnt_players_f/t/r (players seeing flop/turn/river), card_1…card_5 (board), amt_pot, amt_rake, str_aggressors_p/f/t/r and str_actors_p/f/t/r (positions in action order), flg_tag.
@@ -31,7 +39,7 @@ func init() {
 			Name:  "pt4_query",
 			Title: "Search PokerTracker hands (SQL)",
 			Description: "Runs ONE read-only SELECT on the user's PokerTracker 4 database (about 400k cash hands) and returns the rows (100 by default, at most 500). " +
-				"Use it to find hands matching a request, then give the user each hand's replayer link: " + ReplayerURL + "<id_hand>. " +
+				"Use it to find hands matching a request, then give the user each hand's replayer link, " + appURL + "/replay/<id_hand> (it opens in the app), and for several hands one more link that opens them all as a list: " + appURL + "/replay/<id>,<id>,<id>. " +
 				"Always select h.id_hand (or s.id_hand). Keep results small: filter, ORDER BY and LIMIT in SQL; 30 s timeout.\n\n" + pt4Schema,
 			InputSchema: obj(map[string]any{
 				"sql": map[string]any{"type": "string", "description": "One SELECT (or WITH … SELECT), no ';' inside"},
@@ -43,7 +51,7 @@ func init() {
 			Name:  "pt4_hand",
 			Title: "Read a PokerTracker hand",
 			Description: "One cash hand from PokerTracker 4, by id_hand (or by Winamax's hand number): stake, table, date, each player's position, known hole cards and result, " +
-				"PT4 tags, the original hand history text, and its replayer link on aderugy.fr.",
+				"PT4 tags, the original hand history text, and its replayer links (replayer opens it in the app, replayerWeb on aderugy.fr).",
 			InputSchema: obj(map[string]any{
 				"id":     map[string]any{"type": "integer", "description": "PT4's id_hand"},
 				"handNo": map[string]any{"type": "string", "description": "Or the room's hand number (cash_hand_summary.hand_no; Betclic's is a 26-character id)"},
@@ -146,7 +154,8 @@ func (t *Tools) pt4Hand(ctx context.Context, args map[string]any) (any, error) {
 	}
 	return map[string]any{
 		"id": h.ID, "handNo": h.HandNo, "site": h.Site, "played": h.Played, "limit": h.Limit, "bb": h.BB, "table": h.Table,
-		"players": players, "tags": tags, "history": h.History, "replayer": ReplayerURL + strconv.FormatInt(h.ID, 10),
+		"players": players, "tags": tags, "history": h.History,
+		"replayer": t.replayerURL() + strconv.FormatInt(h.ID, 10), "replayerWeb": SiteReplayerURL + strconv.FormatInt(h.ID, 10),
 	}, nil
 }
 

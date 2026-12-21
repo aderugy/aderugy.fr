@@ -93,6 +93,8 @@ export const api = {
   /** Adds or removes a PT4 tag on a hand; the hand's tags afterwards. */
   setHandTag: (hand: number, tag: number, on: boolean) =>
     req<{ tags: number[] }>("POST", "/pt4/hand-tags", { hand, tag, on }),
+  /** The hands a clicked link asked to replay, once ([] when there are none). */
+  takeReplay: () => req<{ refs: string[] }>("POST", "/app/replay/take"),
   /** Spot studies saved on the account, most recent first (throw SignedOutError when signed out). */
   spots: () => req<SpotRow[]>("GET", "/app/spots"),
   spot: (id: string) => req<SpotRow & { data: unknown }>("GET", `/app/spots/${id}`),

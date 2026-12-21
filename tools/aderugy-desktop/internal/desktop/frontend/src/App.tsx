@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { HudView } from "@/components/poker/hud/HudView";
 import { PokerCalculator } from "@/components/poker/PokerCalculator";
+import { ReplayerWorkspace, type ReplayRequest } from "@/components/poker/replayer/ReplayerWorkspace";
 import type { RakeProfile } from "@/lib/poker";
-import { load, store } from "./api";
+import { api, load, store } from "./api";
 import { ConverterPage } from "./pages/Converter";
 import { HandsPage } from "./pages/Hands";
 import { PioPage } from "./pages/Pio";
@@ -11,6 +12,7 @@ import { SettingsPage } from "./pages/Settings";
 import { SpotPage } from "./pages/Spot";
 import rakeProfiles from "./rake-profiles.json";
 import { BRANCHES, TitleBar, type Branch, type Page } from "./TitleBar";
+import { onReplayLink } from "./windowControls";
 
 const PAGE_KEY = "aderugy-desktop.page";
 const LAST_KEY = "aderugy-desktop.lastPages";
@@ -21,9 +23,9 @@ const DEFAULT_LAST: Record<Branch, Page> = { play: "hud", study: "pio" };
 
 /**
  * The aderugy-desktop window: two branches, Play (HUD, Ranges, Odds, Hands)
- * and Study (Pio, Converter), and Settings from the gear, reachable from both.
+ * and Study (Pio, Spot, Replayer, Converter), and Settings from the gear, reachable from both.
  * Every page stays mounted (hidden when not shown), so the HUD keeps its table
- * and the calculator its numbers between pages. Ctrl+1…6 opens a page, Ctrl+7
+ * and the calculator its numbers between pages. Ctrl+digit opens a page, Ctrl+7
  * Settings; switching branch goes back to the page last open there.
  */
 export function App() {
@@ -35,7 +37,9 @@ export function App() {
   // Settings belongs to no branch: the bar keeps showing the one it came from.
   const [branch, setBranch] = useState<Branch>(() => branchOf(page) ?? "play");
 
-  const go = (p: Page) => {
+  const [replay, setReplay] = useState<ReplayRequest | null>(null);
+
+  const go = useCallback((p: Page) => {
     setPage(p);
     store(PAGE_KEY, p);
     const b = branchOf(p);
@@ -47,7 +51,25 @@ export function App() {
         return next;
       });
     }
-  };
+  }, []);
+
+  /** Opens hands in the Replayer page: from the Hands page or a link. */
+  const openReplay = useCallback(
+    (refs: string[]) => {
+      if (refs.length === 0) return;
+      setReplay((cur) => ({ refs, n: (cur?.n ?? 0) + 1 }));
+      go("replayer");
+    },
+    [go],
+  );
+
+  // A link to a hand (http://127.0.0.1:7878/replay/<id>) leaves it with the
+  // bridge: taken when told, and once now for one clicked before the page was up.
+  useEffect(() => {
+    const take = () => void api.takeReplay().then((r) => openReplay(r.refs)).catch(() => {});
+    take();
+    return onReplayLink(take);
+  }, [openReplay]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -59,7 +81,7 @@ export function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [go]);
 
   return (
     <div className="flex h-full flex-col bg-background text-foreground">
@@ -80,7 +102,7 @@ export function App() {
       </div>
 
       <div className={page === "hands" ? "min-h-0 flex-1 overflow-hidden" : "hidden"}>
-        <HandsPage active={page === "hands"} />
+        <HandsPage active={page === "hands"} onReplay={openReplay} />
       </div>
 
       <div className={page === "spot" ? "min-h-0 flex-1 overflow-hidden" : "hidden"}>
@@ -89,6 +111,10 @@ export function App() {
 
       <div className={page === "pio" ? "min-h-0 flex-1 overflow-hidden" : "hidden"}>
         <PioPage active={page === "pio"} />
+      </div>
+
+      <div className={page === "replayer" ? "min-h-0 flex-1 overflow-hidden" : "hidden"}>
+        <ReplayerWorkspace active={page === "replayer"} request={replay} />
       </div>
 
       <div className={page === "convert" ? "min-h-0 flex-1 overflow-hidden" : "hidden"}>

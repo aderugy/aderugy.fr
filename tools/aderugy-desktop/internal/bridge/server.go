@@ -42,8 +42,11 @@ import (
 //	GET  /pt4/hand-tags                      PT4's hand tags
 //	GET  /pt4/hands/find?cards=&at=&hours=   hands by exact hole cards around a time
 //	POST /pt4/hand-tags                      add or remove a tag on a hand (writes; see pt4.go)
-//	GET  /pt4/hand?id= | ?no=                one cash hand and its history, for the site's replayer
+//	GET  /pt4/hand?id= | ?no=                one cash hand and its history, for the replayer
+//	POST /pt4/hands                          summaries of a list of hands, for the replayer
 //	POST /pt4/sql                            one read-only SELECT, local programs only (Claude's MCP)
+//	GET  /replay/<ids>                       a link: opens hands in the window's Replayer (replay.go)
+//	POST /app/replay                         the same, asked by the site
 //	GET  /                                   status page (same origin only)
 //	GET  /api/status                         data for the status page (same origin only)
 //	POST /settings, /restart, /update        status page forms (same origin + token)
@@ -60,6 +63,8 @@ func (a *App) Handler() http.Handler {
 	// A second aderugy-desktop.exe started by the user asks this one to show its
 	// window. No browser can send it: their cross-site POSTs carry an Origin.
 	mux.HandleFunc("POST /app/show", a.noOrigin(a.showWindow))
+	mux.HandleFunc("GET /replay/{refs}", a.replayLink)
+	mux.HandleFunc("POST /app/replay", a.replayFromSite)
 	// Solve jobs (jobs.go): local programs only (the MCP server), never a
 	// browser — a site can't start minutes of solving on this PC.
 	mux.HandleFunc("POST /jobs/plan", a.noOrigin(a.jobPlan))
@@ -96,6 +101,7 @@ func (a *App) apiRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /pt4/hands/find", a.pt4FindHands)
 	mux.HandleFunc("POST /pt4/hand-tags", a.pt4SetHandTag)
 	mux.HandleFunc("GET /pt4/hand", a.pt4Hand)
+	mux.HandleFunc("POST /pt4/hands", a.pt4HandList)
 	mux.HandleFunc("POST /pt4/sql", a.noOrigin(a.pt4SQL))
 }
 

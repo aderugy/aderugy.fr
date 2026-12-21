@@ -311,6 +311,27 @@ func (a *App) pt4Hand(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// POST /pt4/hands {refs: ["123", "20382316-165-1733482507"]} → {hands}: one
+// summary per hand found, in the order asked (a read: POST because a pasted
+// list can be long).
+func (a *App) pt4HandList(w http.ResponseWriter, r *http.Request) {
+	if ct := r.Header.Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
+		writeErr(w, http.StatusUnsupportedMediaType, "bad_content_type", "JSON expected")
+		return
+	}
+	refs, err := readRefs(r)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "bad_hands", err.Error())
+		return
+	}
+	hands, err := a.pt4.HandList(refs)
+	if err != nil {
+		writePT4Error(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"hands": hands})
+}
+
 // POST /pt4/sql {sql, max} → {columns, rows, truncated, ms}: one SELECT in a
 // read-only transaction, for Claude (the MCP's pt4_query). Local programs
 // only: refused to any web page (noOrigin).

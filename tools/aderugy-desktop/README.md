@@ -4,7 +4,7 @@ The poker desktop app for Windows, and the local bridge between aderugy.fr and P
 
 - **Window** (Wails, WebView2, frameless): one 40 px bar of its own (logo, **Play / Study**, the branch's pages,
   solver and PT4 state, settings, window buttons; its empty space moves the window). Play holds HUD, Ranges, Odds and Hands,
-  Study holds Pio and Converter; Settings is the gear, from both. Ctrl+1…6 opens a page, Ctrl+7 Settings. The close button hides the
+  Study holds Pio, Spot, Replayer and Converter; Settings is the gear, from both. Ctrl+digit opens a page (in its tooltip), Ctrl+7 Settings. The close button hides the
   window in the tray, like before.
   - **HUD**: the site's /poker/hud (PT4 players, pinned table, notes), same components, in their desktop layout
     (`HudView desktop`: player rail with hands and VPIP/PFR, a bar with the player and the filters, notes in a card).
@@ -24,6 +24,12 @@ The poker desktop app for Windows, and the local bridge between aderugy.fr and P
     hearts, spades: `handNotes.ts`, `pt4/tags.go`). Writing tags needs two more grants:
     `GRANT INSERT, DELETE ON public.tags TO aderugy_ro;` and
     `GRANT UPDATE (flg_tag) ON public.cash_hand_summary TO aderugy_ro;`.
+  - **Replayer**: PT4 cash hands replayed step by step, the same component as the site's `/poker/replayer`
+    (`src/components/poker/replayer/`). Paste a list of ids in any layout (PT4 `id_hand`, Winamax or Betclic numbers,
+    replayer links; `src/lib/replayer/ids.ts`, 500 at most): the list keeps cards, board and result of each hand, ↑ ↓ go
+    through it. ← → step, space plays, C turns the known cards over, P / N are the neighbour hands at the table.
+    `http://127.0.0.1:7878/replay/<id>` (or `<id>,<id>,…`) is a link that opens hands there; Claude gives these, and the
+    Hands page has *Replay* buttons. One hand joins the list, several replace it.
   - **Pio**: a save's tree studied in GTO Wizard's layout. One bar holds the line (flop, then a chip per decision or
     card, actions in their colours); click a step's player to go back to it, its action to switch to another, a card
     to deal another, and the current decision's actions to step forward. Stepping into a turn or river deals a card at
@@ -223,7 +229,9 @@ How it works (`internal/pt4/`):
 | `/pt4/autonotes?ids=1,2` | PT4's auto-generated notes (`notes_auto`, read-only): `{autonotes: {"1": [{category, text, count, hands, updated}]}}`, by category then most frequent |
 | `POST /pt4/notes` `{player, color, text, expected}` | saves a note (JSON only); `expected` = the `date` it was loaded with (`""` for a new one), 409 `note_changed` with PT4's current note if it changed meanwhile |
 | `POST /pt4/reload` `{}` | forgets every cached hand and HUD so the next requests read PT4 again (JSON only): after hands were deleted, re-imported or recalculated in PT4. New hands need nothing, they are picked up within 2 s. Button "Reload from PT4" in the HUD settings menu |
-| `/pt4/hand?id=` or `?no=` | one cash hand for the site's replayer (`/poker/replayer/<id>`): stake, table, date, players (position, PT4 hole cards 1…52, result), PT4 tags, the room's original text from `cash_hand_histories`, previous / next hand at the table. `no` takes PT4's `hand_no` or Winamax's HandId (`20382316-165-1733482507`) |
+| `/pt4/hand?id=` or `?no=` | one cash hand for the replayer: stake, table, date, players (position, PT4 hole cards 1…52, result), PT4 tags, the room's original text from `cash_hand_histories`, previous / next hand at the table. `no` takes PT4's `hand_no` or Winamax's HandId (`20382316-165-1733482507`) |
+| `POST /pt4/hands` `{refs}` | the replayer's list: up to 500 ids or hand numbers → for each hand found, in that order, date, stake, board, and the user's position, cards and result (accounts in `pt4/replay.go`) |
+| `/replay/<ids>` | a link to click: brings the window up on these hands (`bridge/replay.go`) and answers with a small page. `POST /app/replay` `{refs}` does it from the site |
 | `POST /pt4/sql` `{sql, max}` | Claude's `pt4_query` only (refused to any web page): one `SELECT`, no `;`, run as a subquery with a row limit (≤ 500) in a `READ ONLY` transaction rolled back after, 30 s `statement_timeout`. The role's note and tag grants can't write through it |
 
 Notes (`notes.go`): table `notes`, `enum_type = 'P'`, `id_x` = player, one per player. The text is wxWidgets rich text;
@@ -260,9 +268,11 @@ sends the browser to the Site URL instead and the window never gets signed in.
 - No raw-command endpoint.
 - Status page and settings: same origin + per-run token.
 - The window doesn't use the network API: Wails's asset server hands its requests to the Go side in-process
-  (`bridge.AppHandler`), so its settings endpoints (`/app/*`) aren't on the port at all. The only `/app` route
-  there is `POST /app/show` (a second aderugy-desktop.exe bringing the window up), refused to anything sending an
-  `Origin`, i.e. any browser.
+  (`bridge.AppHandler`), so its settings endpoints (`/app/*`) aren't on the port at all. The only `/app` routes
+  there are `POST /app/show` (a second aderugy-desktop.exe bringing the window up), refused to anything sending an
+  `Origin`, i.e. any browser, and `POST /app/replay` (allowed sites, JSON only).
+- `GET /replay/<ids>` can be followed from any site, since Claude's links must work: it only takes hand ids, only
+  brings the window up, returns nothing about the hands, and is refused when it isn't a top-level navigation.
 - PT4: read-only role and read-only sessions; the search text is quoted (and its `%` / `_` escaped), every other
   parameter is a number. The one write (`POST /pt4/notes`) needs JSON, so a browser sends a preflight the guard
   only answers for allowed sites; it touches only `notes`.
@@ -347,8 +357,8 @@ runs new solves. Investigation and next steps: project doc `poker/pio-mcp.md`.
 | `pio_solve_start` | starts a solve job (see below); returns the job at once |
 | `pio_job` | a job's state, phase, exploitability now vs. target, last readings, root EVs, warnings, the save to read; without `id`, the recent jobs |
 | `pio_job_cancel` | stops a running job (solver killed, nothing saved) |
-| `pt4_query` | one read-only `SELECT` on the PT4 database (schema cheat sheet in the tool's description), rows as compact text; Claude links hands to `https://aderugy.fr/poker/replayer/<id_hand>` |
-| `pt4_hand` | one hand: stake, table, players (position, cards, result in bb), tags, original history, replayer link |
+| `pt4_query` | one read-only `SELECT` on the PT4 database (schema cheat sheet in the tool's description), rows as compact text; Claude links hands to `http://127.0.0.1:7878/replay/<id_hand>`, which opens them in the app |
+| `pt4_hand` | one hand: stake, table, players (position, cards, result in bb), tags, original history, replayer links (app and site) |
 
 **Solve jobs** (`internal/solve`, `internal/bridge/jobs.go`).
 - The spec: board (3–5 cards: the tree starts on that street), PioSOLVER range text (`AA,AKs:0.5,99-66,A9s+,AsKh`), pot

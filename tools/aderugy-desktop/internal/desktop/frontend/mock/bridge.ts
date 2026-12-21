@@ -26,6 +26,8 @@ try {
   }
 }
 
+import { mockHand, mockHandList } from "./hands";
+
 const RANKS = "23456789TJQKA";
 const SUITS = "cdhs";
 const CARDS: string[] = [];
@@ -699,6 +701,14 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
           palette: JSON.parse(localStorage.getItem("aderugy-desktop.palette") ?? '"pio"'),
           custom: JSON.parse(localStorage.getItem("aderugy-desktop.customPalettes") ?? "[]"),
         });
+      case "/pt4/hand": {
+        const hand = mockHand(q("id") ?? q("no") ?? "");
+        return hand ? json(hand) : json({ error: "not_found", message: "No such cash hand in the PT4 database" }, 404);
+      }
+      case "/pt4/hands":
+        return json({ hands: mockHandList(JSON.parse(String(init?.body)).refs) });
+      case "/app/replay/take":
+        return json({ refs: [] });
       case "/app/restart":
         return json({ message: "Solver restarted" });
       case "/app/update":
