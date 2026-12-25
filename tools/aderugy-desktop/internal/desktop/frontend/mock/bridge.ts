@@ -543,6 +543,7 @@ const FILES: Record<string, { name: string; kind: "dir" | "cfr" }[]> = {
     (n) => ({ name: n + ".cfr", kind: "cfr" as const }),
   ),
   "3BP": [{ name: "BTN vs SB", kind: "dir" }],
+  "3BP/BTN vs SB": ["AhQd5s", "Ts9s8h", "Kc6d2h"].map((n) => ({ name: n + ".cfr", kind: "cfr" as const })),
   Limped: [],
 };
 

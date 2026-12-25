@@ -36,6 +36,12 @@ const SHOTS = {
   "spot-picker": { page: "spot&spot=empty", clicks: [/^Ah$/, /^Qd$/] },
   "spot-new": { page: "spot", keys: ["Control+n"] },
   "spot-board": { page: "spot", clicks: [/^A\s*Q\s*5$/] },
+  trainer: { page: "trainer" },
+  "trainer-empty": { page: "trainer&groups=empty" },
+  "trainer-hand": { page: "trainer", clicks: [/Train$/], keys: ["Space"] },
+  "trainer-result": { page: "trainer", clicks: [/Train$/], keys: ["Space", "2"] },
+  "trainer-over": { page: "trainer&result=hand_end", clicks: [/Train$/], until: { button: /^Next hand$/, keys: ["2", "Space"] } },
+  "trainer-pio": { page: "trainer", clicks: [/Train$/], keys: ["Space", "2"], then: /^Pio ↗$/ },
   spread: { page: "pio", popup: "Spread" },
   ranges: { page: "ranges" },
   odds: { page: "odds" },
@@ -111,6 +117,15 @@ try {
     }
     for (const name of shot.hovers ?? []) {
       await page.getByRole("button", { name }).first().hover();
+      await settle(page);
+    }
+    // Keys pressed over and over until a button is there (a hand played to its end).
+    for (let i = 0; shot.until && i < 60 && !(await page.getByRole("button", { name: shot.until.button }).count()); i++) {
+      await page.keyboard.press(shot.until.keys[i % shot.until.keys.length]);
+      await page.waitForTimeout(250);
+    }
+    if (shot.then) {
+      await page.getByRole("button", { name: shot.then }).first().click();
       await settle(page);
     }
     let target = page;

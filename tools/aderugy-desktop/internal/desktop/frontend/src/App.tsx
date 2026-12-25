@@ -6,10 +6,11 @@ import type { RakeProfile } from "@/lib/poker";
 import { api, load, store } from "./api";
 import { ConverterPage } from "./pages/Converter";
 import { HandsPage } from "./pages/Hands";
-import { PioPage } from "./pages/Pio";
+import { PioPage, type PioTarget } from "./pages/Pio";
 import { RangesPage } from "./pages/Ranges";
 import { SettingsPage } from "./pages/Settings";
 import { SpotPage } from "./pages/Spot";
+import { TrainerPage } from "./pages/Trainer";
 import rakeProfiles from "./rake-profiles.json";
 import { BRANCHES, TitleBar, type Branch, type Page } from "./TitleBar";
 import { onReplayLink } from "./windowControls";
@@ -23,7 +24,7 @@ const DEFAULT_LAST: Record<Branch, Page> = { play: "hud", study: "pio" };
 
 /**
  * The aderugy-desktop window: two branches, Play (HUD, Ranges, Odds, Hands)
- * and Study (Pio, Spot, Replayer, Converter), and Settings from the gear, reachable from both.
+ * and Study (Pio, Trainer, Spot, Replayer, Converter), and Settings from the gear, reachable from both.
  * Every page stays mounted (hidden when not shown), so the HUD keeps its table
  * and the calculator its numbers between pages. Ctrl+digit opens a page, Ctrl+7
  * Settings; switching branch goes back to the page last open there.
@@ -59,6 +60,16 @@ export function App() {
       if (refs.length === 0) return;
       setReplay((cur) => ({ refs, n: (cur?.n ?? 0) + 1 }));
       go("replayer");
+    },
+    [go],
+  );
+
+  /** Opens a decision of the Trainer in the Pio page. */
+  const [pioTarget, setPioTarget] = useState<PioTarget | null>(null);
+  const openPio = useCallback(
+    (file: string, id: string, hand: string) => {
+      setPioTarget((cur) => ({ file, id, hand, n: (cur?.n ?? 0) + 1 }));
+      go("pio");
     },
     [go],
   );
@@ -110,7 +121,11 @@ export function App() {
       </div>
 
       <div className={page === "pio" ? "min-h-0 flex-1 overflow-hidden" : "hidden"}>
-        <PioPage active={page === "pio"} />
+        <PioPage active={page === "pio"} request={pioTarget} />
+      </div>
+
+      <div className={page === "trainer" ? "min-h-0 flex-1 overflow-hidden" : "hidden"}>
+        <TrainerPage active={page === "trainer"} onOpenPio={openPio} />
       </div>
 
       <div className={page === "replayer" ? "min-h-0 flex-1 overflow-hidden" : "hidden"}>

@@ -1,5 +1,5 @@
 /* Mockup only: opening state, read from the address before the window starts.
-   ?page=pio|spot|replayer|ranges|odds|hands|convert|hud|settings opens that page;
+   ?page=pio|trainer|spot|replayer|ranges|odds|hands|convert|hud|settings opens that page;
    ?theme=light|dark sets the theme. The Pio page opens on a sample save. */
 import { sampleSpot } from "../src/spot";
 
@@ -30,6 +30,24 @@ if (missing("aderugy-desktop.pio.file")) put("aderugy-desktop.pio.file", "SRP/BB
 
 // The Spot page opens on a sample study (a real start is empty; ?spot=empty shows it).
 if (page === "spot" && params.get("spot") !== "empty" && missing("aderugy-desktop.spot.v2")) put("aderugy-desktop.spot.v2", sampleSpot());
+
+// The Trainer opens on two groups with some results (?groups=empty shows a real start).
+if (page === "trainer" && params.get("groups") !== "empty" && missing("aderugy-desktop.trainer.groups")) {
+  const tally = (hands: number, perfect: number, decisions: number, correct: number, blunders: number, evLoss: number) => ({ hands, perfect, decisions, correct, blunders, evLoss, evDecisions: decisions });
+  put("aderugy-desktop.trainer.groups", [
+    { id: "srp", name: "SRP BB vs BTN", members: [{ kind: "dir", path: "SRP/BB vs BTN" }], hero: params.get("hero") ?? "OOP", oneStreet: false, feedback: params.get("result") ?? "each" },
+    { id: "3bp", name: "3BP SB vs BTN", members: [{ kind: "cfr", path: "3BP/BTN vs SB/AhQd5s.cfr" }, { kind: "cfr", path: "3BP/BTN vs SB/Ts9s8h.cfr" }], hero: "both", oneStreet: true, feedback: "each" },
+  ]);
+  put("aderugy-desktop.trainer.dir", "SRP/BB vs BTN");
+  put("aderugy-desktop.trainer.stats:srp", {
+    total: tally(64, 31, 142, 101, 9, 11.3),
+    files: { "SRP/BB vs BTN/Kh7d2c.cfr": tally(40, 22, 90, 68, 4, 6.1), "SRP/BB vs BTN/As8d3c.cfr": tally(24, 9, 52, 33, 5, 5.2) },
+    sessions: [
+      { id: "b", at: "2026-12-08T20:40:00Z", tally: tally(24, 14, 52, 40, 2, 3.4) },
+      { id: "a", at: "2026-12-06T21:05:00Z", tally: tally(40, 17, 90, 61, 7, 7.9) },
+    ],
+  });
+}
 
 // The Replayer opens on a sample list (?list=empty shows a real start).
 if (page === "replayer" && params.get("list") !== "empty" && missing("aderugy.replayer.list"))

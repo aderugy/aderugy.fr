@@ -12,6 +12,9 @@ import { TreeBar } from "./pio/tree";
 import { CardDeal, GroupsWindow, runoutStore } from "./pio/runouts";
 import { Decision } from "./pio/Decision";
 
+/** A node to open, asked by another page: `n` counts the requests, `hand` is pinned in the grid. */
+export type PioTarget = { file: string; id: string; hand: string; n: number };
+
 /**
  * Browse PioSOLVER saves from the solves folder and study a save's tree, in
  * GTO Wizard's layout: one bar holds the line (it unfolds on hover to every
@@ -21,7 +24,7 @@ import { Decision } from "./pio/Decision";
  * Filters and notes. The saves list is a drawer, opened from the bar.
  * Runout groups and notes stay on this computer (localStorage, per save and node).
  */
-export function PioPage({ active }: { active: boolean }) {
+export function PioPage({ active, request = null }: { active: boolean; request?: PioTarget | null }) {
   const [dir, setDir] = useState(() => load(STORE.dir, ""));
   const [file, setFile] = useState<string | null>(() => load(STORE.file, null));
   const [side, setSide] = useState(false);
@@ -31,12 +34,19 @@ export function PioPage({ active }: { active: boolean }) {
     setDir(d);
     store(STORE.dir, d);
   }, []);
+  const [target, setTarget] = useState<PioTarget | null>(null);
   const openFile = useCallback((f: string) => {
+    setTarget(null);
     setFile(f);
     store(STORE.file, f);
     setSide(false);
     setLost(null);
   }, []);
+  useEffect(() => {
+    if (!request) return;
+    openFile(request.file);
+    setTarget(request);
+  }, [request, openFile]);
   // The save is gone (moved, renamed, deleted) or no longer allowed: forget
   // it, so the page opens on the saves list instead of the error.
   const dropFile = useCallback((f: string, why: string) => {
@@ -63,7 +73,7 @@ export function PioPage({ active }: { active: boolean }) {
       )}
       <main className="flex min-h-0 min-w-0 flex-1 flex-col">
         {file ? (
-          <SaveView key={file} file={file} active={active} side={side} onSide={toggleSide} onGone={dropFile} />
+          <SaveView key={file} file={file} target={target?.file === file ? target : null} active={active} side={side} onSide={toggleSide} onGone={dropFile} />
         ) : (
           <div className="p-5 text-sm">
             {lost && (
@@ -118,12 +128,14 @@ const GONE = new Set(["not_found", "forbidden_path", "not_cfr"]);
 
 function SaveView({
   file,
+  target,
   active,
   side,
   onSide,
   onGone,
 }: {
   file: string;
+  target: PioTarget | null;
   active: boolean;
   side: boolean;
   onSide: () => void;
@@ -176,9 +188,23 @@ function SaveView({
     };
   }, [file, attempt, onGone]);
 
+  // Another page asked for a node: the line down to it, once per request.
+  const reached = useRef(0);
+  const forward = useRef(false);
+  useEffect(() => {
+    if (!tree || !target || reached.current === target.n) return;
+    reached.current = target.n;
+    const parts = target.id.split(":");
+    const path: Step[] = [];
+    for (let k = tree.first.id.split(":").length; k <= parts.length; k++) path.push({ id: parts.slice(0, k).join(":") });
+    if (path[0]?.id !== tree.first.id) return;
+    forward.current = false;
+    setNav({ path, depth: path.length });
+    setFocus({ ...NO_FOCUS, pinned: target.hand || null });
+  }, [tree, target]);
+
   // Stepping forward into a turn / river asks for the card, unless the step
   // follows the ghost path (its card is dealt again).
-  const forward = useRef(false);
   const go = useCallback((id: string) => {
     forward.current = true;
     // Going to a node of the line (or a sibling of one): cut there.
