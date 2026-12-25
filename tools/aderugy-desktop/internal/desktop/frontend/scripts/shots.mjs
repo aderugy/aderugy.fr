@@ -35,6 +35,7 @@ const SHOTS = {
   "spot-size": { page: "spot", dblClicks: [/^Raise 3x\s*\d+%$/], keys: ["4", "Enter"] },
   "spot-picker": { page: "spot&spot=empty", clicks: [/^Ah$/, /^Qd$/] },
   "spot-new": { page: "spot", keys: ["Control+n"] },
+  "spot-no-tree": { page: "spot", clicks: [/^Range tree$/] },
   "spot-board": { page: "spot", clicks: [/^A\s*Q\s*5$/] },
   trainer: { page: "trainer" },
   "trainer-empty": { page: "trainer&groups=empty" },

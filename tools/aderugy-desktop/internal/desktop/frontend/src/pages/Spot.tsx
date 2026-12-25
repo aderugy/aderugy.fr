@@ -51,6 +51,7 @@ import {
 
 const KEY = "aderugy-desktop.spot.v2";
 const DISPLAY_KEY = "aderugy-desktop.spot.display";
+const TREE_HIDDEN_KEY = "aderugy-desktop.spot.treeHidden";
 const UNSAVED_KEY = "aderugy-desktop.spot.unsaved";
 const fmt = (x: number, d = 2) => (Number.isFinite(x) ? String(Math.round(x * 10 ** d) / 10 ** d) : "–");
 const sgn = (x: number) => (Number.isFinite(x) ? (x > 0 ? "+" : "") + fmt(x) : "–");
@@ -134,6 +135,11 @@ export function SpotPage({ active = true }: { active?: boolean }) {
   const [mode, setMode] = useState<"range" | "tree">("tree");
   const [display, setDisplayRaw] = useState<Display>(() => load<Display>(DISPLAY_KEY, "combos"));
   const [suits, setSuits] = useState<Set<string>>(() => new Set(ALL_SUITS));
+  const [treeHidden, setTreeHidden] = useState(() => load<boolean>(TREE_HIDDEN_KEY, false));
+  const toggleTree = () => {
+    setTreeHidden(!treeHidden);
+    store(TREE_HIDDEN_KEY, !treeHidden);
+  };
   // Manual save (Arthur): edits stay on this PC (draft in localStorage, so nothing is lost on a restart)
   // until Save or Ctrl+S writes the study on the account.
   const [save, setSave] = useState<SaveState>(() => (load<boolean>(UNSAVED_KEY, false) ? { kind: "pending" } : { kind: "idle" }));
@@ -341,6 +347,8 @@ export function SpotPage({ active = true }: { active?: boolean }) {
       {copyAt && <CopyMenu at={copyAt} onClose={() => setCopyAt(null)} />}
       <LineBar
         evOff={evOff}
+        treeHidden={treeHidden}
+        onToggleTree={toggleTree}
         saves={<SavesMenu spot={spot} save={save} onOpen={replaceSpot} onSave={() => saveNow(spot)} onRename={(name) => setSpot({ ...spot, name })} />}
         e={e}
         steps={steps}
@@ -362,6 +370,7 @@ export function SpotPage({ active = true }: { active?: boolean }) {
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <RangeTree
           active={active}
+          hidden={treeHidden}
           current={spot.rangeName}
           onPick={(name, hands) => (setRange(handsToWeights(hands), name), setMode("range"), setPreview(null))}
           onPreview={setPreview}
@@ -504,6 +513,8 @@ function CopyMenu({ at, onClose }: { at: { x: number; y: number; title: string; 
 }
 
 function LineBar({
+  treeHidden,
+  onToggleTree,
   saves,
   e,
   steps,
@@ -520,6 +531,8 @@ function LineBar({
   onSpot,
   evOff,
 }: {
+  treeHidden: boolean;
+  onToggleTree: () => void;
   saves: React.ReactNode;
   e: Engine;
   steps: ReturnType<typeof walk>;
@@ -545,6 +558,16 @@ function LineBar({
   const askCopy = useContext(CopyCtx);
   return (
     <div className="relative flex h-10 shrink-0 items-center gap-1 border-b border-line bg-surface px-3 text-[12px]">
+      <button
+        type="button"
+        onClick={onToggleTree}
+        aria-label="Range tree"
+        aria-pressed={!treeHidden}
+        title={treeHidden ? "Show the range tree" : "Hide the range tree"}
+        className={cx("-ml-1 rounded p-1 hover:bg-inset hover:text-foreground", treeHidden ? "text-muted" : "text-foreground")}
+      >
+        <SidebarIcon filled={!treeHidden} />
+      </button>
       {saves}
       <span className="mx-1 h-5 w-px bg-line" />
       <button
@@ -803,6 +826,16 @@ function ago(iso: string): string {
   if (s < 3600) return `${Math.floor(s / 60)} min`;
   if (s < 86400) return `${Math.floor(s / 3600)} h`;
   return new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+}
+
+function SidebarIcon({ filled }: { filled: boolean }) {
+  return (
+    <svg viewBox="0 0 16 16" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden>
+      <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="1.5" />
+      <path d="M6 2.75v10.5" />
+      {filled && <rect x="2" y="3" width="4" height="10" fill="currentColor" stroke="none" opacity="0.45" />}
+    </svg>
+  );
 }
 
 function FolderIcon() {
@@ -1098,11 +1131,14 @@ function squash(n: TreeNode): TreeNode {
 
 function RangeTree({
   active,
+  hidden,
   current,
   onPick,
   onPreview,
 }: {
   active: boolean;
+  /** Hidden from the line bar: kept mounted, so its folders and scroll are as left when shown again. */
+  hidden: boolean;
   current?: string;
   onPick: (name: string, hands: Map<string, number>) => void;
   onPreview: (p: { name: string; hands: Map<string, number> } | null) => void;
@@ -1207,7 +1243,7 @@ function RangeTree({
     );
   };
   return (
-    <div className="relative flex shrink-0 flex-col border-r border-line bg-surface/40 text-[12px]" style={{ width }} onMouseLeave={() => onPreview(null)}>
+    <div className={cx("relative shrink-0 flex-col border-r border-line bg-surface/40 text-[12px]", hidden ? "hidden" : "flex")} style={{ width }} onMouseLeave={() => onPreview(null)}>
       <div
         onMouseDown={drag}
         onDoubleClick={() => (setWidth(220), store("aderugy-desktop.spot.treeW", 220))}
