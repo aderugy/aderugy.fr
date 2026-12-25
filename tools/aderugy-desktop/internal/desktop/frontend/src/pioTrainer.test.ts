@@ -5,7 +5,7 @@ import type { PioDecision, PioNode, PioPlayer, PioTree } from "@/lib/solver/pio"
 import { framesAfter } from "@/lib/trainer/replay";
 import { noteAnswer, parseSpots, spotOf, tagCounts, toggleTag } from "./trainerTags";
 import { sceneFromState } from "@/lib/trainer/scene";
-import { addMember, addToStats, answerTally, covered, dealBoth, evLoss, expand, fileBag, grade, handTally, NO_STATS, parseGroups, playOn, rollMiss, startHand, startSpot, stopsHand, type PioHand, type Source } from "./pioTrainer";
+import { addMember, addToStats, answerTally, covered, dealBoth, evLoss, expand, fileBag, grade, handTally, NO_STATS, parseGroups, playOn, rollMiss, startHand, startSpot, stopsHand, type PioHand, type Source, type Streets } from "./pioTrainer";
 
 const CARDS = [...RANKS].reverse().flatMap((r) => ["c", "d", "h", "s"].map((s) => r + s));
 const ORDER = CARDS.flatMap((a, i) => CARDS.slice(0, i).map((b) => a + b));
@@ -114,9 +114,9 @@ test("deals in proportion to both ranges, card removal included", () => {
   }
 });
 
-async function playAll(src: Source, seed: number, oneStreet = false): Promise<PioHand> {
+async function playAll(src: Source, seed: number, streets: Streets = "all"): Promise<PioHand> {
   const rand = rng(seed);
-  let h = await startHand(src, FILE, "both", { rand, oneStreet });
+  let h = await startHand(src, FILE, "both", { rand, streets });
   while (h.pending) {
     const s = sceneFromState({ state: h.state, heroSeat: h.heroSeat, villainSeat: h.villainSeat, stackBb: 0, heroActions: h.pending.actions });
     // What the button says is what the solver's child has in it.
@@ -126,7 +126,7 @@ async function playAll(src: Source, seed: number, oneStreet = false): Promise<Pi
       if (s.actions[i].kind === "bet") assert.ok(Math.abs(s.actions[i].amountBb! - put / 10) < 1e-6);
       if (s.actions[i].kind === "call") assert.ok(Math.abs(s.actions[i].amountBb! + now - put / 10) < 1e-6);
     });
-    h = await playOn(src, grade(h, Math.floor(rand() * h.pending.actions.length)), { rand, oneStreet });
+    h = await playOn(src, grade(h, Math.floor(rand() * h.pending.actions.length)), { rand, streets });
   }
   return h;
 }
@@ -148,9 +148,21 @@ test("a hand plays to a real end, chips conserved at every step", async () => {
   assert.deepEqual([...seen].sort(), ["allin", "fold", "showdown"]);
 });
 
+test("flop and turn: the hand never sees a river", async () => {
+  const seen = new Set<string>();
+  for (let seed = 1; seed <= 80; seed++) {
+    const h = await playAll(source(), seed, "turn");
+    seen.add(`${h.state.board.length} ${h.end!.reason}`);
+  }
+  assert.ok(seen.has("4 end_of_street"));
+  assert.ok([...seen].every((s) => !s.startsWith("5") && s !== "3 end_of_street"), [...seen].join());
+  const old = parseGroups([{ id: "a", name: "A", oneStreet: true }, { id: "b", name: "B" }, { id: "c", name: "C", streets: "turn" }]);
+  assert.deepEqual(old.map((g) => g.streets), ["one", "all", "turn"]);
+});
+
 test("one street: the hand stops before the next card", async () => {
   for (let seed = 1; seed <= 40; seed++) {
-    const h = await playAll(source(), seed, true);
+    const h = await playAll(source(), seed, "one");
     assert.equal(h.state.board.length, 3);
     assert.ok(["end_of_street", "fold", "allin"].includes(h.end!.reason));
   }

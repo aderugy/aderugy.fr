@@ -210,14 +210,15 @@ function GroupView({
             ]}
           />
         </Option>
-        <Option label="Hand" title="Play to the end, or stop when the first street is over">
+        <Option label="Hand" title="Play to the end, stop before the river, or when the first street is over">
           <Segmented
             size="sm"
-            value={group.oneStreet ? "street" : "full"}
-            onChange={(v) => onChange({ ...group, oneStreet: v === "street" })}
+            value={group.streets}
+            onChange={(streets) => onChange({ ...group, streets })}
             options={[
-              { id: "full", label: "Full" },
-              { id: "street", label: "1 street" },
+              { id: "all", label: "Full" },
+              { id: "turn", label: "Flop + turn" },
+              { id: "one", label: "1 street" },
             ]}
           />
         </Option>
