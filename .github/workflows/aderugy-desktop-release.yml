@@ -23,7 +23,7 @@ on:
     branches: [main]
     tags: ["aderugy-desktop-v*"]
     # Not evaluated for tag pushes. Keep in sync with aderugy-desktop-ci.yml.
-    paths: ["tools/aderugy-desktop/**", "src/components/poker/**", "src/lib/hud/**", "src/lib/poker.ts", "src/lib/solver/**", "src/app/globals.css"]
+    paths: ["tools/aderugy-desktop/**", "!tools/aderugy-desktop/**/*.md", "src/components/poker/**", "src/lib/hud/**", "src/lib/poker.ts", "src/lib/solver/**", "src/app/globals.css"]
   workflow_dispatch:
 
 permissions:

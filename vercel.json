@@ -1,6 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "regions": ["dub1"],
+  "ignoreCommand": "node scripts/ci/scope.mjs vercel",
   "github": {
     "silent": true
   }

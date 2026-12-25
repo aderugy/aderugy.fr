@@ -17,7 +17,7 @@ name: aderugy-desktop CI
 
 on:
   pull_request:
-    paths: ["tools/aderugy-desktop/**", "src/components/poker/**", "src/lib/hud/**", "src/lib/poker.ts", "src/lib/solver/**", "src/app/globals.css", ".github/workflows/aderugy-desktop-*.yml"]
+    paths: ["tools/aderugy-desktop/**", "!tools/aderugy-desktop/**/*.md", "src/components/poker/**", "src/lib/hud/**", "src/lib/poker.ts", "src/lib/solver/**", "src/app/globals.css", ".github/workflows/aderugy-desktop-*.yml"]
   workflow_dispatch:
 
 permissions:
