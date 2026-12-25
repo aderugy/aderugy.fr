@@ -62,7 +62,8 @@ The poker desktop app for Windows, and the local bridge between aderugy.fr and P
     the fly. Answers are graded like the site's trainers (a roll 0–99 in the combo's frequencies), plus the EV lost against
     the combo's best action; *Pio ↗* opens the decision in the Pio page. 1–9 answer, Space goes on. The next hand is dealt
     while the last one is reviewed. One to four tables at once: keys go to the table in focus, which moves by itself to the
-    one waiting the longest (Tab or a click to choose). PioSOLVER holds one save at a time, so every request goes through one
+    one waiting the longest (Tab or a click to choose). Each table shows its own solution: in place of the felt (S to switch back), or under
+    the table when its cell is tall enough (two tables); one table alone has it on the right. PioSOLVER holds one save at a time, so every request goes through one
     queue (`solverQueue.ts`: what a table waits for first, then the save already loaded), and what follows each possible
     answer is read while the hero thinks. Any decision played can be tagged (T, before or after answering); *Tagged spots*
     lists them by tag with the last grade, and trains on them from that very decision, with the same hand or another of

@@ -98,15 +98,15 @@ const QUICK_END = "[&_.trn-pot-win]:![animation-duration:200ms] [&_.trn-muck]:![
 const QUICK_DEAL = "[&_.trn-deal-hole]:![animation-duration:100ms] [&_.trn-deal-hole]:![animation-delay:0ms]";
 const QUICK_BOARD = "[&_.trn-deal]:![animation-duration:100ms] [&_.trn-deal]:![animation-delay:0ms]";
 
-/** A table's size before it is scaled to its cell. */
-const PANE = { width: 800, height: 580 };
+/** A table's size before it is scaled to its cell, and with its solution under it in a tall cell. */
+const PANE = { width: 800, height: 580, tall: 1010 };
 
 /** What a session deals: hands from the start of saves, or from tagged spots. */
 export type Deck = { files: string[] } | { spots: TaggedSpot[]; hand: HandChoice };
 
 /**
- * A session on a group: one to four tables, and the solution of the table in
- * focus on the right. The focus goes by itself to the table that has waited the
+ * A session on a group: one table with its solution on the right, or two to four
+ * that each show their own in their cell. The focus goes by itself to the table that has waited the
  * longest, once the one in focus needs nothing more.
  */
 export function Drill({
@@ -239,32 +239,35 @@ export function Drill({
             />
           ))}
         </main>
-        <aside ref={setSide} className="flex w-[25rem] shrink-0 flex-col border-l border-line" />
+        {n === 1 && <aside ref={setSide} className="flex w-[25rem] shrink-0 flex-col border-l border-line" />}
       </div>
     </div>
   );
 }
 
-/** How much the table must shrink to fit its cell. */
-function useFit(): [(el: HTMLElement | null) => void, number] {
+/** How much the table must shrink to fit its cell, and whether the cell is tall enough for the solution under it. */
+function useFit(many: boolean): [(el: HTMLElement | null) => void, { zoom: number; tall: boolean }] {
   const [el, setEl] = useState<HTMLElement | null>(null);
-  const [zoom, setZoom] = useState(1);
+  const [fitted, setFitted] = useState({ zoom: 1, tall: false });
   useEffect(() => {
     if (!el) return;
     const fit = () => {
       const { width, height } = el.getBoundingClientRect();
       // Hidden (another page is shown): keep the size.
-      if (width && height) setZoom(Math.min(1, width / PANE.width, height / PANE.height));
+      if (!width || !height) return;
+      const tall = many && height >= width;
+      const zoom = Math.min(1, width / PANE.width, height / (tall ? PANE.tall : PANE.height));
+      setFitted((cur) => (cur.zoom === zoom && cur.tall === tall ? cur : { zoom, tall }));
     };
     fit();
     const o = new ResizeObserver(fit);
     o.observe(el);
     return () => o.disconnect();
-  }, [el]);
-  return [setEl, zoom];
+  }, [el, many]);
+  return [setEl, fitted];
 }
 
-/** One table: its hands, one after the other. In focus, it takes the keys and fills the side panel. */
+/** One table: its hands, one after the other. In focus, it takes the keys. */
 function Table({
   index: at,
   many,
@@ -301,7 +304,7 @@ function Table({
   record: (file: string, t: Tally) => void;
   onOpenPio: OpenPio;
 }) {
-  const [fitRef, zoom] = useFit();
+  const [fitRef, { zoom, tall }] = useFit(many);
   const changeSpots = useSpots()[1];
   const changeRef = useRef(changeSpots);
   useEffect(() => {
@@ -313,6 +316,8 @@ function Table({
   const [error, setError] = useState<string | null>(null);
   /** The decision looked at in the panel (null: the last one). */
   const [picked, setPicked] = useState<number | null>(null);
+  /** The solution in place of the table, or not, once chosen (null: by default). */
+  const [flipped, setFlipped] = useState<boolean | null>(null);
   const opts = useMemo(() => ({ oneStreet: group.oneStreet }), [group.oneStreet]);
 
   const alive = useRef(true);
@@ -414,6 +419,7 @@ function Table({
   const deal = useCallback(() => {
     setError(null);
     setPicked(null);
+    setFlipped(null);
     setView("loading");
     prepare();
     const p = upcoming.current!;
@@ -436,6 +442,7 @@ function Table({
     (h: PioHand) => {
       setError(null);
       setPicked(null);
+      setFlipped(null);
       setView("loading");
       const p = (rest.current ??= goAhead(h, true));
       p.ticket.urgent = true;
@@ -492,6 +499,11 @@ function Table({
     else if (view === "over") deal();
   }, [error, view, hand, finishReplay, goOn, deal]);
 
+  // Several tables: the solution takes the place of the felt after an answer, or
+  // after the hand when results show at its end.
+  const canFlip = many && !tall && !error && (view === "feedback" || view === "over");
+  const flip = canFlip && (flipped ?? (view === "feedback" || group.feedback !== "each"));
+
   useEffect(() => {
     if (!active || !focused) return;
     const onKey = (e: KeyboardEvent) => {
@@ -504,11 +516,14 @@ function Table({
       } else if (e.key === " " || e.key === "Enter" || e.key === "ArrowRight") {
         e.preventDefault();
         if (!e.repeat) proceed();
+      } else if (canFlip && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        setFlipped(!flip);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [active, focused, guard, view, choose, proceed]);
+  }, [active, focused, guard, view, choose, proceed, canFlip, flip]);
 
   const needsHero = !!error || view === "deciding" || view === "feedback" || view === "over";
   useEffect(() => onWait(at, needsHero), [at, needsHero, onWait]);
@@ -541,6 +556,40 @@ function Table({
   const ended = !!hand?.end && (over || !!frame?.end);
   const villain = ended && (hand.end!.reason === "showdown" || hand.end!.reason === "allin") ? hand.villainCombo : null;
 
+  const goLabel = !error && (view === "feedback" ? "Continue" : over ? "Next hand" : null);
+  const tags = hand && shown && <TagBar key={shown.nodeId} spot={spotOf(hand, shown)} active={active && focused} />;
+  const review = (
+    <>
+      {hand && <HandLine hand={frame ? { ...hand, state: frame.state } : hand} />}
+      {steps.length > 1 && (
+        <div className="flex flex-wrap gap-1">
+          {steps.map((d, i) => (
+            <button
+              key={i}
+              type="button"
+              onClick={() => setPicked(i)}
+              aria-pressed={i === index}
+              title={d.scored ? GRADE_LABELS[d.scored.grade] : "This decision"}
+              className={cx("rounded-md border px-2 py-0.5 text-xs", i === index ? "border-accent font-semibold" : "border-line text-muted hover:text-foreground")}
+            >
+              <span className={cx("mr-1.5 inline-block size-2 rounded-full", d.scored ? GRADE_STYLES[d.scored.grade] : "bg-foreground/40")} />
+              {STREET_LABELS[d.state.street]}
+            </button>
+          ))}
+        </div>
+      )}
+      {!many && tags}
+    </>
+  );
+  const solution =
+    hand && shown?.scored ? (
+      <Solution hand={hand} d={shown} wide={many} onOpenPio={onOpenPio}>
+        {review}
+      </Solution>
+    ) : (
+      <div className="space-y-3">{review}</div>
+    );
+
   return (
     <div
       ref={fitRef}
@@ -553,19 +602,46 @@ function Table({
       title={many && !focused ? "Click or Tab" : undefined}
     >
       <div style={{ width: PANE.width, zoom }} className="shrink-0 px-4">
-          {hand && scene && (
-            <>
-              <div className="mx-auto mb-2 flex w-full max-w-3xl items-center justify-between text-xs text-muted">
-                <span className="truncate" title={hand.table.file}>
-                  {baseName(hand.table.file)}
-                </span>
-                <span className="shrink-0">
-                  {hand.heroSeat} vs {hand.villainSeat}
-                </span>
-              </div>
+        {hand && scene && (
+          <>
+            <div className={cx("mx-auto mb-2 flex w-full max-w-3xl items-center gap-3 text-xs text-muted", many ? "h-7" : "justify-between")}>
+              <span className="truncate" title={hand.table.file}>
+                {baseName(hand.table.file)}
+              </span>
+              {many && (
+                <div className="min-w-0 flex-1 overflow-x-auto [scrollbar-width:none] [&>div]:flex-nowrap [&_button]:shrink-0 [&_input]:order-first [&_input]:shrink-0">
+                  {tags}
+                </div>
+              )}
+              <span className="shrink-0">
+                {hand.heroSeat} vs {hand.villainSeat}
+              </span>
+              {canFlip && (
+                <button
+                  type="button"
+                  onClick={() => setFlipped(!flip)}
+                  title={`${flip ? "Show the table" : "Show the solution"} (S)`}
+                  className="shrink-0 rounded-md border border-line px-2 py-1 hover:border-accent hover:text-foreground"
+                >
+                  {flip ? "Table" : "Solution"}
+                </button>
+              )}
+              {many && goLabel && (
+                <button type="button" onClick={proceed} title="Space" className="shrink-0 rounded-md bg-accent px-3 py-1 font-medium text-white">
+                  {goLabel}
+                </button>
+              )}
+            </div>
+            <div className="relative">
               <div
                 onClick={frame ? finishReplay : undefined}
-                className={cx(QUICK_DEAL, QUICK_END, hand.decisions.length === 0 && scene.board.length === hand.startState.board.length && QUICK_BOARD)}
+                className={cx(
+                  // Kept under the solution, so that nothing moves.
+                  flip && "invisible",
+                  QUICK_DEAL,
+                  QUICK_END,
+                  hand.decisions.length === 0 && scene.board.length === hand.startState.board.length && QUICK_BOARD,
+                )}
               >
                 <PokerTable
                   scene={scene}
@@ -579,60 +655,41 @@ function Table({
                   winner={ended && terminal?.kind === "fold" ? terminal.winner : null}
                 />
               </div>
-            </>
-          )}
-          <div className="mx-auto mt-5 h-[5.25rem] w-full max-w-3xl">
-            {error ? (
-              <div className="flex items-center gap-3 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm">
-                <span className="min-w-0 flex-1">{error}</span>
-                <button type="button" onClick={proceed} className="rounded-md border border-line px-2 py-0.5 text-xs hover:bg-inset">
-                  Retry
-                </button>
-              </div>
-            ) : frame && replay ? (
-              <ReplayBar frame={frame} index={replay.i} count={replay.frames.length} onSkip={finishReplay} />
-            ) : asked && scene ? (
-              <ActionRow decision={asked} scene={scene} answered={view === "feedback"} onChoose={choose} />
-            ) : over && hand ? (
-              <EndBanner hand={hand} />
-            ) : (
-              <p className="py-4 text-center text-xs text-muted">{hand ? "Solver…" : "Loading the save…"}</p>
-            )}
-          </div>
-      </div>
-      {focused &&
-        side &&
-        createPortal(
-          <>
-          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
-            {hand && <HandLine hand={frame ? { ...hand, state: frame.state } : hand} />}
-            {steps.length > 1 && (
-              <div className="flex flex-wrap gap-1">
-                {steps.map((d, i) => (
-                  <button
-                    key={i}
-                    type="button"
-                    onClick={() => setPicked(i)}
-                    aria-pressed={i === index}
-                    title={d.scored ? GRADE_LABELS[d.scored.grade] : "This decision"}
-                    className={cx("rounded-md border px-2 py-0.5 text-xs", i === index ? "border-accent font-semibold" : "border-line text-muted hover:text-foreground")}
-                  >
-                    <span className={cx("mr-1.5 inline-block size-2 rounded-full", d.scored ? GRADE_STYLES[d.scored.grade] : "bg-foreground/40")} />
-                    {STREET_LABELS[d.state.street]}
-                  </button>
-                ))}
-              </div>
-            )}
-            {hand && shown && <TagBar key={shown.nodeId} spot={spotOf(hand, shown)} active={active} />}
-            {hand && shown?.scored && <Solution hand={hand} d={shown} onOpenPio={onOpenPio} />}
-          </div>
-          {(view === "feedback" || over) && !error && (
-            <div className="border-t border-line p-3">
-              <button type="button" onClick={proceed} title="Space" className="w-full rounded-lg bg-accent py-2 text-sm font-medium text-white">
-                {over ? "Next hand" : "Continue"}
+              {flip && <div className="absolute inset-0">{solution}</div>}
+            </div>
+          </>
+        )}
+        <div className="mx-auto mt-5 h-[5.25rem] w-full max-w-3xl">
+          {error ? (
+            <div className="flex items-center gap-3 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm">
+              <span className="min-w-0 flex-1">{error}</span>
+              <button type="button" onClick={proceed} className="rounded-md border border-line px-2 py-0.5 text-xs hover:bg-inset">
+                Retry
               </button>
             </div>
+          ) : frame && replay ? (
+            <ReplayBar frame={frame} index={replay.i} count={replay.frames.length} onSkip={finishReplay} />
+          ) : asked && scene ? (
+            <ActionRow decision={asked} scene={scene} answered={view === "feedback"} onChoose={choose} />
+          ) : over && hand ? (
+            <EndBanner hand={hand} />
+          ) : (
+            <p className="py-4 text-center text-xs text-muted">{hand ? "Solver…" : "Loading the save…"}</p>
           )}
+        </div>
+        {many && tall && <div className="mt-3 h-[25rem]">{solution}</div>}
+      </div>
+      {side &&
+        createPortal(
+          <>
+            <div className="min-h-0 flex-1 overflow-y-auto p-3">{solution}</div>
+            {goLabel && (
+              <div className="border-t border-line p-3">
+                <button type="button" onClick={proceed} title="Space" className="w-full rounded-lg bg-accent py-2 text-sm font-medium text-white">
+                  {goLabel}
+                </button>
+              </div>
+            )}
           </>,
           side,
         )}
@@ -648,8 +705,23 @@ function Figure({ label, value, title }: { label: string; value: string; title?:
   );
 }
 
-/** What the solver does with hero's combo at a decision answered, and with the whole range. */
-function Solution({ hand, d, onOpenPio }: { hand: PioHand; d: Ask; onOpenPio: OpenPio }) {
+/**
+ * What the solver does with hero's combo at a decision answered, and with the
+ * whole range. `wide`: the grid on the left, as high as its box.
+ */
+function Solution({
+  hand,
+  d,
+  wide,
+  onOpenPio,
+  children,
+}: {
+  hand: PioHand;
+  d: Ask;
+  wide: boolean;
+  onOpenPio: OpenPio;
+  children: React.ReactNode;
+}) {
   const [hover, setHover] = useState<number | null>(null);
   const weights = useMemo(() => {
     const w = pioWeights(d.data, hand.table.handOrder, d.state.board);
@@ -664,7 +736,7 @@ function Solution({ hand, d, onOpenPio }: { hand: PioHand; d: Ask; onOpenPio: Op
   const freqs = normalize(d.vector) ?? [];
   const lost = evLoss(d);
   const cls = heroHand(hand);
-  return (
+  const numbers = (
     <div className="space-y-2.5">
       <div className="flex items-center gap-2 text-sm">
         <span className={cx("rounded px-1.5 py-0.5 text-xs font-semibold", GRADE_STYLES[scored.grade])}>{GRADE_LABELS[scored.grade]}</span>
@@ -706,9 +778,25 @@ function Solution({ hand, d, onOpenPio }: { hand: PioHand; d: Ask; onOpenPio: Op
           ))}
         </tbody>
       </table>
-      <div className="[&_.aspect-square]:text-[10px]">
-        <StrategyGrid actions={d.actions} weights={weights} dead={new Set(d.state.board)} hovered={cls} isolate={hover} />
+    </div>
+  );
+  const grid = <StrategyGrid actions={d.actions} weights={weights} dead={new Set(d.state.board)} hovered={cls} isolate={hover} />;
+  if (wide) {
+    return (
+      <div className="flex h-full gap-4">
+        <div className="aspect-square h-full shrink-0 [&_.aspect-square]:text-[12px]">{grid}</div>
+        <div className="min-w-0 flex-1 space-y-3 overflow-y-auto">
+          {children}
+          {numbers}
+        </div>
       </div>
+    );
+  }
+  return (
+    <div className="space-y-3">
+      {children}
+      {numbers}
+      <div className="[&_.aspect-square]:text-[10px]">{grid}</div>
     </div>
   );
 }
