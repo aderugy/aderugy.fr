@@ -43,6 +43,19 @@ const SHOTS = {
   "trainer-over": { page: "trainer&result=hand_end", clicks: [/Train$/], until: { button: /^Next hand$/, keys: ["2", "Space"] } },
   "trainer-tables": { page: "trainer&tables=4", clicks: [/Train$/], keys: ["Space", "3", "Space", "1"] },
   "trainer-2-tables": { page: "trainer&tables=2", clicks: [/Train$/], keys: ["Space", "2"] },
+  "trainer-tags": { page: "trainer", clicks: [/Train$/], keys: ["Space", "t", "l", "e", "a", "k", "Enter", "2", "t", "r", "e", "v", "Enter"] },
+  "trainer-spots": {
+    page: "trainer",
+    clicks: [/Train$/],
+    keys: ["Space", "t", "l", "e", "a", "k", "Enter", "2", "Space", "t", "r", "e", "v", "Enter", "3", "Space", "Space", "t", "l", "e", "a", "k", "Enter", "1"],
+    thens: [/^End$/, /^Tagged spots/],
+  },
+  "trainer-spots-play": {
+    page: "trainer",
+    clicks: [/Train$/],
+    keys: ["Space", "t", "l", "e", "a", "k", "Enter", "1"],
+    thens: [/^End$/, /^Tagged spots/, /Train 1$/],
+  },
   "trainer-pio": { page: "trainer", clicks: [/Train$/], keys: ["Space", "2"], then: /^Pio ↗$/ },
   spread: { page: "pio", popup: "Spread" },
   ranges: { page: "ranges" },
@@ -126,8 +139,8 @@ try {
       await page.keyboard.press(shot.until.keys[i % shot.until.keys.length]);
       await page.waitForTimeout(250);
     }
-    if (shot.then) {
-      await page.getByRole("button", { name: shot.then }).first().click();
+    for (const name of shot.thens ?? (shot.then ? [shot.then] : [])) {
+      await page.getByRole("button", { name }).first().click();
       await settle(page);
     }
     let target = page;

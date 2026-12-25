@@ -222,6 +222,8 @@ export type Source = {
 export type Ask = Decision & {
   data: PioDecision;
   options: PioAction[];
+  /** Pot when the street's betting started. */
+  street: PioPot;
   /** EV of each action for hero's combo, bb. */
   evs: (number | null)[];
 };
@@ -367,6 +369,7 @@ async function advance(src: Source, h: PioHand, node: PioNode, opts: PlayOptions
         scored: null,
         data: d,
         options,
+        street: h.table.street,
         evs: d.children.map((c, i) => {
           if (c.last === "f") return 0;
           const v = d.stats?.childEv[i]?.[at];
@@ -415,6 +418,46 @@ export async function startHand(src: Source, file: string, side: HeroSide, opts:
     table,
   };
   return advance(src, h, tree.first, opts);
+}
+
+/** A decision to deal again: a tagged spot. */
+export type Spot = { file: string; nodeId: string; combo: string; hero: PioPlayer; state: HandState; street: PioPot; stack: number };
+
+/**
+ * A hand starting at a spot, hero to act there with the same combo or, with
+ * `anyHand`, one of his range at that node; the villain has one of his.
+ */
+export async function startSpot(src: Source, spot: Spot, opts: PlayOptions & { anyHand?: boolean } = {}): Promise<PioHand> {
+  const rand = opts.rand ?? Math.random;
+  const handOrder = await src.handOrder();
+  const d = await src.decision(spot.file, spot.nodeId);
+  if (d.player !== spot.hero) throw new Error(`${baseName(spot.file)}: the save has changed since this spot was tagged`);
+  const own = handOrder.findIndex((h) => normalizeCombo(h) === spot.combo);
+  const heroRange = opts.anyHand ? d.range : handOrder.map((_, i) => (i === own ? 1 : 0));
+  const villainRange = d.villainRange ?? [];
+  const [oop, ip] = spot.hero === "OOP" ? [heroRange, villainRange] : [villainRange, heroRange];
+  const index = dealBoth(oop, ip, handOrder, d.node.board, rand);
+  if (!index) throw new Error(`${baseName(spot.file)}: no hand can be dealt at this spot`);
+  const { seats } = seatsOf(spot.file);
+  const combo = (p: PioPlayer) => normalizeCombo(handOrder[index[p]]);
+  const table: Table = { file: spot.file, hero: spot.hero, seats, stack: spot.stack, handOrder, index, street: spot.street };
+  const h: PioHand = {
+    id: crypto.randomUUID(),
+    spotId: spot.file,
+    entryId: spot.nodeId,
+    heroSeat: seats[spot.hero],
+    villainSeat: seats[opponent(spot.hero)],
+    combo: combo(spot.hero),
+    villainCombo: combo(opponent(spot.hero)),
+    state: spot.state,
+    startState: spot.state,
+    steps: [],
+    decisions: [],
+    pending: null,
+    end: null,
+    table,
+  };
+  return advance({ ...src, decision: async (f, id) => (id === spot.nodeId ? d : src.decision(f, id)) }, h, d.node, opts);
 }
 
 /** Hero's answer, graded: nothing else moves yet (see `playOn`). */

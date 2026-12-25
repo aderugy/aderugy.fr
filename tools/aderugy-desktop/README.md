@@ -64,7 +64,10 @@ The poker desktop app for Windows, and the local bridge between aderugy.fr and P
     while the last one is reviewed. One to four tables at once: keys go to the table in focus, which moves by itself to the
     one waiting the longest (Tab or a click to choose). PioSOLVER holds one save at a time, so every request goes through one
     queue (`solverQueue.ts`: what a table waits for first, then the save already loaded), and what follows each possible
-    answer is read while the hero thinks. Groups and results stay on this computer (localStorage).
+    answer is read while the hero thinks. Any decision played can be tagged (T, before or after answering); *Tagged spots*
+    lists them by tag with the last grade, and trains on them from that very decision, with the same hand or another of
+    the range (`trainerTags.ts`, `pages/TrainerTags.tsx`). The deal and the end of a hand are quicker than on the site
+    (`quick` in `TrainerDrill.tsx`); the actions keep their pace. Groups, results and tags stay on this computer (localStorage).
   - **Converter**: range text between PioSOLVER (`AA,AKs:0.8`) and Flopzilla (`AA,[80.0000]AKs,AcQc[/80.0000]`, as it exports): two boxes, type
     or paste in either and the other follows; the range on the grid underneath (`rangeFormat.ts`). Hands, ranges and
     combos are written the same in both; Pio gets plain hands (99-66 → 99,88,77,66).
