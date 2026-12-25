@@ -644,6 +644,12 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   await new Promise((r) => setTimeout(r, 60));
   try {
     if (path === "/app/spots" || path.startsWith("/app/spots/")) return await spotsRoute(path, init);
+    if (path.startsWith("/app/packs/")) {
+      const b = JSON.parse(String(init!.body)) as { data: string };
+      // For the shots: the phone's page plays what was sent.
+      Object.assign(window, { sentPack: b });
+      return json({ id: path.split("/")[3], updated_at: new Date().toISOString(), bytes: b.data.length });
+    }
     switch (path) {
       case "/api/status":
         return json(status);

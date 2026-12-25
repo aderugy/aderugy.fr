@@ -4,6 +4,7 @@ import { RANKS } from "@/lib/solver/cards";
 import type { PioDecision, PioNode, PioPlayer, PioTree } from "@/lib/solver/pio";
 import { framesAfter } from "@/lib/trainer/replay";
 import { noteAnswer, parseSpots, spotOf, tagCounts, toggleTag } from "./trainerTags";
+import { decodePack, encodePack, makePack, playPacked, startPacked } from "@/lib/trainer/pack";
 import { sceneFromState } from "@/lib/trainer/scene";
 import { addMember, addToStats, answerTally, covered, dealBoth, evLoss, expand, fileBag, grade, handTally, NO_STATS, parseGroups, playOn, rollMiss, startHand, startSpot, stopsHand, type PioHand, type Source, type Streets } from "./pioTrainer";
 
@@ -277,4 +278,50 @@ test("only an action the solver doesn't play stops the hand; one against the rol
   const mixed = await answers(0.5, 0);
   assert.ok(mixed.every((h) => !stopsHand(h.decisions[0])));
   assert.deepEqual([...new Set(mixed.map(rollMiss))].sort(), [-1, 0]);
+});
+
+test("a packed hand plays like on its save, without the solver", async () => {
+  const strategy = (n: PioNode, k: number) => (n.pot.oop !== n.pot.ip ? [0.7, 0.3][k] : [0.25, 0.75][k]);
+  for (const streets of ["turn", "one"] as const) {
+    const pack = await makePack(source({ strategy }), [FILE, "SRP BB vs BTN/Kh7d2c.cfr"], { hero: "both", streets, count: 40, rand: rng(5) });
+    assert.equal(pack.hands.length, 40);
+    assert.deepEqual([0, 1].map((s) => pack.hands.filter((h) => h.s === s).length), [20, 20]);
+    const back = await decodePack(await encodePack(pack));
+    assert.deepEqual(back, pack);
+    asked.length = 0;
+    const rand = rng(8);
+    const seen = new Set<string>();
+    for (const p of back.hands) {
+      let h = await startPacked(back, p);
+      while (h.pending) {
+        // The save's own node: same pot, same board, same strategy and EVs.
+        const real = nodeAt(h.pending.nodeId);
+        assert.deepEqual([h.pending.data.node.pot, h.pending.data.node.board, h.pending.data.node.player], [real.pot, real.board, real.player]);
+        assert.deepEqual(h.pending.data.children.map((c) => [c.pot, c.player]), kids(real).map((t) => nodeAt(`${real.id}:${t}`)).map((c) => [c.pot, c.player]));
+        assert.deepEqual(h.pending.evs, kids(real).map((t, k) => (t === "f" ? 0 : 2 * (k + 1))));
+        assert.ok(h.pending.vector.every((x, k) => Math.abs(x - 100 * strategy(real, k)) < 1e-6));
+        h = await playPacked(back, p, grade(h, Math.floor(rand() * h.pending.actions.length)));
+      }
+      seen.add(`${h.state.board.length} ${h.end!.reason}`);
+      assert.ok(h.state.board.length <= (streets === "turn" ? 4 : 3));
+      assert.ok(h.combo && h.villainCombo && !h.state.board.some((c) => (h.combo! + h.villainCombo!).includes(c)));
+      if (h.end!.reason !== "end_of_street") assert.ok(framesAfter(h, h.decisions.length - 1).at(-1)!.end);
+    }
+    assert.ok(seen.has(streets === "turn" ? "4 end_of_street" : "3 end_of_street"), [...seen].join());
+    assert.ok(![...seen].some((s) => /off_range|no_runout|end_of_solution/.test(s)), [...seen].join());
+    assert.equal(asked.length, 0);
+  }
+  // Nothing is kept after an action the solver doesn't take.
+  const pack = await makePack(source({ strategy: (n, k) => (n.pot.oop !== n.pot.ip ? 1 - k : k) }), [FILE], { hero: "OOP", streets: "turn", count: 5, rand: rng(1) });
+  for (const { n } of pack.hands) assert.ok(n && "a" in n && n.n[0] === null && n.n[1] !== null);
+});
+
+test("a pack leaves out the saves it can't read, and stops when told to", async () => {
+  const src = source();
+  const bad = { ...src, tree: async (f: string) => (f === "x" ? Promise.reject(new Error("gone")) : src.tree(f)) };
+  const skipped: string[] = [];
+  const pack = await makePack(bad, ["x", FILE], { hero: "OOP", streets: "turn", count: 10, rand: rng(2), onSkip: (f) => skipped.push(f) });
+  assert.deepEqual([skipped, pack.hands.length, pack.saves.length], [["x"], 10, 1]);
+  const stop = new AbortController();
+  await assert.rejects(makePack(src, [FILE], { hero: "OOP", streets: "turn", count: 10, signal: stop.signal, onHand: (n) => n === 3 && stop.abort() }));
 });

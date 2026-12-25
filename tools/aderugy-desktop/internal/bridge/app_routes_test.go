@@ -196,6 +196,29 @@ func TestAppSpotsChecks(t *testing.T) {
 	}
 }
 
+// Trainer packs: checked before anything goes out, like the spots.
+func TestAppPacksChecks(t *testing.T) {
+	a := newWindowApp(t)
+	const id = "9a000000-0000-4000-8000-000000000001"
+	for _, c := range []struct {
+		id, body string
+		code     int
+		err      string
+	}{
+		{id, `{"name":"a","hands":200,"data":"H4sIAAAA"}`, 401, "signed_out"},
+		{"nope", `{"name":"a","hands":200,"data":"H4sIAAAA"}`, 400, "bad_id"},
+		{id, `{"name":"a","hands":0,"data":"H4sIAAAA"}`, 400, "bad_data"},
+		{id, `{"name":"a","hands":200,"data":"{}"}`, 400, "bad_data"},
+		{id, `not json`, 400, "bad_data"},
+		{id, `{"name":"a","hands":200,"data":"` + strings.Repeat("x", maxPackBytes+5000) + `"}`, 413, "too_large"},
+	} {
+		code, body := appDo(t, a, "PUT", "/app/packs/"+c.id, c.body)
+		if code != c.code || body["error"] != c.err {
+			t.Errorf("%s: %d %v, want %d %s", c.id, code, body, c.code, c.err)
+		}
+	}
+}
+
 func TestCustomPalettes(t *testing.T) {
 	good := map[string]any{"id": "cabc1", "label": " Mine ", "ramp": []any{"#111111", "#222222", "#333333", "#444444"}, "passive": "#00ff00", "fold": "#0000ff"}
 	bad := map[string]any{"id": "cabc2", "label": "Bad", "ramp": []any{"#111111", "#222222", "#333333"}, "passive": "#00ff00", "fold": "#0000ff"}

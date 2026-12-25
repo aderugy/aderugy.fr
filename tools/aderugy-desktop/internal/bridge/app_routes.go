@@ -36,6 +36,7 @@ import (
 //	POST /app/equity        all-in equities of hands / ranges, 2–10 players (equity.go)
 //	POST /app/replay/take   the hands a link asked to replay, once (replay.go)
 //	     /app/spots…        spot studies saved on the account (spots.go)
+//	PUT  /app/packs/{id}    trainer hands sent to the account, for the phone (packs.go)
 func (a *App) AppHandler() http.Handler {
 	mux := http.NewServeMux()
 	a.apiRoutes(mux)
@@ -54,6 +55,7 @@ func (a *App) AppHandler() http.Handler {
 	mux.HandleFunc("POST /app/equity", a.appEquity)
 	mux.HandleFunc("POST /app/replay/take", a.takeReplay)
 	a.spotRoutes(mux)
+	mux.HandleFunc("PUT /app/packs/{id}", a.appSavePack)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t0 := time.Now()
 		sw := &statusWriter{ResponseWriter: w, status: 200}

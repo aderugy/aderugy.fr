@@ -1,19 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { StrategyGrid } from "@/components/poker/StrategyGrid";
-import { BoardCards } from "@/components/poker/trainer/Cards";
+import { AnswerNumbers } from "@/components/poker/trainer/AnswerNumbers";
 import { GRADE_STYLES } from "@/components/poker/trainer/grades";
-import { ActionRow, BandBar, EndBanner, fmt, HandLine, ReplayBar } from "@/components/poker/trainer/parts";
+import { ActionRow, EndBanner, HandLine, ReplayBar } from "@/components/poker/trainer/parts";
 import { PokerTable } from "@/components/poker/trainer/PokerTable";
-import { comboCards } from "@/lib/solver/cards";
+import { quick, QUICK_BOARD, QUICK_DEAL, QUICK_END } from "@/components/poker/trainer/quick";
 import { CHIPS_PER_BB } from "@/lib/solver/csvImport";
 import { desktopApp } from "@/lib/solver/desktopApp";
-import { totalPot } from "@/lib/solver/gameState";
 import { pioWeights } from "@/lib/solver/pio";
 import { STREET_LABELS } from "@/lib/solver/types";
 import { framesAfter, type Frame } from "@/lib/trainer/replay";
 import { sceneFromState } from "@/lib/trainer/scene";
-import { normalize } from "@/lib/trainer/score";
 import { GRADE_LABELS } from "@/lib/trainer/types";
 import {
   accuracy,
@@ -22,7 +20,6 @@ import {
   type Ask,
   avgLoss,
   baseName,
-  evLoss,
   fileBag,
   grade,
   type Group,
@@ -48,7 +45,7 @@ import { type HandChoice, TagBar, useSpots } from "./TrainerTags";
 
 export const statsKey = (id: string) => `aderugy-desktop.trainer.stats:${id}`;
 
-const SOURCE: Source = {
+export const SOURCE: Source = {
   tree: desktopApp.tree,
   node: desktopApp.node,
   // Rivers a no_rivers save lacks are re-solved on the fly.
@@ -83,26 +80,8 @@ const TRIES = 5;
 /** Keys are ignored this long after the focus moved by itself: they were meant for the table before. */
 const GUARD_MS = 250;
 
-/** Dealing a hand and showing how it ended tell nothing of its play: these frames go fast. */
-const AROUND_MS = 120;
-
 /** How long a finished hand with nothing to say stays before the next one. */
 const NEXT_MS = 700;
-
-/** The frames of a hand, its deal, its end and the last bets going in the pot cut short. */
-function quick(frames: Frame[]): Frame[] {
-  const over = frames[frames.length - 1]?.end;
-  return frames.map((f, i) => {
-    const deal = i === 0 && !f.bubble && f.caption.startsWith("New hand");
-    const last = f.end || (over && i >= frames.length - 3 && (f.sweep || !f.bubble) && f.dealt.length === 0);
-    return deal || last ? { ...f, ms: Math.min(f.ms, AROUND_MS) } : f;
-  });
-}
-
-/** The same for the table's own animations. */
-const QUICK_END = "[&_.trn-pot-win]:![animation-duration:200ms] [&_.trn-muck]:![animation-duration:120ms] [&_.trn-flip]:![animation-delay:0ms] [&_.trn-flip]:![animation-duration:120ms]";
-const QUICK_DEAL = "[&_.trn-deal-hole]:![animation-duration:100ms] [&_.trn-deal-hole]:![animation-delay:0ms]";
-const QUICK_BOARD = "[&_.trn-deal]:![animation-duration:100ms] [&_.trn-deal]:![animation-delay:0ms]";
 
 /** A table's size before it is scaled to its cell, and with its solution under it in a tall cell. */
 const PANE = { width: 800, height: 580, tall: 1010 };
@@ -746,54 +725,19 @@ function Solution({
     const scale = (r: Record<string, number[]>) => Object.fromEntries(Object.entries(r).map(([h, v]) => [h, v.map((x) => x * k)]));
     return { hands: scale(w.hands), combos: scale(w.combos) };
   }, [d, hand.table.handOrder]);
-  const scored = d.scored;
-  if (!scored) return null;
-  const freqs = normalize(d.vector) ?? [];
-  const lost = evLoss(d);
+  if (!d.scored) return null;
   const cls = heroHand(hand);
   const numbers = (
-    <div className="space-y-2.5">
-      <div className="flex items-center gap-2 text-sm">
-        <span className={cx("rounded px-1.5 py-0.5 text-xs font-semibold", GRADE_STYLES[scored.grade])}>{GRADE_LABELS[scored.grade]}</span>
-        {hand.combo && <BoardCards cards={[...comboCards(hand.combo)]} size="xs" />}
-        {lost != null && (
-          <span className="tabular-nums text-muted" title={`Against the best action · pot ${fmt(totalPot(d.state))} bb`}>
-            {lost < 0.005 ? "no EV lost" : `−${lost.toFixed(2)} bb`}
-          </span>
-        )}
-        <button
-          type="button"
-          onClick={() => onOpenPio(hand.table.file, d.nodeId, cls)}
-          title="Study this decision in the Pio page"
-          className="ml-auto rounded-md border border-line px-2 py-0.5 text-xs text-muted hover:border-accent hover:text-foreground"
-        >
-          Pio ↗
-        </button>
-      </div>
-      <BandBar vector={d.vector} colors={d.actions.map((a) => a.color)} labels={d.actions.map((a) => a.label)} rng={d.rng} />
-      <table className="w-full text-xs tabular-nums">
-        <thead className="text-muted">
-          <tr>
-            <th />
-            <th className="text-right font-normal">Freq</th>
-            <th className="text-right font-normal">EV (bb)</th>
-          </tr>
-        </thead>
-        <tbody onPointerLeave={() => setHover(null)}>
-          {d.actions.map((a, i) => (
-            <tr key={a.id} onPointerEnter={() => setHover(i)} className={i === scored.expectedIndex ? "font-semibold" : ""}>
-              <td className="py-0.5">
-                <span className="mr-1.5 inline-block size-2.5 rounded-sm align-middle" style={{ backgroundColor: a.color }} />
-                {a.label}
-                {i === d.chosenIndex && <span className={cx("ml-1.5 font-normal", i === scored.expectedIndex ? "text-emerald-600" : "text-red-500")}>you</span>}
-              </td>
-              <td className="text-right">{fmt(Math.round((freqs[i] ?? 0) * 10) / 10)}%</td>
-              <td className="text-right">{loss(d.evs[i])}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+    <AnswerNumbers hand={hand} d={d} onHover={setHover}>
+      <button
+        type="button"
+        onClick={() => onOpenPio(hand.table.file, d.nodeId, cls)}
+        title="Study this decision in the Pio page"
+        className="ml-auto rounded-md border border-line px-2 py-0.5 text-xs text-muted hover:border-accent hover:text-foreground"
+      >
+        Pio ↗
+      </button>
+    </AnswerNumbers>
   );
   const grid = <StrategyGrid actions={d.actions} weights={weights} dead={new Set(d.state.board)} hovered={cls} isolate={hover} />;
   if (wide) {

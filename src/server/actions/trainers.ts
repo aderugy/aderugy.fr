@@ -550,3 +550,16 @@ export async function endSession(sessionId: string): Promise<ActionResult> {
     return fail(e);
   }
 }
+
+/** Deletes hands sent by aderugy-desktop; sending the group again brings new ones. */
+export async function deletePack(id: string): Promise<ActionResult> {
+  try {
+    const { supabase, user } = await requireUser();
+    const { error } = await supabase.from("poker_trainer_packs").delete().eq("user_id", user.id).eq("id", id);
+    if (error) throw new Error(error.message);
+    refresh();
+    return { ok: true };
+  } catch (e) {
+    return fail(e);
+  }
+}

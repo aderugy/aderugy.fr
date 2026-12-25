@@ -220,3 +220,29 @@ export async function getSessionReview(trainerId: string, sessionId: string) {
     hands: (h.data ?? []) as TrainerHand[],
   };
 }
+
+/* ----------------------------------------------------------------- packs */
+
+/** Hands dealt ahead by aderugy-desktop (`lib/trainer/pack`), without their data: the browser reads it, once. */
+export type PackMeta = { id: string; name: string; hands: number; bytes: number; updated_at: string };
+
+const PACK_SELECT = "id, name, hands, bytes, updated_at";
+
+export async function listPacks(): Promise<PackMeta[]> {
+  const { supabase, user } = await userClient();
+  const { data, error } = await supabase
+    .from("poker_trainer_packs")
+    .select(PACK_SELECT)
+    .eq("user_id", user.id)
+    .order("updated_at", { ascending: false });
+  if (error) throw error;
+  return (data ?? []) as PackMeta[];
+}
+
+export async function getPack(id: string): Promise<PackMeta | null> {
+  if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) return null;
+  const { supabase, user } = await userClient();
+  const { data, error } = await supabase.from("poker_trainer_packs").select(PACK_SELECT).eq("user_id", user.id).eq("id", id).maybeSingle();
+  if (error) throw error;
+  return data as PackMeta | null;
+}
