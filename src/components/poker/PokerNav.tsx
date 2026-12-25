@@ -3,10 +3,11 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
-const LINKS = [
+/** `wide`: computer only, left out of the nav on a phone (the page still opens from its address). */
+const LINKS: { href: string; label: string; wide?: boolean }[] = [
   { href: "/poker/live", label: "Live" },
-  { href: "/poker/hud", label: "HUD" },
-  { href: "/poker/replayer", label: "Replayer" },
+  { href: "/poker/hud", label: "HUD", wide: true },
+  { href: "/poker/replayer", label: "Replayer", wide: true },
   { href: "/poker/spots", label: "Solver notes" },
   { href: "/poker/trainers", label: "Trainers" },
   { href: "/poker", label: "Calculator" },
@@ -29,6 +30,7 @@ export function PokerNav() {
             href={l.href}
             className={[
               "shrink-0 text-sm",
+              l.wide ? "max-sm:hidden" : "",
               active ? "font-semibold tracking-tight" : "text-muted hover:text-foreground",
             ].join(" ")}
           >

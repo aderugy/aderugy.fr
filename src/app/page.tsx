@@ -9,6 +9,8 @@ type Tool = {
   description: string;
   /** A second door straight into the part used most. */
   shortcut?: { href: string; label: string };
+  /** Computer only: not listed on a phone. */
+  wide?: boolean;
 };
 
 const groups: { title: string; tools: Tool[] }[] = [
@@ -63,6 +65,7 @@ const groups: { title: string; tools: Tool[] }[] = [
         href: "/poker/hud",
         name: "HUD",
         description: "PokerTracker 4 stats of the players at the table, with their notes.",
+        wide: true,
       },
       {
         href: "/poker/spots",
@@ -105,7 +108,7 @@ export default function Home() {
                 <li
                   key={t.href}
                   // An odd last tile spans both columns rather than leave a grey hole.
-                  className={`relative bg-surface ${g.title === "Poker" && g.tools.length % 2 && i === g.tools.length - 1 ? "sm:col-span-2" : ""}`}
+                  className={`relative bg-surface ${t.wide ? "max-sm:hidden" : ""} ${g.title === "Poker" && g.tools.length % 2 && i === g.tools.length - 1 ? "sm:col-span-2" : ""}`}
                 >
                   <Link href={t.href} className="group flex items-start gap-3 px-4 py-3 transition-colors hover:bg-background/60">
                     <span className="min-w-0 flex-1">
