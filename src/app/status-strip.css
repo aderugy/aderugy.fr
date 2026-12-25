@@ -1,0 +1,23 @@
+/* iOS 26+ blurs the top of an installed web app, past the status bar and over
+   the page's header, unless a fixed element at the top edge gives WebKit a
+   solid colour for the status bar. This one (root layout) does it for every
+   page. WebKit reads the computed background-color, so the box can paint
+   nothing (clipped to its absent text); it has to be over 10px tall, nearly
+   full width, visible and topmost, but not clickable.
+   Rules: https://github.com/rexdotsh/ios-pwa-top-blur
+   Not in globals.css: the desktop app shares that file, and does not need this. */
+.status-strip {
+  position: fixed;
+  inset: 0 0 auto;
+  height: 11px;
+  z-index: 2147483647;
+  pointer-events: none;
+  background-color: var(--background);
+  -webkit-background-clip: text;
+  background-clip: text;
+}
+@media print {
+  .status-strip {
+    display: none;
+  }
+}

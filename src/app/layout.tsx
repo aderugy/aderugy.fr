@@ -5,6 +5,7 @@ import { ServiceWorker } from "@/components/ServiceWorker";
 import { LaunchHome } from "@/components/LaunchHome";
 import { THEME_SCRIPT } from "@/lib/theme";
 import "./globals.css";
+import "./status-strip.css";
 
 export const metadata: Metadata = {
   title: "aderugy.fr",
