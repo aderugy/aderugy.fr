@@ -41,8 +41,9 @@ const SHOTS = {
   "trainer-hand": { page: "trainer", clicks: [/Train$/], keys: ["Space"] },
   "trainer-result": { page: "trainer", clicks: [/Train$/], keys: ["Space", "2"] },
   "trainer-over": { page: "trainer&result=hand_end", clicks: [/Train$/], until: { button: /^Next hand$/, keys: ["2", "Space"] } },
-  "trainer-tables": { page: "trainer&tables=4", clicks: [/Train$/], keys: ["Space", "3", "Space", "1"] },
+  "trainer-tables": { page: "trainer&tables=4", clicks: [/Train$/], keys: ["Space", "3", "Tab", "1", "Tab"] },
   "trainer-2-tables": { page: "trainer&tables=2", clicks: [/Train$/], keys: ["Space", "2"] },
+  "trainer-tables-over": { page: "trainer&tables=4&result=hand_end", clicks: [/Train$/], until: { button: /^Next hand$/, keys: ["2", "Space"] } },
   "trainer-tags": { page: "trainer", clicks: [/Train$/], keys: ["Space", "t", "l", "e", "a", "k", "Enter", "2", "t", "r", "e", "v", "Enter"] },
   "trainer-spots": {
     page: "trainer",
