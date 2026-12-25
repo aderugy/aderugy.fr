@@ -35,11 +35,14 @@ import {
   playOn,
   type Source,
   startHand,
+  startSpot,
   type Tally,
 } from "../pioTrainer";
 import { SolverQueue, type Ticket } from "../solverQueue";
+import { noteAnswer, spotOf, type TaggedSpot } from "../trainerTags";
 import { cx, typing, useLocal } from "./pioShared";
 import { errText } from "./pio/common";
+import { type HandChoice, TagBar, useSpots } from "./TrainerTags";
 
 export const statsKey = (id: string) => `aderugy-desktop.trainer.stats:${id}`;
 
@@ -69,14 +72,37 @@ type Replay = { frames: Frame[]; i: number; then: () => void };
 /** A hand's next part, asked before it is needed. */
 type Ahead = { ticket: Ticket; hand: Promise<PioHand> };
 
+type Draw = { file: string; start: (src: Source) => Promise<PioHand> };
+
 /** Saves tried in a row before giving up on dealing a hand. */
 const TRIES = 5;
 
 /** Keys are ignored this long after the focus moved by itself: they were meant for the table before. */
 const GUARD_MS = 250;
 
+/** Dealing a hand and showing how it ended tell nothing of its play: these frames go fast. */
+const AROUND_MS = 120;
+
+/** The frames of a hand, its deal, its end and the last bets going in the pot cut short. */
+function quick(frames: Frame[]): Frame[] {
+  const over = frames[frames.length - 1]?.end;
+  return frames.map((f, i) => {
+    const deal = i === 0 && !f.bubble && f.caption.startsWith("New hand");
+    const last = f.end || (over && i >= frames.length - 3 && (f.sweep || !f.bubble) && f.dealt.length === 0);
+    return deal || last ? { ...f, ms: Math.min(f.ms, AROUND_MS) } : f;
+  });
+}
+
+/** The same for the table's own animations. */
+const QUICK_END = "[&_.trn-pot-win]:![animation-duration:200ms] [&_.trn-muck]:![animation-duration:120ms] [&_.trn-flip]:![animation-delay:0ms] [&_.trn-flip]:![animation-duration:120ms]";
+const QUICK_DEAL = "[&_.trn-deal-hole]:![animation-duration:100ms] [&_.trn-deal-hole]:![animation-delay:0ms]";
+const QUICK_BOARD = "[&_.trn-deal]:![animation-duration:100ms] [&_.trn-deal]:![animation-delay:0ms]";
+
 /** A table's size before it is scaled to its cell. */
 const PANE = { width: 800, height: 580 };
+
+/** What a session deals: hands from the start of saves, or from tagged spots. */
+export type Deck = { files: string[] } | { spots: TaggedSpot[]; hand: HandChoice };
 
 /**
  * A session on a group: one to four tables, and the solution of the table in
@@ -86,14 +112,14 @@ const PANE = { width: 800, height: 580 };
 export function Drill({
   active,
   group,
-  files,
+  deck,
   notice,
   onEnd,
   onOpenPio,
 }: {
   active: boolean;
   group: Group;
-  files: string[];
+  deck: Deck;
   notice: string | null;
   onEnd: () => void;
   onOpenPio: OpenPio;
@@ -101,7 +127,23 @@ export function Drill({
   const [stats, setStats] = useLocal(statsKey(group.id), NO_STATS, parseStats);
   const statsRef = useRef(stats);
   const [session] = useState(() => ({ id: crypto.randomUUID(), at: new Date().toISOString() }));
-  const [nextFile] = useState(() => fileBag(files));
+  const [size] = useState(() => ("files" in deck ? deck.files.length : deck.spots.length));
+  /** Something to deal next: its save's name, and how. */
+  const [draw] = useState(() => {
+    if ("files" in deck) {
+      const next = fileBag(deck.files);
+      return (): Draw | null => {
+        const file = next();
+        return file === null ? null : { file, start: (src) => startHand(src, file, group.hero, { oneStreet: group.oneStreet }) };
+      };
+    }
+    const byId = new Map(deck.spots.map((s) => [s.id, s]));
+    const next = fileBag([...byId.keys()]);
+    return (): Draw | null => {
+      const s = byId.get(next() ?? "");
+      return s ? { file: s.file, start: (src) => startSpot(src, s, { anyHand: deck.hand === "range", oneStreet: group.oneStreet }) } : null;
+    };
+  });
   const [queue] = useState(() => new SolverQueue(SOURCE));
   const [skipped, setSkipped] = useState<string | null>(notice);
   const [side, setSide] = useState<HTMLElement | null>(null);
@@ -185,8 +227,8 @@ export function Drill({
               waiting={waiting.includes(i)}
               guard={guard}
               group={group}
-              tries={Math.min(TRIES, files.length)}
-              nextFile={nextFile}
+              tries={Math.min(TRIES, size)}
+              draw={draw}
               queue={queue}
               side={side}
               onFocus={focusOn}
@@ -232,7 +274,7 @@ function Table({
   guard,
   group,
   tries,
-  nextFile,
+  draw,
   queue,
   side,
   onFocus,
@@ -250,7 +292,7 @@ function Table({
   guard: { current: number };
   group: Group;
   tries: number;
-  nextFile: () => string | null;
+  draw: () => Draw | null;
   queue: SolverQueue;
   side: HTMLElement | null;
   onFocus: (i: number, byItself: boolean) => void;
@@ -260,6 +302,11 @@ function Table({
   onOpenPio: OpenPio;
 }) {
   const [fitRef, zoom] = useFit();
+  const changeSpots = useSpots()[1];
+  const changeRef = useRef(changeSpots);
+  useEffect(() => {
+    changeRef.current = changeSpots;
+  });
   const [hand, setHand] = useState<PioHand | null>(null);
   const [view, setView] = useState<View>("loading");
   const [replay, setReplay] = useState<Replay | null>(null);
@@ -282,20 +329,20 @@ function Table({
   const dealOne = useCallback(async (source: Source): Promise<PioHand> => {
     let why: unknown = null;
     for (let i = 0; i < tries; i++) {
-      const file = nextFile();
-      if (!file) break;
+      const next = draw();
+      if (!next) break;
       try {
-        return await startHand(source, file, group.hero, opts);
+        return await next.start(source);
       } catch (e) {
         why = e;
         // A solver that is off or busy fails for every save: say it at once.
         const code = (e as { code?: string }).code;
         if (code && !["not_found", "not_cfr", "forbidden_path", "solver_error"].includes(code)) throw e;
-        if (alive.current) onSkip(`${baseName(file)}: ${errText(e)}`);
+        if (alive.current) onSkip(`${baseName(next.file)}: ${errText(e)}`);
       }
     }
     throw why ?? new Error("No save to play");
-  }, [tries, nextFile, group.hero, opts, onSkip]);
+  }, [tries, draw, onSkip]);
 
   const prepare = useCallback(() => {
     if (upcoming.current) return;
@@ -359,7 +406,7 @@ function Table({
       } else if (h.pending) {
         branches.current = h.pending.actions.map((_, i) => goAhead(grade(h, i), false));
       }
-      play(framesAfter(h, from), () => setView(h.end ? "over" : "deciding"));
+      play(quick(framesAfter(h, from)), () => setView(h.end ? "over" : "deciding"));
     },
     [play, prepare, record, goAhead],
   );
@@ -429,6 +476,7 @@ function Table({
       branches.current = [];
       const h = grade(hand, i);
       record(h.table.file, answerTally(h.decisions[h.decisions.length - 1]));
+      changeRef.current((cur) => noteAnswer(cur, spotOf(h, h.decisions[h.decisions.length - 1])));
       setHand(h);
       rest.current = ahead ?? goAhead(h, false);
       if (group.feedback === "each") setView("feedback");
@@ -484,8 +532,11 @@ function Table({
   const over = view === "over";
   // The solution shows after the answer, or once the hand is over: never before.
   const solved = !!hand && (group.feedback === "each" ? hand.decisions.length > 0 : over);
-  const index = hand ? Math.min(picked ?? hand.decisions.length - 1, hand.decisions.length - 1) : -1;
-  const shown = solved ? hand?.decisions[index] : undefined;
+  // The decision hero is on comes last: no solution yet, only its tags.
+  const pending = view === "deciding" ? (hand?.pending ?? null) : null;
+  const steps: Ask[] = hand ? [...(solved ? hand.decisions : []), ...(pending ? [pending] : [])] : [];
+  const index = Math.min(picked ?? steps.length - 1, steps.length - 1);
+  const shown: Ask | undefined = steps[index];
   const terminal = frame ? frame.state.terminal : over ? hand?.state.terminal : null;
   const ended = !!hand?.end && (over || !!frame?.end);
   const villain = ended && (hand.end!.reason === "showdown" || hand.end!.reason === "allin") ? hand.villainCombo : null;
@@ -512,7 +563,10 @@ function Table({
                   {hand.heroSeat} vs {hand.villainSeat}
                 </span>
               </div>
-              <div onClick={frame ? finishReplay : undefined}>
+              <div
+                onClick={frame ? finishReplay : undefined}
+                className={cx(QUICK_DEAL, QUICK_END, hand.decisions.length === 0 && scene.board.length === hand.startState.board.length && QUICK_BOARD)}
+              >
                 <PokerTable
                   scene={scene}
                   combo={hand.combo}
@@ -552,24 +606,25 @@ function Table({
           <>
           <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
             {hand && <HandLine hand={frame ? { ...hand, state: frame.state } : hand} />}
-            {hand && solved && hand.decisions.length > 1 && (
+            {steps.length > 1 && (
               <div className="flex flex-wrap gap-1">
-                {hand.decisions.map((d, i) => (
+                {steps.map((d, i) => (
                   <button
                     key={i}
                     type="button"
                     onClick={() => setPicked(i)}
                     aria-pressed={i === index}
-                    title={d.scored ? GRADE_LABELS[d.scored.grade] : ""}
+                    title={d.scored ? GRADE_LABELS[d.scored.grade] : "This decision"}
                     className={cx("rounded-md border px-2 py-0.5 text-xs", i === index ? "border-accent font-semibold" : "border-line text-muted hover:text-foreground")}
                   >
-                    <span className={cx("mr-1.5 inline-block size-2 rounded-full", d.scored && GRADE_STYLES[d.scored.grade])} />
+                    <span className={cx("mr-1.5 inline-block size-2 rounded-full", d.scored ? GRADE_STYLES[d.scored.grade] : "bg-foreground/40")} />
                     {STREET_LABELS[d.state.street]}
                   </button>
                 ))}
               </div>
             )}
-            {hand && shown && <Solution hand={hand} d={shown} onOpenPio={onOpenPio} />}
+            {hand && shown && <TagBar key={shown.nodeId} spot={spotOf(hand, shown)} active={active} />}
+            {hand && shown?.scored && <Solution hand={hand} d={shown} onOpenPio={onOpenPio} />}
           </div>
           {(view === "feedback" || over) && !error && (
             <div className="border-t border-line p-3">

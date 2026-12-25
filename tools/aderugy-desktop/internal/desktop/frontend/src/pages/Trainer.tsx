@@ -22,7 +22,8 @@ import {
 } from "../pioTrainer";
 import { cx, useLocal } from "./pioShared";
 import { errText, SearchIcon } from "./pio/common";
-import { Drill, loss, type OpenPio, pct, statsKey } from "./TrainerDrill";
+import { type Deck, Drill, loss, type OpenPio, pct, statsKey } from "./TrainerDrill";
+import { SpotsView, useSpots } from "./TrainerTags";
 
 const GROUPS_KEY = "aderugy-desktop.trainer.groups";
 const CURRENT_KEY = "aderugy-desktop.trainer.group";
@@ -37,12 +38,15 @@ const DIR_KEY = "aderugy-desktop.trainer.dir";
 export function TrainerPage({ active, onOpenPio }: { active: boolean; onOpenPio: OpenPio }) {
   const [groups, setGroups] = useLocal<Group[]>(GROUPS_KEY, [], parseGroups);
   const [currentId, setCurrentId] = useState<string | null>(() => load(CURRENT_KEY, null));
-  const [drill, setDrill] = useState<{ group: Group; files: string[]; notice: string | null } | null>(null);
+  const [drill, setDrill] = useState<{ group: Group; deck: Deck; notice: string | null } | null>(null);
+  const [tagged, setTagged] = useState(false);
+  const [spots] = useSpots();
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const group = groups.find((g) => g.id === currentId) ?? groups[0] ?? null;
 
   const select = (id: string) => {
+    setTagged(false);
     setCurrentId(id);
     store(CURRENT_KEY, id);
     setError(null);
@@ -70,7 +74,7 @@ export function TrainerPage({ active, onOpenPio }: { active: boolean; onOpenPio:
     try {
       const { files, missing } = await expand(g.members, desktopApp.files);
       if (files.length === 0) setError(missing.length ? `Folder not found: ${missing.join(", ")}` : "No save in this group");
-      else setDrill({ group: g, files, notice: missing.length ? `Folder not found: ${missing.join(", ")}` : null });
+      else setDrill({ group: g, deck: { files }, notice: missing.length ? `Folder not found: ${missing.join(", ")}` : null });
     } catch (e) {
       setError(errText(e));
     } finally {
@@ -92,13 +96,26 @@ export function TrainerPage({ active, onOpenPio }: { active: boolean; onOpenPio:
         <ul className="min-h-0 flex-1 overflow-y-auto p-1.5">
           {groups.map((g) => (
             <li key={g.id}>
-              <GroupRow group={g} current={g === group} onClick={() => select(g.id)} />
+              <GroupRow group={g} current={g === group && !tagged} onClick={() => select(g.id)} />
             </li>
           ))}
         </ul>
+        <div className="border-t border-line p-1.5">
+          <button
+            type="button"
+            onClick={() => setTagged(true)}
+            aria-current={tagged}
+            className={cx("flex w-full items-center rounded-md px-2 py-1.5 text-left text-sm", tagged ? "bg-accent/15 font-medium" : "hover:bg-inset")}
+          >
+            <span className="flex-1">Tagged spots</span>
+            <span className="text-xs font-normal tabular-nums text-muted">{spots.length || ""}</span>
+          </button>
+        </div>
       </aside>
       <main className="min-h-0 min-w-0 flex-1">
-        {group ? (
+        {tagged ? (
+          <SpotsView onOpenPio={onOpenPio} onTrain={(list, hand) => setDrill({ group: { ...newGroup("Tagged spots"), id: "tagged" }, deck: { spots: list, hand }, notice: null })} />
+        ) : group ? (
           <GroupView
             key={group.id}
             group={group}

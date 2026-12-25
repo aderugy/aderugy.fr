@@ -3,8 +3,9 @@ import { test } from "node:test";
 import { RANKS } from "@/lib/solver/cards";
 import type { PioDecision, PioNode, PioPlayer, PioTree } from "@/lib/solver/pio";
 import { framesAfter } from "@/lib/trainer/replay";
+import { noteAnswer, parseSpots, spotOf, tagCounts, toggleTag } from "./trainerTags";
 import { sceneFromState } from "@/lib/trainer/scene";
-import { addMember, addToStats, answerTally, covered, dealBoth, evLoss, expand, fileBag, grade, handTally, NO_STATS, parseGroups, playOn, startHand, type PioHand, type Source } from "./pioTrainer";
+import { addMember, addToStats, answerTally, covered, dealBoth, evLoss, expand, fileBag, grade, handTally, NO_STATS, parseGroups, playOn, startHand, startSpot, type PioHand, type Source } from "./pioTrainer";
 
 const CARDS = [...RANKS].reverse().flatMap((r) => ["c", "d", "h", "s"].map((s) => r + s));
 const ORDER = CARDS.flatMap((a, i) => CARDS.slice(0, i).map((b) => a + b));
@@ -83,6 +84,7 @@ const source = (over: { oop?: number[]; ip?: number[]; strategy?: (n: PioNode, k
       player: node.player!,
       strategy: ks.map((_, k) => vec(() => over.strategy?.(node, k) ?? 1 / ks.length)),
       range: vec(() => over.range?.(node) ?? 1),
+      villainRange: vec(() => 1),
       stats: { childEv: ks.map((_, k) => vec(() => 20 * (k + 1))) },
       ms: 1,
     } as unknown as PioDecision;
@@ -212,4 +214,42 @@ test("the bag goes through every save before repeating, never twice in a row", (
   const one = fileBag(["a"]);
   assert.deepEqual([one(), one()], ["a", "a"]);
   assert.equal(fileBag([])(), null);
+});
+
+test("a tagged spot is dealt again where it was, with its hand or another of the range", async () => {
+  const src = source();
+  let h: PioHand;
+  // A decision after the flop, so that the street's pot matters.
+  let seed = 1;
+  do {
+    const rand = rng(seed++);
+    h = await startHand(src, FILE, "OOP", { rand });
+    if (h.pending) h = await playOn(src, grade(h, 0), { rand });
+  } while (!h.pending || h.state.board.length !== 4);
+  const spot = JSON.parse(JSON.stringify(spotOf(h, h.pending)));
+  const same = await startSpot(src, spot, { rand: rng(2) });
+  assert.equal(same.combo, h.combo);
+  assert.equal(same.pending!.nodeId, h.pending.nodeId);
+  assert.deepEqual(same.state, h.state);
+  assert.deepEqual(same.pending!.actions.map((a) => a.label), h.pending.actions.map((a) => a.label));
+  const any = new Set<string | null>();
+  for (let i = 0; i < 5; i++) any.add((await startSpot(src, spot, { rand: rng(i + 20), anyHand: true })).combo);
+  assert.ok(any.size > 1);
+  await assert.rejects(startSpot(src, { ...spot, hero: "IP" }), /changed/);
+});
+
+test("tags: on, off, one spelling, and the last answer kept", async () => {
+  const h = await startHand(source(), FILE, "OOP", { rand: rng(3) });
+  const spot = spotOf(h, h.pending!);
+  let s = toggleTag([], spot, " Leak ");
+  s = toggleTag(s, { ...spot, id: "other" }, "leak");
+  s = toggleTag(s, spot, "3bet  pot");
+  assert.deepEqual(tagCounts(s), [{ tag: "Leak", count: 2 }, { tag: "3bet pot", count: 1 }]);
+  const g = grade(h, 0);
+  s = noteAnswer(s, spotOf(g, g.decisions[0]));
+  assert.equal(s.find((x) => x.id === spot.id)!.loss, 2);
+  assert.deepEqual(parseSpots(JSON.parse(JSON.stringify(s))), s);
+  s = toggleTag(toggleTag(s, spot, "leak"), spot, "3bet pot");
+  assert.deepEqual(s.map((x) => x.id), ["other"]);
+  assert.equal(toggleTag(s, spot, "  "), s);
 });
