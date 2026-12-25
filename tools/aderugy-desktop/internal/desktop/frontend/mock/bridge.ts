@@ -634,6 +634,26 @@ async function spotsRoute(path: string, init?: RequestInit): Promise<Response> {
   return r ? json(r) : json({ error: "not_found", message: "No such spot" }, 404);
 }
 
+// A trainer group's saves on the phone (/app/trees), in memory.
+type TreeRow = { id: string; group: string; group_name: string; file: string; board: string; turns: string; stamp: string; bytes: number; updated_at: string };
+const TREES: TreeRow[] = [];
+function treesRoute(path: string, init?: RequestInit): Response {
+  const [group, id] = path.split("/").slice(3);
+  const method = init?.method ?? "GET";
+  const mine = TREES.filter((t) => t.group === group);
+  if (method === "PUT") {
+    const { name, data, ...b } = JSON.parse(String(init!.body)) as { name: string; data: string; file: string; board: string; turns: string; stamp: string };
+    const old = mine.find((t) => t.file === b.file);
+    const row = { ...b, id: old?.id ?? crypto.randomUUID(), group, group_name: name, bytes: data.length, updated_at: new Date().toISOString() };
+    if (old) TREES.splice(TREES.indexOf(old), 1);
+    TREES.push(row);
+    return json(row);
+  }
+  if (method === "PATCH") for (const t of mine) t.group_name = (JSON.parse(String(init!.body)) as { name: string }).name;
+  if (method === "DELETE") TREES.splice(TREES.findIndex((t) => t.id === id), 1);
+  return json(method === "GET" ? mine : { ok: true });
+}
+
 const realFetch = window.fetch.bind(window);
 window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   const raw = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
@@ -644,12 +664,7 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   await new Promise((r) => setTimeout(r, 60));
   try {
     if (path === "/app/spots" || path.startsWith("/app/spots/")) return await spotsRoute(path, init);
-    if (path.startsWith("/app/packs/")) {
-      const b = JSON.parse(String(init!.body)) as { data: string };
-      // For the shots: the phone's page plays what was sent.
-      Object.assign(window, { sentPack: b });
-      return json({ id: path.split("/")[3], updated_at: new Date().toISOString(), bytes: b.data.length });
-    }
+    if (path.startsWith("/app/trees/")) return treesRoute(path, init);
     switch (path) {
       case "/api/status":
         return json(status);
@@ -675,6 +690,7 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
           root: nodeJson(file, "r"),
           first: nodeJson(file, "r:0"),
           effectiveStack: STACK,
+          modified: Date.parse(now),
           info: {},
           infoBoardMatches: true,
           ranges: { oop: s.ranges.OOP, ip: s.ranges.IP },

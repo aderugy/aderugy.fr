@@ -4,9 +4,9 @@ import { RANKS } from "@/lib/solver/cards";
 import type { PioDecision, PioNode, PioPlayer, PioTree } from "@/lib/solver/pio";
 import { framesAfter } from "@/lib/trainer/replay";
 import { noteAnswer, parseSpots, spotOf, tagCounts, toggleTag } from "./trainerTags";
-import { decodePack, encodePack, makePack, playPacked, startPacked } from "@/lib/trainer/pack";
+import { decodeTree, encodeTree, exportTree, inSteps, treeSource } from "@/lib/trainer/savedTree";
 import { sceneFromState } from "@/lib/trainer/scene";
-import { addMember, addToStats, answerTally, covered, dealBoth, evLoss, expand, fileBag, grade, handTally, NO_STATS, parseGroups, playOn, rollMiss, startHand, startSpot, stopsHand, type PioHand, type Source, type Streets } from "./pioTrainer";
+import { addMember, addToStats, answerTally, boardOf, covered, dealBoth, evLoss, expand, fileBag, grade, handTally, NO_STATS, parseGroups, playOn, rollMiss, startHand, startSpot, stopsHand, turnsOf, type PioHand, type Source, type Streets } from "./pioTrainer";
 
 const CARDS = [...RANKS].reverse().flatMap((r) => ["c", "d", "h", "s"].map((s) => r + s));
 const ORDER = CARDS.flatMap((a, i) => CARDS.slice(0, i).map((b) => a + b));
@@ -280,48 +280,100 @@ test("only an action the solver doesn't play stops the hand; one against the rol
   assert.deepEqual([...new Set(mixed.map(rollMiss))].sort(), [-1, 0]);
 });
 
-test("a packed hand plays like on its save, without the solver", async () => {
-  const strategy = (n: PioNode, k: number) => (n.pot.oop !== n.pot.ip ? [0.7, 0.3][k] : [0.25, 0.75][k]);
-  for (const streets of ["turn", "one"] as const) {
-    const pack = await makePack(source({ strategy }), [FILE, "SRP BB vs BTN/Kh7d2c.cfr"], { hero: "both", streets, count: 40, rand: rng(5) });
-    assert.equal(pack.hands.length, 40);
-    assert.deepEqual([0, 1].map((s) => pack.hands.filter((h) => h.s === s).length), [20, 20]);
-    const back = await decodePack(await encodePack(pack));
-    assert.deepEqual(back, pack);
-    asked.length = 0;
-    const rand = rng(8);
-    const seen = new Set<string>();
-    for (const p of back.hands) {
-      let h = await startPacked(back, p);
-      while (h.pending) {
-        // The save's own node: same pot, same board, same strategy and EVs.
-        const real = nodeAt(h.pending.nodeId);
-        assert.deepEqual([h.pending.data.node.pot, h.pending.data.node.board, h.pending.data.node.player], [real.pot, real.board, real.player]);
-        assert.deepEqual(h.pending.data.children.map((c) => [c.pot, c.player]), kids(real).map((t) => nodeAt(`${real.id}:${t}`)).map((c) => [c.pot, c.player]));
-        assert.deepEqual(h.pending.evs, kids(real).map((t, k) => (t === "f" ? 0 : 2 * (k + 1))));
-        assert.ok(h.pending.vector.every((x, k) => Math.abs(x - 100 * strategy(real, k)) < 1e-6));
-        h = await playPacked(back, p, grade(h, Math.floor(rand() * h.pending.actions.length)));
-      }
-      seen.add(`${h.state.board.length} ${h.end!.reason}`);
-      assert.ok(h.state.board.length <= (streets === "turn" ? 4 : 3));
-      assert.ok(h.combo && h.villainCombo && !h.state.board.some((c) => (h.combo! + h.villainCombo!).includes(c)));
-      if (h.end!.reason !== "end_of_street") assert.ok(framesAfter(h, h.decisions.length - 1).at(-1)!.end);
+const HERO = ["OOP", "IP"] as const;
+
+test("a saved tree plays like its save, without the solver", async () => {
+  // Uneven on purpose: every hand has its own frequencies, some never act.
+  const strategy = (n: PioNode, k: number, h: number) => {
+    const x = (h * 7 + n.id.length * 3) % 11 < 2 ? 0 : ((h * 13 + n.id.length * 5) % 50) / 50;
+    return k === 0 ? x : 1 - x;
+  };
+  const src = source();
+  const uneven: Source = { ...src, decision: async (f, id) => {
+    const d = await src.decision(f, id);
+    return { ...d, strategy: d.children.map((_, k) => ORDER.map((_, h) => strategy(d.node, k, h))) };
+  } };
+  const turns = ["As", "7h", "3d", "Kh"];
+  const progress: number[] = [];
+  const made = await exportTree(uneven, FILE, { turns, onProgress: (x) => progress.push(x) });
+  // A card of the board isn't a turn.
+  assert.deepEqual(made.header.turns, ["As", "7h", "3d"]);
+  assert.ok(progress.every((x, i) => i === 0 || x >= progress[i - 1]) && progress.at(-1) === 1);
+  const back = await decodeTree(await encodeTree(made));
+  assert.deepEqual(back.header, made.header);
+  for (const [id, c] of made.columns) assert.deepEqual(back.columns.get(id)!.freq, c.freq, id);
+  assert.equal(back.columns.size, made.columns.size);
+
+  asked.length = 0;
+  const rand = rng(8);
+  const dealt = new Set<string>();
+  const ends = new Set<string>();
+  for (let g = 0; g < 300; g++) {
+    const hero = HERO[g % 2];
+    const one = treeSource(back, hero);
+    let h = await startHand(one, FILE, hero, { streets: "turn", rand });
+    while (h.pending) {
+      const real = nodeAt(h.pending.nodeId);
+      const at = ORDER.findIndex((x) => x === h.combo || x === h.combo!.slice(2) + h.combo!.slice(0, 2));
+      assert.deepEqual([h.pending.data.node.pot, h.pending.data.node.board, h.pending.data.node.player], [real.pot, real.board, real.player]);
+      assert.deepEqual(h.pending.data.children.map((c) => [c.id, c.pot, c.player]), kids(real).map((t) => nodeAt(`${real.id}:${t}`)).map((c) => [c.id, c.pot, c.player]));
+      h.pending.vector.forEach((x, k) => assert.ok(Math.abs(x - 100 * strategy(real, k, at)) <= 1, `${real.id} ${h.combo} ${x}`));
+      const pot = (real.pot.oop + real.pot.ip + real.pot.start) / 10;
+      h.pending.evs.forEach((x, k) => assert.ok(Math.abs(x! - (kids(real)[k] === "f" ? 0 : 2 * (k + 1))) <= 0.005 * pot + 1e-9));
+      h = await playOn(one, grade(h, Math.floor(rand() * h.pending.actions.length)), { streets: "turn", rand });
     }
-    assert.ok(seen.has(streets === "turn" ? "4 end_of_street" : "3 end_of_street"), [...seen].join());
-    assert.ok(![...seen].some((s) => /off_range|no_runout|end_of_solution/.test(s)), [...seen].join());
-    assert.equal(asked.length, 0);
+    if (h.state.board.length > 3) dealt.add(h.state.board[3]);
+    ends.add(h.end!.reason);
+    assert.ok(h.state.board.length <= 4 && !h.state.board.some((c) => (h.combo! + h.villainCombo!).includes(c)));
   }
-  // Nothing is kept after an action the solver doesn't take.
-  const pack = await makePack(source({ strategy: (n, k) => (n.pot.oop !== n.pot.ip ? 1 - k : k) }), [FILE], { hero: "OOP", streets: "turn", count: 5, rand: rng(1) });
-  for (const { n } of pack.hands) assert.ok(n && "a" in n && n.n[0] === null && n.n[1] !== null);
+  assert.deepEqual([...dealt].sort(), ["3d", "7h", "As"]);
+  assert.ok(ends.has("end_of_street") && ends.has("fold"), [...ends].join());
+  assert.equal(asked.length, 0);
 });
 
-test("a pack leaves out the saves it can't read, and stops when told to", async () => {
+test("a saved tree leaves out what follows a rare action, not the action", async () => {
+  // One hand bets, half the time: less than once in 1,000 hands.
+  const rare = 5;
   const src = source();
-  const bad = { ...src, tree: async (f: string) => (f === "x" ? Promise.reject(new Error("gone")) : src.tree(f)) };
-  const skipped: string[] = [];
-  const pack = await makePack(bad, ["x", FILE], { hero: "OOP", streets: "turn", count: 10, rand: rng(2), onSkip: (f) => skipped.push(f) });
-  assert.deepEqual([skipped, pack.hands.length, pack.saves.length], [["x"], 10, 1]);
+  const tree: Source = { ...src, decision: async (f, id) => {
+    const d = await src.decision(f, id);
+    if (id !== "r:0") return d;
+    return { ...d, strategy: [ORDER.map((_, h) => (h === rare ? 0.5 : 0)), ORDER.map((_, h) => (h === rare ? 0.5 : 1))] };
+  } };
+  const t = await exportTree(tree, FILE, { turns: ["As"] });
+  const ids = [...t.columns.keys()];
+  assert.ok(ids.includes("r:0:c") && !ids.some((x) => x.startsWith("r:0:b")), ids.slice(0, 5).join());
+  const as = async (hero: PioPlayer) => (await treeSource(t, hero).decision(FILE, "r:0")).strategy[0].filter((x) => x! > 0).length;
+  // Hero is told it is played; the villain never does it.
+  assert.deepEqual([await as("OOP"), await as("IP")], [1, 0]);
+  const oop = treeSource(t, "OOP");
+  const h = await startHand(oop, FILE, "OOP", { streets: "turn", rand: rng(1) });
+  const bet = await playOn(oop, grade(h, 0), { streets: "turn", rand: rng(2) });
+  assert.equal(bet.end!.reason, "end_of_solution");
+});
+
+test("without a turn a saved tree is its flop; exporting stops when told to", async () => {
+  const t = await exportTree(source(), FILE, { turns: [] });
+  assert.ok([...t.columns.keys()].every((id) => nodeAt(id).board.length === 3));
+  const one = treeSource(await decodeTree(await encodeTree(t)), "IP");
+  let h = await startHand(one, FILE, "IP", { streets: "one", rand: rng(3) });
+  for (let i = 0; h.pending && i < 5; i++) h = await playOn(one, grade(h, 1), { streets: "one", rand: rng(4) });
+  assert.ok(["end_of_street", "fold", "showdown", "allin"].includes(h.end!.reason), h.end!.reason);
   const stop = new AbortController();
-  await assert.rejects(makePack(src, [FILE], { hero: "OOP", streets: "turn", count: 10, signal: stop.signal, onHand: (n) => n === 3 && stop.abort() }));
+  await assert.rejects(exportTree(source(), FILE, { turns: ["As", "3d"], signal: stop.signal, onProgress: () => stop.abort() }));
+  await assert.rejects(decodeTree(btoa("nope")));
+});
+
+test("frequencies are cut in steps that add up", () => {
+  for (const f of [[1 / 3, 1 / 3, 1 / 3], [0.005, 0.99, 0.005], [0, 0, 0], [0.5004, 0.4996]]) assert.equal(inSteps(f).reduce((a, b) => a + b, 0), 50);
+  assert.deepEqual(inSteps([0.02, 0.98]), [1, 49]);
+});
+
+test("a board is read in the save's name; a board's own turns win over the group's", () => {
+  assert.deepEqual(["SRP/Kh7d2c.cfr", "Ah Kd 5s.cfr", "BB vs BTN Qs9h4d v2.cfr", "x/Ts9s8h2c.cfr"].map(boardOf), [["Kh", "7d", "2c"], ["Ah", "Kd", "5s"], ["Qs", "9h", "4d"], ["Ts", "9s", "8h", "2c"]]);
+  assert.deepEqual(["Notes.cfr", "Kh7d.cfr", "KhKh2c.cfr"].map(boardOf), [[], [], []]);
+  const [g] = parseGroups([{ id: "a", name: "A", turns: ["2h", "As", "As", "zz"], ownTurns: { "Kh7d2c.cfr": ["3d"], "8s5s4s.cfr": [] } }]);
+  assert.deepEqual(g.turns, ["As", "2h"]);
+  assert.deepEqual([turnsOf(g, "Kh7d2c.cfr"), turnsOf(g, "8s5s4s.cfr"), turnsOf(g, "As8d3c.cfr")], [["3d"], [], ["2h"]]);
+  assert.deepEqual(parseGroups([{ id: "a", name: "A" }])[0].turns, []);
 });

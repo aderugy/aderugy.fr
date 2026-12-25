@@ -1,14 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { StrategyGrid } from "@/components/poker/StrategyGrid";
 import { AnswerNumbers } from "@/components/poker/trainer/AnswerNumbers";
 import { GRADE_STYLES } from "@/components/poker/trainer/grades";
 import { ActionRow, EndBanner, HandLine, ReplayBar } from "@/components/poker/trainer/parts";
 import { PokerTable } from "@/components/poker/trainer/PokerTable";
 import { quick, QUICK_BOARD, QUICK_DEAL, QUICK_END } from "@/components/poker/trainer/quick";
+import { RangeGrid } from "@/components/poker/trainer/RangeGrid";
 import { CHIPS_PER_BB } from "@/lib/solver/csvImport";
 import { desktopApp } from "@/lib/solver/desktopApp";
-import { pioWeights } from "@/lib/solver/pio";
 import { STREET_LABELS } from "@/lib/solver/types";
 import { framesAfter, type Frame } from "@/lib/trainer/replay";
 import { sceneFromState } from "@/lib/trainer/scene";
@@ -717,14 +716,6 @@ function Solution({
   children: React.ReactNode;
 }) {
   const [hover, setHover] = useState<number | null>(null);
-  const weights = useMemo(() => {
-    const w = pioWeights(d.data, hand.table.handOrder, d.state.board);
-    // Deep in the tree every hand is only partly there: the most present one fills its cell.
-    const top = Math.max(0, ...Object.values(w.hands).map((v) => v.reduce((x, y) => x + y, 0)));
-    const k = top > 0 ? 100 / top : 1;
-    const scale = (r: Record<string, number[]>) => Object.fromEntries(Object.entries(r).map(([h, v]) => [h, v.map((x) => x * k)]));
-    return { hands: scale(w.hands), combos: scale(w.combos) };
-  }, [d, hand.table.handOrder]);
   if (!d.scored) return null;
   const cls = heroHand(hand);
   const numbers = (
@@ -739,7 +730,7 @@ function Solution({
       </button>
     </AnswerNumbers>
   );
-  const grid = <StrategyGrid actions={d.actions} weights={weights} dead={new Set(d.state.board)} hovered={cls} isolate={hover} />;
+  const grid = <RangeGrid hand={hand} d={d} isolate={hover} />;
   if (wide) {
     return (
       <div className="flex h-full gap-4">

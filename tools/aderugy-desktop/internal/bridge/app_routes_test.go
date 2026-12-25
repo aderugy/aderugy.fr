@@ -196,25 +196,33 @@ func TestAppSpotsChecks(t *testing.T) {
 	}
 }
 
-// Trainer packs: checked before anything goes out, like the spots.
-func TestAppPacksChecks(t *testing.T) {
+// Trainer trees: checked before anything goes out, like the spots.
+func TestAppTreesChecks(t *testing.T) {
 	a := newWindowApp(t)
-	const id = "9a000000-0000-4000-8000-000000000001"
+	const group = "/app/trees/9a000000-0000-4000-8000-000000000001"
+	const id = "/9a000000-0000-4000-8000-000000000002"
+	good := `{"name":"a","file":"SRP/x.cfr","board":"Kh 7d 2c","turns":"As","stamp":"1","data":"H4sIAAAA"}`
 	for _, c := range []struct {
-		id, body string
-		code     int
-		err      string
+		method, path, body string
+		code               int
+		err                string
 	}{
-		{id, `{"name":"a","hands":200,"data":"H4sIAAAA"}`, 401, "signed_out"},
-		{"nope", `{"name":"a","hands":200,"data":"H4sIAAAA"}`, 400, "bad_id"},
-		{id, `{"name":"a","hands":0,"data":"H4sIAAAA"}`, 400, "bad_data"},
-		{id, `{"name":"a","hands":200,"data":"{}"}`, 400, "bad_data"},
-		{id, `not json`, 400, "bad_data"},
-		{id, `{"name":"a","hands":200,"data":"` + strings.Repeat("x", maxPackBytes+5000) + `"}`, 413, "too_large"},
+		{"GET", group, "", 401, "signed_out"},
+		{"PUT", group, good, 401, "signed_out"},
+		{"PATCH", group, `{"name":"b"}`, 401, "signed_out"},
+		{"DELETE", group + id, "", 401, "signed_out"},
+		{"GET", "/app/trees/nope", "", 400, "bad_id"},
+		{"PUT", "/app/trees/nope", good, 400, "bad_id"},
+		{"DELETE", group + "/nope", "", 400, "bad_id"},
+		{"PUT", group, `{"name":"a","data":"H4sIAAAA"}`, 400, "bad_data"},
+		{"PUT", group, `{"file":"x.cfr","data":"{}"}`, 400, "bad_data"},
+		{"PUT", group, `not json`, 400, "bad_data"},
+		{"PATCH", group, `not json`, 400, "bad_data"},
+		{"PUT", group, `{"file":"x.cfr","data":"` + strings.Repeat("x", maxTreeBytes+9000) + `"}`, 413, "too_large"},
 	} {
-		code, body := appDo(t, a, "PUT", "/app/packs/"+c.id, c.body)
+		code, body := appDo(t, a, c.method, c.path, c.body)
 		if code != c.code || body["error"] != c.err {
-			t.Errorf("%s: %d %v, want %d %s", c.id, code, body, c.code, c.err)
+			t.Errorf("%s %s: %d %v, want %d %s", c.method, c.path, code, body, c.code, c.err)
 		}
 	}
 }

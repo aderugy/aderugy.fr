@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Segmented } from "@/components/poker/ui";
 import { desktopApp, type PioFileEntry } from "@/lib/solver/desktopApp";
-import { encodePack, makePack } from "@/lib/trainer/pack";
-import { api, load, store } from "../api";
+import { load, store } from "../api";
 import {
   accuracy,
   addMember,
@@ -23,18 +22,13 @@ import {
 } from "../pioTrainer";
 import { cx, useLocal } from "./pioShared";
 import { errText, SearchIcon } from "./pio/common";
-import { type Deck, Drill, loss, type OpenPio, pct, SOURCE, statsKey } from "./TrainerDrill";
+import { type Deck, Drill, loss, type OpenPio, pct, statsKey } from "./TrainerDrill";
+import { PhonePanel, sendGroup, type Sending } from "./TrainerPhone";
 import { SpotsView, useSpots } from "./TrainerTags";
 
 const GROUPS_KEY = "aderugy-desktop.trainer.groups";
 const CURRENT_KEY = "aderugy-desktop.trainer.group";
 const DIR_KEY = "aderugy-desktop.trainer.dir";
-
-/** Hands dealt for the phone at once. */
-const PACK_HANDS = 200;
-
-/** Hands being dealt for the phone or how it went. */
-type Sending = { group: string; done: number } | { group: string; text: string; failed: boolean };
 
 /**
  * Training on PioSOLVER saves: groups of saves and folders on the left; a
@@ -50,6 +44,8 @@ export function TrainerPage({ active, onOpenPio }: { active: boolean; onOpenPio:
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState<Sending | null>(null);
+  /** The groups' phone panel, in place of their saves and results. */
+  const [phone, setPhone] = useState(false);
   const stop = useRef<AbortController | null>(null);
   useEffect(() => () => stop.current?.abort(), []);
   const group = groups.find((g) => g.id === currentId) ?? groups[0] ?? null;
@@ -91,28 +87,13 @@ export function TrainerPage({ active, onOpenPio }: { active: boolean; onOpenPio:
     }
   };
 
-  /** Deals hands on the group's saves and sends them to the account. */
+  /** Sends the group's boards to the account, for the phone. */
   const send = async (g: Group) => {
     const c = new AbortController();
     stop.current = c;
-    setSending({ group: g.id, done: 0 });
     try {
-      // Signed out: said now, not once the hands are dealt.
-      if (!(await api.account()).signedIn) throw new Error("Sign in to aderugy.fr (Settings) to send hands to your phone");
-      const { files } = await expand(g.members, desktopApp.files);
-      const skipped = new Set<string>();
-      const pack = await makePack(SOURCE, files, {
-        hero: g.hero,
-        streets: g.streets === "one" ? "one" : "turn",
-        count: PACK_HANDS,
-        signal: c.signal,
-        onHand: (done) => setSending({ group: g.id, done }),
-        onSkip: (f) => skipped.add(baseName(f)),
-      });
-      if (!pack.hands.length) throw new Error(files.length ? `No save could be read: ${[...skipped].slice(0, 3).join(", ")}` : "No save in this group");
-      const row = await api.savePack(g.id, g.name, pack.hands.length, await encodePack(pack));
-      const left = skipped.size ? ` · skipped ${[...skipped].slice(0, 3).join(", ")}${skipped.size > 3 ? "…" : ""}` : "";
-      setSending({ group: g.id, text: `On your phone: aderugy.fr/poker/trainers · ${pack.hands.length} hands, ${Math.round(row.bytes / 1000)} KB${left}`, failed: false });
+      const text = await sendGroup(g, c.signal, setSending);
+      setSending({ group: g.id, text, failed: false });
     } catch (e) {
       setSending(c.signal.aborted ? null : { group: g.id, text: errText(e), failed: true });
     } finally {
@@ -163,6 +144,8 @@ export function TrainerPage({ active, onOpenPio }: { active: boolean; onOpenPio:
             onChange={change}
             onDelete={() => remove(group)}
             onStart={() => void start(group)}
+            phone={phone}
+            onPhone={setPhone}
             sending={sending}
             onSend={() => void send(group)}
             onStopSend={() => stop.current?.abort()}
@@ -207,6 +190,8 @@ function GroupView({
   onChange,
   onDelete,
   onStart,
+  phone,
+  onPhone,
   sending,
   onSend,
   onStopSend,
@@ -218,14 +203,16 @@ function GroupView({
   onChange: (g: Group) => void;
   onDelete: () => void;
   onStart: () => void;
+  phone: boolean;
+  onPhone: (on: boolean) => void;
   sending: Sending | null;
   onSend: () => void;
   onStopSend: () => void;
 }) {
   const [stats] = useLocal(statsKey(group.id), NO_STATS, parseStats);
   const [sure, setSure] = useState(false);
-  // The solver deals for the phone: one group at a time, and no drill meanwhile.
-  const dealing = sending && "done" in sending ? sending : null;
+  // The solver reads for the phone: one group at a time, and no drill meanwhile.
+  const reading = sending && "file" in sending ? sending : null;
   // The players' seats when every save of the group names the same two.
   const seats = useMemo(() => {
     const all = group.members.map((m) => seatsOf(m.path));
@@ -289,29 +276,22 @@ function GroupView({
           >
             {sure ? "Delete?" : "Delete"}
           </button>
-          {dealing ? (
-            <button
-              type="button"
-              onClick={onStopSend}
-              title="Stop: nothing is sent"
-              className="rounded-md border border-line px-2.5 py-1.5 text-xs tabular-nums hover:border-red-500 hover:text-red-500"
-            >
-              Dealing {dealing.done} / {PACK_HANDS} ×
-            </button>
-          ) : (
-            <button
-              type="button"
-              disabled={group.members.length === 0}
-              onClick={onSend}
-              title={`Deal ${PACK_HANDS} hands, flop and turn, to play on aderugy.fr without PioSOLVER. Replaces the ones this group sent before.`}
-              className="rounded-md border border-line px-2.5 py-1.5 text-xs text-muted hover:border-accent hover:text-foreground disabled:opacity-40"
-            >
-              To phone
-            </button>
-          )}
           <button
             type="button"
-            disabled={group.members.length === 0 || starting || !!dealing}
+            disabled={group.members.length === 0 && !phone}
+            onClick={() => onPhone(!phone)}
+            aria-pressed={phone}
+            title="Train on aderugy.fr without PioSOLVER: flop and the turns you pick"
+            className={cx(
+              "rounded-md border px-2.5 py-1.5 text-xs tabular-nums disabled:opacity-40",
+              phone ? "border-accent text-accent" : "border-line text-muted hover:border-accent hover:text-foreground",
+            )}
+          >
+            To phone{reading?.group === group.id ? ` ${reading.at} / ${reading.total}` : ""}
+          </button>
+          <button
+            type="button"
+            disabled={group.members.length === 0 || starting || !!reading}
             onClick={onStart}
             className="rounded-md bg-accent px-5 py-1.5 text-sm font-medium text-white disabled:opacity-40"
           >
@@ -319,77 +299,78 @@ function GroupView({
           </button>
         </div>
         {error && <p className="w-full text-xs text-red-500">{error}</p>}
-        {sending && "text" in sending && sending.group === group.id && (
-          <p className={cx("w-full text-xs", sending.failed ? "text-red-500" : "text-muted")}>{sending.text}</p>
-        )}
       </div>
 
-      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_minmax(0,1fr)_17rem]">
-        <section className="flex min-h-0 flex-col border-r border-line">
-          <Head>In the group</Head>
-          <ul className="min-h-0 flex-1 overflow-y-auto p-1.5">
-            {group.members.length === 0 && <li className="px-2 py-1 text-xs text-muted">Add saves or whole folders with +</li>}
-            {group.members.map((m) => {
-              const t = tallyOf(m.path, m.kind === "dir");
-              const parent = m.path.split("/").slice(0, -1).join(" / ");
-              return (
-                <li key={m.path} className="group flex items-center gap-2 rounded-md px-2 py-1 text-sm hover:bg-inset">
-                  <Kind kind={m.kind} />
-                  <span className="min-w-0 flex-1 truncate" title={m.path}>
-                    {baseName(m.path)}
-                    {parent && <span className="ml-2 text-xs text-muted">{parent}</span>}
-                  </span>
-                  {t.decisions > 0 && (
-                    <span className="shrink-0 text-xs tabular-nums text-muted" title={`${t.correct} / ${t.decisions} correct · ${loss(avgLoss(t))} bb lost per decision`}>
-                      {pct(accuracy(t))}
+      {phone ? (
+        <PhonePanel active={active} group={group} sending={sending} onChange={onChange} onSend={onSend} onStop={onStopSend} />
+      ) : (
+        <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_minmax(0,1fr)_17rem]">
+          <section className="flex min-h-0 flex-col border-r border-line">
+            <Head>In the group</Head>
+            <ul className="min-h-0 flex-1 overflow-y-auto p-1.5">
+              {group.members.length === 0 && <li className="px-2 py-1 text-xs text-muted">Add saves or whole folders with +</li>}
+              {group.members.map((m) => {
+                const t = tallyOf(m.path, m.kind === "dir");
+                const parent = m.path.split("/").slice(0, -1).join(" / ");
+                return (
+                  <li key={m.path} className="group flex items-center gap-2 rounded-md px-2 py-1 text-sm hover:bg-inset">
+                    <Kind kind={m.kind} />
+                    <span className="min-w-0 flex-1 truncate" title={m.path}>
+                      {baseName(m.path)}
+                      {parent && <span className="ml-2 text-xs text-muted">{parent}</span>}
                     </span>
-                  )}
-                  <button
-                    type="button"
-                    aria-label={`Remove ${baseName(m.path)}`}
-                    title="Remove"
-                    onClick={() => onChange({ ...group, members: group.members.filter((x) => x !== m) })}
-                    className="shrink-0 px-1 text-muted hover:text-red-500"
-                  >
-                    ×
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-        <SavePicker active={active} group={group} onChange={onChange} />
-        <section className="flex min-h-0 flex-col">
-          <Head>Results</Head>
-          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
-            <TallyLines t={stats.total} />
-            {stats.sessions.length > 0 && (
-              <table className="w-full text-xs tabular-nums">
-                <thead className="text-muted">
-                  <tr>
-                    <th className="py-1 text-left font-normal">Session</th>
-                    <th className="text-right font-normal">Hands</th>
-                    <th className="text-right font-normal">Correct</th>
-                    <th className="text-right font-normal" title="bb lost per decision">
-                      EV lost
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {stats.sessions.map((s) => (
-                    <tr key={s.id} className="border-t border-line">
-                      <td className="py-1">{new Date(s.at).toLocaleString(undefined, { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}</td>
-                      <td className="text-right">{s.tally.hands}</td>
-                      <td className="text-right">{pct(accuracy(s.tally))}</td>
-                      <td className="text-right">{loss(avgLoss(s.tally))}</td>
+                    {t.decisions > 0 && (
+                      <span className="shrink-0 text-xs tabular-nums text-muted" title={`${t.correct} / ${t.decisions} correct · ${loss(avgLoss(t))} bb lost per decision`}>
+                        {pct(accuracy(t))}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      aria-label={`Remove ${baseName(m.path)}`}
+                      title="Remove"
+                      onClick={() => onChange({ ...group, members: group.members.filter((x) => x !== m) })}
+                      className="shrink-0 px-1 text-muted hover:text-red-500"
+                    >
+                      ×
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+          <SavePicker active={active} group={group} onChange={onChange} />
+          <section className="flex min-h-0 flex-col">
+            <Head>Results</Head>
+            <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
+              <TallyLines t={stats.total} />
+              {stats.sessions.length > 0 && (
+                <table className="w-full text-xs tabular-nums">
+                  <thead className="text-muted">
+                    <tr>
+                      <th className="py-1 text-left font-normal">Session</th>
+                      <th className="text-right font-normal">Hands</th>
+                      <th className="text-right font-normal">Correct</th>
+                      <th className="text-right font-normal" title="bb lost per decision">
+                        EV lost
+                      </th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </div>
-        </section>
-      </div>
+                  </thead>
+                  <tbody>
+                    {stats.sessions.map((s) => (
+                      <tr key={s.id} className="border-t border-line">
+                        <td className="py-1">{new Date(s.at).toLocaleString(undefined, { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}</td>
+                        <td className="text-right">{s.tally.hands}</td>
+                        <td className="text-right">{pct(accuracy(s.tally))}</td>
+                        <td className="text-right">{loss(avgLoss(s.tally))}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          </section>
+        </div>
+      )}
     </div>
   );
 }

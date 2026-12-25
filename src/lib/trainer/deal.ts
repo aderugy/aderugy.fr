@@ -47,3 +47,19 @@ export function pickWeighted<T>(
   for (let i = items.length - 1; i >= 0; i--) if (weightOf(items[i]) > 0) return items[i];
   return null;
 }
+
+/** Saves in random order, each once before any comes back, never twice in a row. */
+export function fileBag(files: string[], rand: () => number = Math.random): () => string | null {
+  let left: string[] = [];
+  let last: string | null = null;
+  return () => {
+    if (files.length === 0) return null;
+    if (left.length === 0) left = [...files];
+    const pool = left.length > 1 || files.length === 1 ? left.filter((f) => f !== last || files.length === 1) : left;
+    const from = pool.length ? pool : files.filter((f) => f !== last);
+    const f = from[Math.min(from.length - 1, Math.floor(rand() * from.length))];
+    left = left.filter((x) => x !== f);
+    last = f;
+    return f;
+  };
+}

@@ -223,26 +223,32 @@ export async function getSessionReview(trainerId: string, sessionId: string) {
 
 /* ----------------------------------------------------------------- packs */
 
-/** Hands dealt ahead by aderugy-desktop (`lib/trainer/pack`), without their data: the browser reads it, once. */
-export type PackMeta = { id: string; name: string; hands: number; bytes: number; updated_at: string };
+/** A save cut down by aderugy-desktop (`lib/trainer/savedTree`), without its data: the browser reads it, once. */
+export type TreeMeta = { id: string; file: string; board: string; turns: string; bytes: number; updated_at: string };
 
-const PACK_SELECT = "id, name, hands, bytes, updated_at";
+/** The trees of one of aderugy-desktop's trainer groups. */
+export type Pack = { id: string; name: string; trees: TreeMeta[]; bytes: number; updated_at: string };
 
-export async function listPacks(): Promise<PackMeta[]> {
+type TreeRow = TreeMeta & { group_id: string; group_name: string };
+
+/** Every pack, or one of them; the last sent first. */
+async function readPacks(groupId?: string): Promise<Pack[]> {
   const { supabase, user } = await userClient();
-  const { data, error } = await supabase
-    .from("poker_trainer_packs")
-    .select(PACK_SELECT)
-    .eq("user_id", user.id)
-    .order("updated_at", { ascending: false });
+  let q = supabase.from("poker_trainer_trees").select("id, group_id, group_name, file, board, turns, bytes, updated_at").eq("user_id", user.id);
+  if (groupId) q = q.eq("group_id", groupId);
+  const { data, error } = await q.order("updated_at", { ascending: false });
   if (error) throw error;
-  return (data ?? []) as PackMeta[];
+  const packs = new Map<string, Pack>();
+  for (const { group_id, group_name, ...tree } of (data ?? []) as TreeRow[]) {
+    const p = packs.get(group_id) ?? { id: group_id, name: group_name, trees: [], bytes: 0, updated_at: tree.updated_at };
+    packs.set(group_id, { ...p, trees: [...p.trees, tree], bytes: p.bytes + tree.bytes });
+  }
+  return [...packs.values()].map((p) => ({ ...p, trees: p.trees.sort((a, b) => a.file.localeCompare(b.file)) }));
 }
 
-export async function getPack(id: string): Promise<PackMeta | null> {
+export const listPacks = () => readPacks();
+
+export async function getPack(id: string): Promise<Pack | null> {
   if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) return null;
-  const { supabase, user } = await userClient();
-  const { data, error } = await supabase.from("poker_trainer_packs").select(PACK_SELECT).eq("user_id", user.id).eq("id", id).maybeSingle();
-  if (error) throw error;
-  return data as PackMeta | null;
+  return (await readPacks(id))[0] ?? null;
 }
