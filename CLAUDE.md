@@ -58,6 +58,10 @@ Vercel builds a preview of every branch; there is no local `.env` in cloud sessi
 ## Product conventions (Arthur's decisions)
 
 - Dense UI: icons and short words over sentences; hints go in tooltips.
+- No text in the interface that explains how to use it (intro paragraphs, "click here to…",
+  helper lines under controls). The design must be intuitive on its own: if it needs a
+  sentence, rework it first. As a last resort, put the explanation in an info box opened
+  from an ⓘ icon, closed by default and usable by touch. This applies to mockups too.
 - Poker action colours come from `src/lib/solver/colors.ts` (Pio palette by default,
   per-user choice in the desktop Settings): the standard in every poker tool, site and desktop.
 - Changing node / selection must not reset UI state (tabs, filters, scroll) unless the
