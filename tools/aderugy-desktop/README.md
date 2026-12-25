@@ -70,7 +70,10 @@ The poker desktop app for Windows, and the local bridge between aderugy.fr and P
     answer is read while the hero thinks. Any decision played can be tagged (T, before or after answering); *Tagged spots*
     lists them by tag with the last grade, and trains on them from that very decision, with the same hand or another of
     the range (`trainerTags.ts`, `pages/TrainerTags.tsx`). The deal and the end of a hand are quicker than on the site
-    (`quick` in `TrainerDrill.tsx`); the actions keep their pace. Groups, results and tags stay on this computer (localStorage).
+    (`quick` in `TrainerDrill.tsx`); the actions keep their pace. *To phone* deals 200 hands ahead (flop and turn, or one
+    street) and sends them to the aderugy.fr account, to play on `/poker/trainers` without the saves nor the solver: only
+    hero's own frequencies and EVs at the decisions he can reach are kept (`src/lib/trainer/pack.ts`, `bridge/packs.go`,
+    table `poker_trainer_packs`); sending a group again replaces its hands. Groups, results and tags stay on this computer (localStorage).
   - **Converter**: range text between PioSOLVER (`AA,AKs:0.8`) and Flopzilla (`AA,[80.0000]AKs,AcQc[/80.0000]`, as it exports): two boxes, type
     or paste in either and the other follows; the range on the grid underneath (`rangeFormat.ts`). Hands, ranges and
     combos are written the same in both; Pio gets plain hands (99-66 → 99,88,77,66).

@@ -100,6 +100,9 @@ export const api = {
   spot: (id: string) => req<SpotRow & { data: unknown }>("GET", `/app/spots/${id}`),
   saveSpot: (id: string, name: string, data: unknown) => req<SpotRow>("PUT", `/app/spots/${id}`, { name, data }),
   deleteSpot: (id: string) => req<{ ok: boolean }>("DELETE", `/app/spots/${id}`),
+  /** Trainer hands for the phone, on the account; a group's pack replaces the one it sent before. */
+  savePack: (id: string, name: string, hands: number, data: string) =>
+    req<{ id: string; updated_at: string; bytes: number }>("PUT", `/app/packs/${id}`, { name, hands, data }),
   /** The user's ranges (poker_ranges rows). Throws SignedOutError when not signed in. */
   ranges: async (): Promise<RangeRow[]> => {
     const res = await fetch("/app/ranges", { cache: "no-store" });

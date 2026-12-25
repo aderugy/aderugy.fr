@@ -1,12 +1,13 @@
+import { PackList } from "@/components/poker/trainer/PackList";
 import { TrainerList } from "@/components/poker/trainer/TrainerList";
-import { listTrainers } from "@/server/trainers";
+import { listPacks, listTrainers } from "@/server/trainers";
 
 export const metadata = { title: "Trainers — Poker" };
 
 export default async function TrainersPage() {
-  let trainers;
+  let trainers, packs;
   try {
-    trainers = await listTrainers();
+    [trainers, packs] = await Promise.all([listTrainers(), listPacks()]);
   } catch (e) {
     return (
       <main className="mx-auto max-w-lg px-5 py-16 text-sm sm:px-6 sm:py-20">
@@ -24,6 +25,14 @@ export default async function TrainersPage() {
         with “Train from here…” on any node; each hand is played down the tree until it ends, and every
         decision is scored against the solver in RNG mode.
       </p>
+      {packs.length > 0 && (
+        <section className="mt-6">
+          <h2 className="mb-2 text-sm font-medium" title="Hands dealt on your PioSOLVER saves by aderugy-desktop (Trainer, To phone)">
+            From the desktop app
+          </h2>
+          <PackList packs={packs} />
+        </section>
+      )}
       <div className="mt-6">
         <TrainerList trainers={trainers} />
       </div>

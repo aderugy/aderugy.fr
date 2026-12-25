@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Segmented } from "@/components/poker/ui";
 import { desktopApp, type PioFileEntry } from "@/lib/solver/desktopApp";
-import { load, store } from "../api";
+import { encodePack, makePack } from "@/lib/trainer/pack";
+import { api, load, store } from "../api";
 import {
   accuracy,
   addMember,
@@ -22,13 +23,18 @@ import {
 } from "../pioTrainer";
 import { cx, useLocal } from "./pioShared";
 import { errText, SearchIcon } from "./pio/common";
-import { type Deck, Drill, loss, type OpenPio, pct, statsKey } from "./TrainerDrill";
+import { type Deck, Drill, loss, type OpenPio, pct, SOURCE, statsKey } from "./TrainerDrill";
 import { SpotsView, useSpots } from "./TrainerTags";
 
 const GROUPS_KEY = "aderugy-desktop.trainer.groups";
 const CURRENT_KEY = "aderugy-desktop.trainer.group";
 const DIR_KEY = "aderugy-desktop.trainer.dir";
 
+/** Hands dealt for the phone at once. */
+const PACK_HANDS = 200;
+
+/** Hands being dealt for the phone or how it went. */
+type Sending = { group: string; done: number } | { group: string; text: string; failed: boolean };
 
 /**
  * Training on PioSOLVER saves: groups of saves and folders on the left; a
@@ -43,6 +49,9 @@ export function TrainerPage({ active, onOpenPio }: { active: boolean; onOpenPio:
   const [spots] = useSpots();
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [sending, setSending] = useState<Sending | null>(null);
+  const stop = useRef<AbortController | null>(null);
+  useEffect(() => () => stop.current?.abort(), []);
   const group = groups.find((g) => g.id === currentId) ?? groups[0] ?? null;
 
   const select = (id: string) => {
@@ -79,6 +88,35 @@ export function TrainerPage({ active, onOpenPio }: { active: boolean; onOpenPio:
       setError(errText(e));
     } finally {
       setStarting(false);
+    }
+  };
+
+  /** Deals hands on the group's saves and sends them to the account. */
+  const send = async (g: Group) => {
+    const c = new AbortController();
+    stop.current = c;
+    setSending({ group: g.id, done: 0 });
+    try {
+      // Signed out: said now, not once the hands are dealt.
+      if (!(await api.account()).signedIn) throw new Error("Sign in to aderugy.fr (Settings) to send hands to your phone");
+      const { files } = await expand(g.members, desktopApp.files);
+      const skipped = new Set<string>();
+      const pack = await makePack(SOURCE, files, {
+        hero: g.hero,
+        streets: g.streets === "one" ? "one" : "turn",
+        count: PACK_HANDS,
+        signal: c.signal,
+        onHand: (done) => setSending({ group: g.id, done }),
+        onSkip: (f) => skipped.add(baseName(f)),
+      });
+      if (!pack.hands.length) throw new Error(files.length ? `No save could be read: ${[...skipped].slice(0, 3).join(", ")}` : "No save in this group");
+      const row = await api.savePack(g.id, g.name, pack.hands.length, await encodePack(pack));
+      const left = skipped.size ? ` · skipped ${[...skipped].slice(0, 3).join(", ")}${skipped.size > 3 ? "…" : ""}` : "";
+      setSending({ group: g.id, text: `On your phone: aderugy.fr/poker/trainers · ${pack.hands.length} hands, ${Math.round(row.bytes / 1000)} KB${left}`, failed: false });
+    } catch (e) {
+      setSending(c.signal.aborted ? null : { group: g.id, text: errText(e), failed: true });
+    } finally {
+      stop.current = null;
     }
   };
 
@@ -125,6 +163,9 @@ export function TrainerPage({ active, onOpenPio }: { active: boolean; onOpenPio:
             onChange={change}
             onDelete={() => remove(group)}
             onStart={() => void start(group)}
+            sending={sending}
+            onSend={() => void send(group)}
+            onStopSend={() => stop.current?.abort()}
           />
         ) : (
           <div className="flex h-full flex-col items-center justify-center gap-3 text-sm text-muted">
@@ -166,6 +207,9 @@ function GroupView({
   onChange,
   onDelete,
   onStart,
+  sending,
+  onSend,
+  onStopSend,
 }: {
   group: Group;
   active: boolean;
@@ -174,9 +218,14 @@ function GroupView({
   onChange: (g: Group) => void;
   onDelete: () => void;
   onStart: () => void;
+  sending: Sending | null;
+  onSend: () => void;
+  onStopSend: () => void;
 }) {
   const [stats] = useLocal(statsKey(group.id), NO_STATS, parseStats);
   const [sure, setSure] = useState(false);
+  // The solver deals for the phone: one group at a time, and no drill meanwhile.
+  const dealing = sending && "done" in sending ? sending : null;
   // The players' seats when every save of the group names the same two.
   const seats = useMemo(() => {
     const all = group.members.map((m) => seatsOf(m.path));
@@ -240,9 +289,29 @@ function GroupView({
           >
             {sure ? "Delete?" : "Delete"}
           </button>
+          {dealing ? (
+            <button
+              type="button"
+              onClick={onStopSend}
+              title="Stop: nothing is sent"
+              className="rounded-md border border-line px-2.5 py-1.5 text-xs tabular-nums hover:border-red-500 hover:text-red-500"
+            >
+              Dealing {dealing.done} / {PACK_HANDS} ×
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={group.members.length === 0}
+              onClick={onSend}
+              title={`Deal ${PACK_HANDS} hands, flop and turn, to play on aderugy.fr without PioSOLVER. Replaces the ones this group sent before.`}
+              className="rounded-md border border-line px-2.5 py-1.5 text-xs text-muted hover:border-accent hover:text-foreground disabled:opacity-40"
+            >
+              To phone
+            </button>
+          )}
           <button
             type="button"
-            disabled={group.members.length === 0 || starting}
+            disabled={group.members.length === 0 || starting || !!dealing}
             onClick={onStart}
             className="rounded-md bg-accent px-5 py-1.5 text-sm font-medium text-white disabled:opacity-40"
           >
@@ -250,6 +319,9 @@ function GroupView({
           </button>
         </div>
         {error && <p className="w-full text-xs text-red-500">{error}</p>}
+        {sending && "text" in sending && sending.group === group.id && (
+          <p className={cx("w-full text-xs", sending.failed ? "text-red-500" : "text-muted")}>{sending.text}</p>
+        )}
       </div>
 
       <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_minmax(0,1fr)_17rem]">

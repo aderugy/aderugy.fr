@@ -57,6 +57,10 @@ const SHOTS = {
     keys: ["Space", "t", "l", "e", "a", "k", "Enter", "1"],
     thens: [/^End$/, /^Tagged spots/, /Train 1$/],
   },
+  "trainer-send": { page: "trainer", clicks: [/^To phone$/] },
+  // The site's page, at a phone's size.
+  "trainer-phone": { page: "phone", phone: true, until: { button: /^(Check|Fold)/, keys: ["Shift"] } },
+  "trainer-phone-stop": { page: "phone", phone: true, until: { button: /^Next hand$/, tap: /^(Bet|Raise|All-in|Call)/ } },
   "trainer-pio": { page: "trainer", clicks: [/Train$/], until: { button: /^Continue$/, keys: ["1", "Space"] }, then: /^Pio ↗$/ },
   spread: { page: "pio", popup: "Spread" },
   ranges: { page: "ranges" },
@@ -109,7 +113,7 @@ const settle = async (page) => {
 try {
   for (const name of names) {
     const shot = SHOTS[name];
-    const context = await browser.newContext({ viewport: size, colorScheme: theme });
+    const context = await browser.newContext({ viewport: shot.phone ? { width: 390, height: 760 } : size, deviceScaleFactor: shot.phone ? 2 : 1, colorScheme: theme });
     const page = await context.newPage();
     const errors = [];
     page.on("pageerror", (e) => errors.push(String(e)));
@@ -137,7 +141,8 @@ try {
     }
     // Keys pressed over and over until a button is there (a hand played to its end).
     for (let i = 0; shot.until && i < 60 && !(await page.getByRole("button", { name: shot.until.button }).count()); i++) {
-      await page.keyboard.press(shot.until.keys[i % shot.until.keys.length]);
+      if (shot.until.tap) await page.getByRole("button", { name: shot.until.tap }).first().click({ timeout: 300 }).catch(() => {});
+      else await page.keyboard.press(shot.until.keys[i % shot.until.keys.length]);
       await page.waitForTimeout(250);
     }
     for (const name of shot.thens ?? (shot.then ? [shot.then] : [])) {
