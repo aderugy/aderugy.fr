@@ -140,14 +140,14 @@ export function Drill({
       const next = fileBag(deck.files);
       return (): Draw | null => {
         const file = next();
-        return file === null ? null : { file, start: (src) => startHand(src, file, group.hero, { oneStreet: group.oneStreet }) };
+        return file === null ? null : { file, start: (src) => startHand(src, file, group.hero, { streets: group.streets }) };
       };
     }
     const byId = new Map(deck.spots.map((s) => [s.id, s]));
     const next = fileBag([...byId.keys()]);
     return (): Draw | null => {
       const s = byId.get(next() ?? "");
-      return s ? { file: s.file, start: (src) => startSpot(src, s, { anyHand: deck.hand === "range", oneStreet: group.oneStreet }) } : null;
+      return s ? { file: s.file, start: (src) => startSpot(src, s, { anyHand: deck.hand === "range", streets: group.streets }) } : null;
     };
   });
   const [queue] = useState(() => new SolverQueue(SOURCE));
@@ -324,7 +324,7 @@ function Table({
   const [picked, setPicked] = useState<number | null>(null);
   /** The solution in place of the table, or not, once chosen (null: by default). */
   const [flipped, setFlipped] = useState<boolean | null>(null);
-  const opts = useMemo(() => ({ oneStreet: group.oneStreet }), [group.oneStreet]);
+  const opts = useMemo(() => ({ streets: group.streets }), [group.streets]);
 
   const alive = useRef(true);
   /** The next hand, dealt while this one is being reviewed. */

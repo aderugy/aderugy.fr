@@ -33,13 +33,15 @@ export type Member = { kind: "dir" | "cfr"; path: string };
 
 export type HeroSide = PioPlayer | "both";
 
+/** How far a hand goes: to its end, no further than the turn, or the first street hero plays. */
+export type Streets = "all" | "turn" | "one";
+
 export type Group = {
   id: string;
   name: string;
   members: Member[];
   hero: HeroSide;
-  /** The hand stops when the first street hero played is over. */
-  oneStreet: boolean;
+  streets: Streets;
   /** Tables played at once. */
   tables: number;
 };
@@ -47,13 +49,14 @@ export type Group = {
 export const TABLES = [1, 2, 3, 4];
 
 export function newGroup(name: string): Group {
-  return { id: crypto.randomUUID(), name, members: [], hero: "both", oneStreet: false, tables: 1 };
+  return { id: crypto.randomUUID(), name, members: [], hero: "both", streets: "all", tables: 1 };
 }
 
 /** Groups as stored, whatever is in there. */
 export function parseGroups(raw: unknown): Group[] {
   if (!Array.isArray(raw)) return [];
-  return raw.flatMap((g: Partial<Group> | null) => {
+  // `oneStreet`: groups stored before there was a choice of streets.
+  return raw.flatMap((g: (Partial<Group> & { oneStreet?: boolean }) | null) => {
     if (!g || typeof g.id !== "string" || typeof g.name !== "string") return [];
     const members = (Array.isArray(g.members) ? g.members : []).filter(
       (m) => m && (m.kind === "dir" || m.kind === "cfr") && typeof m.path === "string",
@@ -64,7 +67,7 @@ export function parseGroups(raw: unknown): Group[] {
         name: g.name,
         members,
         hero: g.hero === "OOP" || g.hero === "IP" ? g.hero : "both",
-        oneStreet: g.oneStreet === true,
+        streets: g.streets === "turn" || g.streets === "one" || g.streets === "all" ? g.streets : g.oneStreet === true ? "one" : "all",
         tables: TABLES.includes(g.tables as number) ? (g.tables as number) : 1,
       } satisfies Group,
     ];
@@ -247,7 +250,7 @@ type Table = {
 
 export type PioHand = Omit<Hand, "decisions" | "pending"> & { decisions: Ask[]; pending: Ask | null; table: Table };
 
-export type PlayOptions = { oneStreet?: boolean; rand?: () => number };
+export type PlayOptions = { streets?: Streets; rand?: () => number };
 
 const STREETS: Record<number, Street> = { 3: "flop", 4: "turn", 5: "river" };
 const bb = (chips: number) => chips / CHIPS_PER_BB;
@@ -341,7 +344,7 @@ async function advance(src: Source, h: PioHand, node: PioNode, opts: PlayOptions
     if (h.state.terminal) return ended(h, h.state.terminal.kind, node.id);
 
     if (!node.player) {
-      if (opts.oneStreet && h.decisions.length > 0) return ended(h, "end_of_street", node.id);
+      if ((opts.streets === "one" && h.decisions.length > 0) || (opts.streets === "turn" && node.board.length >= 4)) return ended(h, "end_of_street", node.id);
       const out = new Set([...node.board, ...comboCards(h.combo!), ...comboCards(h.villainCombo!)]);
       const cards = (await src.node(file, node.id)).children.filter((c) => c.last && !out.has(c.last));
       const pick = pickWeighted(cards, () => 1, rand);

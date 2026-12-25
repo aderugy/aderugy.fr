@@ -57,8 +57,8 @@ The poker desktop app for Windows, and the local bridge between aderugy.fr and P
     cards, combo by combo, as a card × card matrix, clusters (→ Groups writes them as the runout groups) and the closest
     cards to one (`spread.ts`, `pages/PioSpread.tsx`). Runout groups and reports, and notes on any node, stay on this computer (localStorage, per save and node).
   - **Trainer**: groups of saves to train on (`pages/Trainer.tsx`, the drill in `pages/TrainerDrill.tsx`, logic in `pioTrainer.ts`). A group lists saves and whole
-    folders (read at each start, so new solves come in), the hero's side (or both), full hands or one
-    street. Each hand takes a save (each once before any repeats), deals both players a combo from their ranges and
+    folders (read at each start, so new solves come in), the hero's side (or both), full hands, flop and turn only
+    or one street. Each hand takes a save (each once before any repeats), deals both players a combo from their ranges and
     goes down the tree: the villain plays his combo's strategy, cards come at random, rivers the save lacks are re-solved on
     the fly. Answers are graded like the site's trainers (a roll 0–99 in the combo's frequencies), plus the EV lost against
     the combo's best action; *Pio ↗* opens the decision in the Pio page. 1–9 answer, Space goes on. A hand played
