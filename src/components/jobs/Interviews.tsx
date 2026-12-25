@@ -161,7 +161,7 @@ export function InterviewCard({
       <NotesEditor
         value={i.prep_notes}
         onSave={(prepNotes) => run(() => updateInterview(i.id, { prepNotes }))}
-        placeholder="Ask Claude to prepare this interview: it writes here. Yours to edit too."
+        placeholder="Prep, by you or Claude"
         addLabel="Add prep"
         startClosed
       />

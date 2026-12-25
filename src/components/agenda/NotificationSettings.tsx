@@ -9,6 +9,7 @@ import {
   setReminderPrefs,
 } from "@/server/actions/notifications";
 import { relativeTime } from "./GoogleConnection";
+import { Info } from "@/components/ui/Info";
 
 export type PushDevice = {
   id: string;
@@ -210,10 +211,6 @@ export function NotificationSettings({
   return (
     <section className="rounded-lg border border-line bg-surface p-4 text-sm">
       <h2 className="font-medium">Notifications</h2>
-      <p className="mt-0.5 text-xs text-muted">
-        A reminder on your devices before each planned task starts. Each device opts in on its
-        own: turn it on here from your phone and from your computer.
-      </p>
 
       {error && (
         <p className="mt-3 rounded border border-red-500/40 bg-red-500/5 p-2 text-xs text-red-500">
@@ -231,8 +228,12 @@ export function NotificationSettings({
           <p className="text-xs text-muted">
             {support === "checking" && "Checking…"}
             {support === "unsupported" && "This browser cannot receive push notifications."}
-            {support === "ios-not-installed" &&
-              "On iPhone and iPad, notifications need the app: Share → Add to Home Screen, then open it from there and come back to this page."}
+            {support === "ios-not-installed" && (
+              <>
+                Only in the installed app.
+                <Info>In Safari: Share → Add to Home Screen, then open the app from there.</Info>
+              </>
+            )}
             {ready &&
               (permission === "denied"
                 ? "Blocked in the browser's site settings."

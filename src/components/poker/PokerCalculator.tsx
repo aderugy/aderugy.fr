@@ -228,7 +228,7 @@ function PotOddsTab({ rake }: { rake: Rake }) {
 
       <Verdict>
         {B <= 0 ? (
-          "Enter the bet you are facing."
+          "No bet to call."
         ) : result.profitable ? (
           <>
             {O} outs are worth <b className="font-medium text-foreground">
@@ -285,9 +285,6 @@ function FoldEquityTab({ rake }: { rake: Rake }) {
         <div className="relative flex items-start justify-between gap-2 border-b border-line px-4 py-3">
           <div>
             <p className="text-sm font-medium">Semi-bluff</p>
-            <p className="mt-0.5 text-xs text-muted">
-              How often villain must fold for the bet to break even.
-            </p>
           </div>
           <Hint label="fold equity">
             <>
@@ -344,8 +341,7 @@ function FoldEquityTab({ rake }: { rake: Rake }) {
 
       <Verdict>
         {O} outs are worth{" "}
-        <b className="font-medium text-foreground">{pct(eq)}</b> here. A green 0% means
-        the bet is already +EV on equity alone; ≥ 100% means no fold rate saves it.
+        <b className="font-medium text-foreground">{pct(eq)}</b> here.
       </Verdict>
     </div>
   );

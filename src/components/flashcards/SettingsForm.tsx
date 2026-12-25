@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useAction } from "@/components/jobs/controls";
 import { renameTag, saveSettings } from "@/server/actions/flashcards";
 import type { Settings } from "@/lib/flashcards/types";
+import { Info } from "@/components/ui/Info";
 
 const parseSteps = (s: string) =>
   s
@@ -41,8 +42,8 @@ export function SettingsForm({ settings, tags }: { settings: Settings; tags: { t
         >
           <label className="block sm:col-span-2">
             <span className="text-xs text-muted">
-              Target retention: <span className="text-foreground">{Math.round(s.retention * 100)} %</span>. Higher means
-              cards come back sooner and more reviews a day; FSRS&apos;s default is 90 %.
+              Target retention: <span className="text-foreground">{Math.round(s.retention * 100)} %</span>
+              <Info>Higher: cards come back sooner, more reviews a day. FSRS&apos;s default is 90 %.</Info>
             </span>
             <input
               type="range"
@@ -62,16 +63,18 @@ export function SettingsForm({ settings, tags }: { settings: Settings; tags: { t
             <input type="number" min={0} max={9999} value={s.newPerDay} onChange={num("newPerDay")} className={field} />
           </label>
           <label className="block">
-            <span className="text-xs text-muted">Maximum reviews per day</span>
+            <span className="text-xs text-muted">
+              Maximum reviews per day
+              <Info>Both daily limits are soft: a session warns you and lets you go on.</Info>
+            </span>
             <input type="number" min={0} max={99999} value={s.reviewsPerDay} onChange={num("reviewsPerDay")} className={field} />
-            <span className="mt-1 block text-xs text-muted">Both limits are soft: past them, a session warns you and lets you keep going.</span>
           </label>
           <label className="block">
             <span className="text-xs text-muted">Learning steps (minutes)</span>
             <input value={learning} onChange={(e) => { setSaved(false); setLearning(e.target.value); }} className={field} placeholder="1 10" />
           </label>
           <label className="block">
-            <span className="text-xs text-muted">Relearning steps (minutes, may be empty)</span>
+            <span className="text-xs text-muted">Relearning steps (minutes)</span>
             <input value={relearning} onChange={(e) => { setSaved(false); setRelearning(e.target.value); }} className={field} placeholder="10" />
           </label>
           <label className="block">
@@ -79,7 +82,7 @@ export function SettingsForm({ settings, tags }: { settings: Settings; tags: { t
             <input type="number" min={0} max={23} value={s.dayStartsHour} onChange={num("dayStartsHour")} className={field} />
           </label>
           <label className="block">
-            <span className="text-xs text-muted">Time zone (change it when travelling)</span>
+            <span className="text-xs text-muted">Time zone</span>
             <input value={s.timeZone} onChange={(e) => { setSaved(false); setS({ ...s, timeZone: e.target.value.trim() }); }} className={field} placeholder="Europe/Paris" />
           </label>
           <label className="block">
@@ -104,7 +107,6 @@ export function SettingsForm({ settings, tags }: { settings: Settings; tags: { t
 
       <section>
         <h2 className="text-xs font-medium tracking-wide text-muted uppercase">Export</h2>
-        <p className="mt-2 text-muted">Everything, every deck. Single decks export from their menu on the decks page.</p>
         <div className="mt-3 flex gap-3">
           <a href="/flashcards/export?format=csv" className="rounded-md border border-line px-3 py-2 hover:border-accent">
             Notes as CSV
@@ -125,8 +127,10 @@ function TagManager({ tags }: { tags: { tag: string; notes: number }[] }) {
   const { pending, error, run } = useAction();
   return (
     <section>
-      <h2 className="text-xs font-medium tracking-wide text-muted uppercase">Tags</h2>
-      <p className="mt-2 text-muted">Renaming a tag renames its children too (poker → cash turns poker::mdf into cash::mdf). Renaming onto an existing tag merges them.</p>
+      <h2 className="text-xs font-medium tracking-wide text-muted uppercase">
+        Tags
+        <Info>Renaming a tag renames its children too. Renaming onto an existing tag merges them.</Info>
+      </h2>
       {tags.length === 0 ? (
         <p className="mt-3 text-muted">No tag yet.</p>
       ) : (

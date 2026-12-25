@@ -168,10 +168,6 @@ function FocusCard({
     return (
       <section className="rounded-lg border border-dashed border-accent bg-surface p-4">
         <h2 className="text-sm font-medium">Contrat en brouillon</h2>
-        <p className="mt-1 text-sm text-muted">
-          Aucune étape ne s&apos;ouvre avant la validation du contrat : question, livrable, objectifs, délégation, règles
-          d&apos;arrêt.
-        </p>
         <button type="button" onClick={onContract} className={`mt-3 ${btnPrimary}`}>
           Relire et valider le contrat
         </button>
@@ -262,7 +258,7 @@ function OpenStep({
       </div>
       {c.state === "closing" && (
         <p className="mt-2 rounded bg-red-500/10 px-2 py-1 text-xs text-red-600 dark:text-red-400">
-          Ligne de coupe atteinte : seulement des actions de clôture, puis fermer l&apos;étape (coupée, version minimale).
+          Ligne de coupe atteinte : clôture seulement.
         </p>
       )}
 
@@ -442,7 +438,7 @@ function Roadmap({ steps, onStep }: { steps: StepWithSpent[]; onStep: (id: strin
         </button>
       }
     >
-      {groups.length === 0 && <p className="text-sm text-muted">Pas encore d&apos;étapes. Ajoute-les ici ou demande à Claude d&apos;importer le plan.</p>}
+      {groups.length === 0 && <p className="text-sm text-muted">Pas encore d&apos;étapes.</p>}
       <div className="space-y-2">
         {groups.map((g) => (
           <div key={g.milestone ?? "—"} className="flex gap-2">

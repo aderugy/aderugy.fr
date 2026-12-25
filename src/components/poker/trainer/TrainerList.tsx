@@ -52,11 +52,7 @@ export function TrainerList({ trainers }: { trainers: TrainerListItem[] }) {
 
       {visible.length === 0 ? (
         <p className="rounded border border-line bg-surface p-4 text-sm text-muted">
-          No trainer yet. Create one here, or with “Train from here…” on a node in{" "}
-          <Link href="/poker/spots" className="text-accent hover:underline">
-            Solver notes
-          </Link>
-          .
+          No trainer yet.
         </p>
       ) : (
         <ul className="space-y-2">

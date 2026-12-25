@@ -505,7 +505,7 @@ export function BacklogView({
                   }}
                 />
               ) : (
-                "Nothing waiting. Add a task above."
+                "Nothing waiting."
               )
             }
           >

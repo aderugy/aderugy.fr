@@ -208,12 +208,6 @@ export function StrategyEditor({
             onAdd={addAction}
           />
 
-          <p className="mt-2 text-xs text-muted">
-            {mode === "paint"
-              ? "Pick an action, then drag across the grid to assign it. Switch to Inspect for mixed and per-combo weights."
-              : "Click a hand to edit its distribution and drill into individual combos."}
-          </p>
-
           <div className="mt-4 flex flex-col gap-4 lg:flex-row">
             <Grid
               actions={actions}

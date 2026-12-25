@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { buildTree, flattenTree, subtreeIds, DEFAULT_COLOR } from "@/lib/categories";
 import { fmtDuration } from "@/lib/time";
 import { PRIORITY_LABELS, type Category, type DragPayload, type Task } from "@/lib/types";
+import { Info } from "@/components/ui/Info";
 
 const PRIORITY_COLOR: Record<number, string> = {
   1: "#e03131",
@@ -72,6 +73,10 @@ export function PlannerRail({
     <aside className={className}>
       <div className="flex items-center gap-1 border-b border-line p-2 text-xs">
         <span className="px-1 font-medium">Backlog</span>
+        {/* Holding the grid to draw a slot has no visible sign on a touch screen. */}
+        <span className="xl:hidden">
+          <Info>Drag a task onto the week. On a touch screen, hold a spot on the grid to draw a slot.</Info>
+        </span>
         <span className="ml-auto tabular-nums text-muted">
           {`${visibleTasks.length} · ${fmtDuration(unscheduledMinutes)}`}
         </span>
@@ -84,13 +89,6 @@ export function PlannerRail({
           ✕
         </button>
       </div>
-
-      {/* Dragging onto the grid needs the grid on screen, which it is not while
-          this is covering it. Tapping a task is the way in on a phone. */}
-      <p className="border-b border-line px-2 py-1.5 text-[10px] leading-snug text-muted xl:hidden">
-        Drag onto the week to place. On a touch screen, hold a spot on the grid
-        to draw a slot, then pick the task from the backlog.
-      </p>
 
       <>
           <div className="space-y-2 border-b border-line p-2">
@@ -118,7 +116,7 @@ export function PlannerRail({
           <ul className="flex-1 overflow-y-auto p-2">
             {visibleTasks.length === 0 && (
               <li className="px-1 py-6 text-center text-xs text-muted">
-                Nothing waiting. Add tasks on the Backlog page, or draw straight on the grid.
+                Nothing waiting.
               </li>
             )}
             {visibleTasks.map((task) => {

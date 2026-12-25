@@ -184,7 +184,7 @@ export function StatsGraph({
       <div className="mt-2 min-h-[2.75rem] text-xs tabular-nums">
         {hoverX == null ? (
           <p className="text-muted">
-            Combos sorted by {kind === "equity" ? "equity" : "EV"}; along the bottom, the % of the range below. Hover to read it.
+            Combos sorted by {kind === "equity" ? "equity" : "EV"} · x: % of the range
           </p>
         ) : (
           <div className="space-y-0.5">
@@ -204,7 +204,7 @@ export function StatsGraph({
         )}
       </div>
       {missingEv && (
-        <p className="mt-1 text-[11px] text-muted">Only the player to act has EV in this import: import it again from Pio for both.</p>
+        <p className="mt-1 text-[11px] text-muted">EV of the player to act only.</p>
       )}
     </div>
   );

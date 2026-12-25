@@ -3,6 +3,7 @@
 import { useState, useTransition } from "react";
 import { revokeConnectedApp } from "@/server/actions/oauth";
 import { relativeTime } from "./GoogleConnection";
+import { Info } from "@/components/ui/Info";
 
 export type ConnectedApp = {
   clientId: string;
@@ -36,11 +37,10 @@ export function ConnectedApps({
 
   return (
     <section className="rounded-lg border border-line bg-surface p-4 text-sm">
-      <h2 className="font-medium">Connected apps</h2>
-      <p className="mt-0.5 text-xs text-muted">
-        Apps you allowed into your backlog, such as Claude. They can read and edit
-        tasks and read categories — nothing else.
-      </p>
+      <h2 className="font-medium">
+        Connected apps
+        <Info>They can read and edit tasks and read categories, nothing else.</Info>
+      </h2>
 
       {error && (
         <p className="mt-3 rounded border border-red-500/40 bg-red-500/5 p-2 text-xs text-red-500">

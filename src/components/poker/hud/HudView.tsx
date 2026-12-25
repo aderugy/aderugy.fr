@@ -315,7 +315,7 @@ export function HudView({ dense = false, desktop = false }: {
           ].join(" ")}
         >
           {pins.length === 0 && (
-            <li className="text-xs text-muted">Search a player and press Enter to add him to the table.</li>
+            <li className="text-xs text-muted">Nobody yet.</li>
           )}
           {sortedPins.map((p, i) => (
             <PinnedPlayer
@@ -477,7 +477,7 @@ export function HudView({ dense = false, desktop = false }: {
           </section>
         ) : (
           <p className="mt-6 text-sm text-muted">
-            {pins.length ? "Pick a player on the left (or press 1–9)." : "No player at the table yet."}
+            {pins.length ? "No player selected." : "No player at the table yet."}
           </p>
         )}
         </div>

@@ -155,17 +155,11 @@ export function RunoutReportView({
   if (!report) {
     return (
       <div className="rounded-lg border border-dashed border-line p-4 text-sm">
-        <p className="text-muted">
-          {lineLabel
-            ? `This spot on every ${street} of the save: both players' equity and EV here, and how the player to act plays it on each card.`
-            : `Every ${street} card of the save at a glance — both players' equity and EV, and how the player to act plays — to choose which runouts to study.`}{" "}
-          Pio reads the whole save once (a few seconds).
-        </p>
         <button
           type="button"
           disabled={busy}
           onClick={onCompute}
-          className="mt-3 rounded-md bg-accent px-3 py-1.5 text-xs text-white disabled:opacity-50"
+          className="rounded-md bg-accent px-3 py-1.5 text-xs text-white disabled:opacity-50"
         >
           {busy ? "Reading…" : lineLabel ? `This line on every ${street} from Pio` : `Report on every ${street} from Pio`}
         </button>
@@ -262,9 +256,6 @@ export function RunoutReportView({
               <span className="tabular-nums text-muted">{formatFrequency(all.strategy?.[i] ?? 0)}</span>
             </button>
           ))}
-          <span className="text-[11px] text-muted">
-            {action == null ? "Click an option to see its frequency on each card." : "Click it again to see the whole mix."}
-          </span>
         </div>
       )}
 
@@ -353,10 +344,10 @@ export function RunoutReportView({
           </>
         ) : brushGroup ? (
           <>
-            Click cards to put them in <b style={{ color: brushGroup.color }}>{brushGroup.name}</b> (again to take them out).
+            Filling <b style={{ color: brushGroup.color }}>{brushGroup.name}</b>
           </>
         ) : (
-          "Click a card to open its line (it is imported from Pio if it isn't in the tree). ● = in the tree, ★ = studied for its group."
+          "● in the tree · ★ studied"
         )}
       </p>
 
@@ -793,7 +784,7 @@ export function RunoutReportCompact({
         seats={seats}
         actions={report.actions}
         actor={actor}
-        hint={hoveredRow ? null : "Click a card to open it · ● in the tree"}
+        hint={hoveredRow ? null : "● in the tree"}
       />
     </div>
   );

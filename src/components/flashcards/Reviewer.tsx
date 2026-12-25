@@ -423,10 +423,7 @@ export function Reviewer({
               {[extra.review.length ? `${extra.review.length} due` : "", extra.fresh.length ? `${extra.fresh.length} new` : ""]
                 .filter(Boolean)
                 .join(" and ")}{" "}
-              card{extra.review.length + extra.fresh.length > 1 ? "s are" : " is"} still waiting. You can keep going:
-              {extra.review.length > 0 && " overdue reviews are fine to catch up on,"}
-              {extra.fresh.length > 0 && " but every new card adds reviews to the coming days."}
-              {extra.fresh.length === 0 && " nothing is lost by stopping here either."}
+              card{extra.review.length + extra.fresh.length > 1 ? "s are" : " is"} still waiting.
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
               {extra.review.length > 0 && (
@@ -490,8 +487,7 @@ export function Reviewer({
       <main className="mx-auto w-full max-w-lg px-5 py-14 text-sm">
         <h1 className="text-lg font-semibold tracking-tight">Next card in {inMin} min</h1>
         <p className="mt-2 text-muted">
-          {lists.learning.length} card{lists.learning.length > 1 ? "s are" : " is"} still in learning steps. Stay here and it
-          shows when due, or come back later: progress is saved.
+          {lists.learning.length} card{lists.learning.length > 1 ? "s are" : " is"} still in learning steps.
         </p>
         <div className="mt-6 flex gap-3">
           <button

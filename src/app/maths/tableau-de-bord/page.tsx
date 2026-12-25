@@ -18,6 +18,7 @@ import {
   HistogrammeCharge,
 } from "@/components/maths/graphiques";
 import { ETAT, marqueur, minutes as fmtMinutes } from "@/lib/maths/etat";
+import { Info } from "@/components/ui/Info";
 
 export default async function TableauDeBord() {
   const maintenant = new Date();
@@ -55,10 +56,6 @@ export default async function TableauDeBord() {
   return (
     <main className="mx-auto w-full max-w-4xl px-4 py-6 sm:px-8 sm:py-8">
       <h1 className="text-2xl font-semibold tracking-tight">Tableau de bord</h1>
-      <p className="chrome text-muted mt-1 max-w-[70ch]">
-        Ce que les données permettent de dire, et rien de plus. Chaque panneau
-        indique ce qui lui manque quand il n&apos;a pas de quoi répondre.
-      </p>
 
       <Panneau
         titre="Heures par niveau"
@@ -75,74 +72,50 @@ export default async function TableauDeBord() {
             d.minutesReelles ? fmtMinutes(d.minutesReelles) : "—",
           ])}
         />
-        <p className="chrome text-muted mt-2 max-w-[70ch]">
-          L&apos;écart entre le temps estimé et le temps réel est la seule façon
-          de savoir si les estimations du graphe valent quelque chose. Il faudra
-          plusieurs nœuds terminés pour qu&apos;il veuille dire quelque chose.
-        </p>
       </Panneau>
 
       <Panneau
         titre="Charge de révision, 30 jours"
+        info="La première colonne cumule le retard et les cartes du jour."
         note={`${cartes.length} carte${cartes.length > 1 ? "s" : ""} dans l'ordonnanceur`}
       >
         {cartes.length === 0 ? (
           <Vide>
-            aucune carte en base — réviser une première fois depuis la{" "}
-            <Link href="/maths/revision" className="text-accent hover:underline">
-              file de révision
-            </Link>
+            aucune carte en base
           </Vide>
         ) : (
-          <>
-            <HistogrammeCharge points={charge} />
-            <p className="chrome text-muted mt-2">
-              La première colonne cumule le retard et les cartes du jour.
-            </p>
-          </>
+          <HistogrammeCharge points={charge} />
         )}
       </Panneau>
 
       <Panneau
         titre="Courbe d'oubli"
+        info="Rétention moyenne prévue par l'ordonnanceur, pas mesurée : la formule FSRS appliquée aux stabilités actuelles."
         note={`prévision sur ${revisees} carte${revisees > 1 ? "s" : ""} déjà révisée${revisees > 1 ? "s" : ""}`}
       >
         {revisees === 0 ? (
           <Vide>
-            aucune carte révisée — la courbe est calculée à partir des
-            stabilités, qui n&apos;existent qu&apos;après une première révision
+            aucune carte révisée
           </Vide>
         ) : (
-          <>
-            <CourbeRetention points={oubli} />
-            <p className="chrome text-muted mt-2 max-w-[70ch]">
-              Rétention moyenne <em>prévue</em> par l&apos;ordonnanceur, pas
-              mesurée : c&apos;est la formule FSRS appliquée aux stabilités
-              actuelles. La courbe empirique — taux de rappel réel en fonction
-              du délai — demandera plusieurs centaines de lignes dans{" "}
-              <code>review_log</code>, qui les enregistre déjà.
-            </p>
-          </>
+          <CourbeRetention points={oubli} />
         )}
       </Panneau>
 
       <Panneau
         titre="Réussite par tag"
+        info="Un exercice compte pour tous les tags de son nœud : les lignes ne s'additionnent pas."
         note={`${tentatives.length} tentative${tentatives.length > 1 ? "s" : ""} enregistrée${tentatives.length > 1 ? "s" : ""}`}
       >
         {tags.length === 0 ? (
           <Vide>
-            aucune tentative enregistrée — le formulaire est sous la correction
-            de chaque exercice
+            aucune tentative enregistrée
           </Vide>
         ) : (
           <>
             <BarresReussite lignes={tags} />
-            <p className="chrome text-muted mt-2 max-w-[70ch]">
-              Encre pleine : réussi seul. Hachuré : réussi avec indice. Contour
-              seul : échec ou abandon. Un exercice compte pour tous les tags de
-              son nœud, les lignes ne s&apos;additionnent donc pas — la question
-              est « sur quel type de contenu est-ce que je bloque ».
+            <p className="chrome text-muted mt-2">
+              plein : seul · hachuré : avec indice · contour : échec ou abandon
             </p>
           </>
         )}
@@ -150,14 +123,12 @@ export default async function TableauDeBord() {
 
       <Panneau
         titre="Nœuds fragiles"
+        info="Plus de la moitié des exercices réussis avec indice, une carte qui a rechuté deux fois, ou une carte d'un nœud acquis repassée sous le seuil de stabilité."
         note={`${fragiles.length} signalé${fragiles.length > 1 ? "s" : ""}`}
       >
         {fragiles.length === 0 ? (
           <Vide>
-            rien à signaler — un nœud devient fragile quand plus de la moitié de
-            ses exercices sont réussis avec indice, qu&apos;une carte a rechuté
-            deux fois, ou qu&apos;une carte d&apos;un nœud acquis retombe sous
-            le seuil de stabilité
+            rien à signaler
           </Vide>
         ) : (
           <ul className="chrome max-w-[70ch]">
@@ -188,16 +159,21 @@ export default async function TableauDeBord() {
 function Panneau({
   titre,
   note,
+  info,
   children,
 }: {
   titre: string;
   note?: string;
+  info?: string;
   children: React.ReactNode;
 }) {
   return (
     <section className="mt-6 rounded-lg border border-line bg-surface p-4 sm:p-5">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b border-line pb-2">
-        <h2 className="text-base font-semibold tracking-tight">{titre}</h2>
+        <h2 className="text-base font-semibold tracking-tight">
+          {titre}
+          {info && <Info label={titre}>{info}</Info>}
+        </h2>
         <div className="grow" />
         {note && <span className="chrome text-muted">{note}</span>}
       </div>

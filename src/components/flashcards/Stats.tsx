@@ -260,7 +260,7 @@ export function StatsView({ stats, deckId, decks }: { stats: Stats; deckId: stri
         <Tile label="Time, 30 days" value={`${Math.round(minutes30)} min`} sub={`${Math.round(minutes30 / 30)} min a day on average`} />
       </div>
 
-      <Panel title="Ratings over the year" note="Each square is a review day; darker means more ratings.">
+      <Panel title="Ratings over the year">
         <Heatmap days={days} today={today} />
       </Panel>
 
@@ -268,7 +268,7 @@ export function StatsView({ stats, deckId, decks }: { stats: Stats; deckId: stri
         <Panel title="Due in the next 30 days" note={`${forecast.get(today) ?? 0} today (overdue included) · ${forecast.get(addDaysISO(today, 1)) ?? 0} tomorrow`}>
           <Bars data={next30.map((d) => ({ day: d, value: forecast.get(d) ?? 0, tip: `${short(d)}: ${forecast.get(d) ?? 0} due` }))} unit="cards due" />
         </Panel>
-        <Panel title="Time per day" note="Minutes spent reviewing, last 30 days (Mobutu mode included).">
+        <Panel title="Time per day" note="Minutes, last 30 days">
           <Bars
             data={last30.map((d) => {
               const m = Math.round((days.find((x) => x.day === d)?.ms ?? 0) / 60_000);
@@ -281,7 +281,7 @@ export function StatsView({ stats, deckId, decks }: { stats: Stats; deckId: stri
 
       <Panel
         title="Retention by week"
-        note="Share of review cards remembered (not Again) on their first rating of the day. Hollow points rest on fewer than 5 cards."
+        note="Cards remembered on their first rating of the day · ○ fewer than 5 cards"
       >
         <Retention days={days} today={today} target={settings.retention} />
       </Panel>
@@ -313,7 +313,7 @@ export function StatsView({ stats, deckId, decks }: { stats: Stats; deckId: stri
           </table>
         </Panel>
 
-        <Panel title="Hardest cards" note="Most lapses, then highest difficulty. Rewrite or split them.">
+        <Panel title="Hardest cards">
           {stats.hardest.length === 0 ? (
             <p className="text-sm text-muted">Nothing yet.</p>
           ) : (

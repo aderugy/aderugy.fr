@@ -216,7 +216,6 @@ export function RunoutPicker({
           }),
         )}
       </div>
-      {existing.length > 0 && <p className="mt-3 text-[11px] text-muted">Faded cards are already in the tree.</p>}
     </Modal>
   );
 }
@@ -243,16 +242,15 @@ export function SolutionDialog({
       onPick={(file) => onPick(name.trim() || (file.split("/").pop() ?? file).replace(/\.cfr$/i, ""), file)}
     >
       <label className="mb-3 block text-xs">
-        <span className="text-muted">Name (e.g. “Nodelock BTN cbet”, “Turn 2 sizes”) — the save&apos;s name if left empty</span>
+        <span className="text-muted">Name</span>
         <input
           autoFocus
           value={name}
           onChange={(e) => setName(e.target.value)}
           className="mt-1 w-full rounded-md border border-line bg-surface px-2 py-1.5 text-sm outline-none focus:border-accent"
-          placeholder="Solution name"
+          placeholder="The save's name"
         />
       </label>
-      <p className="mb-2 text-[11px] text-muted">Then pick its save: one of the whole flop (same line is used) or one starting at this node.</p>
     </PioFilePicker>
   );
 }

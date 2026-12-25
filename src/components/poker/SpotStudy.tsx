@@ -821,7 +821,7 @@ function FocusPanel({
           </p>
         )}
         {kind === "root" && nexts.length === 0 && (
-          <p className="text-sm text-muted">This tree is empty: add a flop from a PioSOLVER save, or by hand.</p>
+          <p className="text-sm text-muted">This tree is empty.</p>
         )}
       </div>
 

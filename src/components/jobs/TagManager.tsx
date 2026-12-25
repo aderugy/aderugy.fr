@@ -33,7 +33,6 @@ export function TagManager({ tags, counts }: { tags: JobTag[]; counts: Record<st
   return (
     <main className={`mx-auto w-full max-w-xl px-4 py-6 sm:px-6 sm:py-8 ${pending ? "opacity-80" : ""}`}>
       <h1 className="text-lg font-semibold tracking-tight">Tags</h1>
-      <p className="mt-1 text-xs text-muted">The type of job: quant, research, DS/ML, CIFRE… An application can carry several.</p>
 
       <form
         onSubmit={(e) => {

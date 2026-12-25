@@ -5,6 +5,7 @@ import { useMemo, useState } from "react";
 import { byHandClass, byNode, confusions, handStats, mixDiscipline, treeStops, type Tally } from "@/lib/trainer/history";
 import { END_LABELS, type EndReason, type Trainer, type TrainerAnswer, type TrainerHand, type TrainerSession } from "@/lib/trainer/types";
 import type { TrainerNodeView, TrainerPage } from "@/server/trainers";
+import { Info } from "@/components/ui/Info";
 
 const pct = (x: number) => `${Math.round(x)}%`;
 
@@ -48,7 +49,7 @@ export function History({
   if (played.length === 0) {
     return (
       <p className="rounded-lg border border-line bg-surface p-4 text-sm text-muted">
-        No session yet. Results show up here as soon as you answer a hand.
+        No session yet.
       </p>
     );
   }
@@ -75,8 +76,10 @@ export function History({
       )}
 
       <section className="rounded-lg border border-line bg-surface p-3">
-        <h2 className="text-sm font-medium">Where hands stop</h2>
-        <p className="text-[11px] text-muted">Nodes where the tree ran out before the hand did — what to develop next.</p>
+        <h2 className="text-sm font-medium">
+          Where hands stop
+          <Info>Nodes where the tree ran out before the hand did.</Info>
+        </h2>
         {stops.length === 0 ? (
           <p className="mt-2 text-xs text-muted">No hand stopped for lack of a solution.</p>
         ) : (
@@ -126,8 +129,10 @@ export function History({
           )}
         </section>
         <section className="rounded-lg border border-line bg-surface p-3">
-          <h2 className="text-sm font-medium">Mix discipline</h2>
-          <p className="text-[11px] text-muted">On mixed combos: how often you chose each action vs the solver.</p>
+          <h2 className="text-sm font-medium">
+            Mix discipline
+            <Info>On mixed combos: how often you chose each action vs the solver.</Info>
+          </h2>
           {mix.length === 0 ? (
             <p className="mt-2 text-xs text-muted">No mixed combo dealt yet.</p>
           ) : (

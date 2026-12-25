@@ -361,9 +361,7 @@ export function StatsDetail({
     <div>
       <StatsGrid stats={stats} mode={mode} dead={dead} potBb={potBb} hovered={hovered} onHoverHand={setHovered} />
       <div className="mt-3 min-h-[15rem] border-t border-line pt-3 text-xs">
-        {!hovered ? (
-          <p className="text-muted">Hover a hand to see its combos.</p>
-        ) : combos.length === 0 || !sel ? (
+        {!hovered ? null : combos.length === 0 || !sel ? (
           <p className="text-muted">{hovered}: not in range here.</p>
         ) : (
           <div className="grid grid-cols-[auto_1fr_auto] items-center gap-x-3 gap-y-1 tabular-nums">

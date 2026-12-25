@@ -18,6 +18,7 @@ import {
   updateCalendarSource,
 } from "@/server/actions/google";
 import { CategoryPicker } from "./CategoryPicker";
+import { Info } from "@/components/ui/Info";
 
 export function relativeTime(iso: string | null): string {
   if (!iso) return "never";
@@ -76,11 +77,10 @@ export function GoogleConnection({
     <section className="rounded-lg border border-line bg-surface p-4 text-sm">
       <div className="flex flex-wrap items-center gap-3">
         <div className="flex-1 max-sm:basis-full">
-          <h2 className="font-medium">Calendars</h2>
-          <p className="mt-0.5 text-xs text-muted">
-            Events from an enabled calendar appear in your week, labelled with the
-            name you give it here. Your calendars are only ever read.
-          </p>
+          <h2 className="font-medium">
+            Calendars
+            <Info>Your Google calendars are only ever read.</Info>
+          </h2>
         </div>
 
         {connected ? (
@@ -193,12 +193,10 @@ function PushSection({
     <div className="mt-4 border-t border-line pt-4">
       <div className="flex flex-wrap items-center gap-3">
         <div className="flex-1 max-sm:basis-full">
-          <h3 className="font-medium">Push your plan to Google</h3>
-          <p className="mt-0.5 text-xs text-muted">
-            Every task you place on the grid appears in an <strong>Agenda</strong> calendar the app
-            creates in your Google account — on your phone, and to anyone you share it
-            with. One-way: edit them here; changes made in Google are overwritten.
-          </p>
+          <h3 className="font-medium">
+            Push your plan to Google
+            <Info>Your tasks go to an <strong>Agenda</strong> calendar the app creates in your Google account. One-way: changes made in Google are overwritten. Google only grants access to calendars this app creates, never to yours.</Info>
+          </h3>
         </div>
 
         {!granted ? (
@@ -236,13 +234,6 @@ function PushSection({
           </button>
         )}
       </div>
-
-      {!granted && (
-        <p className="mt-2 text-[11px] text-muted">
-          Your current connection is read-only. Google will ask once more, for access
-          limited to calendars this app creates — it still cannot change any of yours.
-        </p>
-      )}
 
       {enabled && (
         <p className="mt-2 text-xs">
@@ -342,8 +333,7 @@ function CalendarRow({
 
       {!source.category_id && (
         <p className="mt-1 pl-6 text-[11px] text-muted">
-          Pick a category before enabling — otherwise its hours would show on the grid
-          and count toward nothing.
+          No category
         </p>
       )}
 

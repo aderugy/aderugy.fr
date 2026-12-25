@@ -90,7 +90,6 @@ export function RootInspector({
             <SeatSelect label="Second seat" value={b} onChange={(y) => setPlayers(a, y)} />
           </div>
           {a && b && a === b && <p className="mt-1 text-[11px] text-red-500">Pick two different seats.</p>}
-          <p className="mt-1 text-[11px] text-muted">Who acts at each decision follows from the seats and the action.</p>
         </div>
 
         <div>
@@ -101,11 +100,6 @@ export function RootInspector({
             onChange={(street: Street) => onChange({ ...setup, street })}
             options={STREETS.map((s) => ({ id: s, label: STREET_LABELS[s] }))}
           />
-          <p className="mt-1 text-[11px] text-muted">
-            {setup.street === "preflop"
-              ? "Blinds are posted from the stack; the pot follows the action."
-              : `Pot and stacks when the ${setup.street} betting starts. The board is dealt by the first card nodes.`}
-          </p>
         </div>
 
         <div className="grid grid-cols-2 gap-2">

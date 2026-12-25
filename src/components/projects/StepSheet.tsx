@@ -253,7 +253,6 @@ function WorkLog({ step }: { step: StepWithSpent }) {
           </li>
         ))}
       </ul>
-      <p className="mt-2 text-[11px] text-muted">Les entrées ne se modifient pas : une erreur se corrige par une entrée négative.</p>
     </div>
   );
 }

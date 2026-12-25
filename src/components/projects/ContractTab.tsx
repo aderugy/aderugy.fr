@@ -8,6 +8,7 @@ import { LIMITS, PROJECT_STATUS_LABELS, type ProjectStatus } from "@/lib/project
 import type { ProjectState } from "@/server/projects/data";
 import { removeProject, setProjectStatus, updateProject } from "@/server/actions/projects";
 import { ConfirmButton, Section, btn, btnPrimary, input, useAction } from "./bits";
+import { Info } from "@/components/ui/Info";
 
 /**
  * The contract (R21): question, deliverable, deadline, 2–4 learning
@@ -59,10 +60,9 @@ export function ContractTab({
     <div className="mt-4 space-y-3">
       {p.status === "draft" && (
         <section className="rounded-lg border border-accent bg-accent/5 p-4 text-sm">
-          <p className="font-medium">Brouillon{p.validated_at ? "" : " — pas encore validé"}</p>
-          <p className="mt-1 text-muted">
-            Relis chaque champ (Claude a pu le rédiger), puis valide : les étapes pourront s&apos;ouvrir, et les objectifs
-            ne seront plus modifiables que par toi.
+          <p className="font-medium">
+            Brouillon{p.validated_at ? "" : " — pas encore validé"}
+            <Info>Une fois le contrat validé, les étapes peuvent s&apos;ouvrir et toi seul peux modifier les objectifs.</Info>
           </p>
           {filled < 2 && <p className="mt-2 text-xs text-amber-600 dark:text-amber-400">Le protocole demande 2 à 4 objectifs d&apos;apprentissage.</p>}
           <button

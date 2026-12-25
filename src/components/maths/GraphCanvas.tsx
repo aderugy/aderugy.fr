@@ -236,7 +236,7 @@ export default function GraphCanvas({
           </>
         ) : (
           <span className="text-muted">
-            survoler un nœud · molette pour zoomer · glisser pour déplacer
+            &nbsp;
           </span>
         )}
       </div>

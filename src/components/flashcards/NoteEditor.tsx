@@ -21,15 +21,15 @@ export type EditableNote = {
 };
 
 const HINTS: Record<NoteKind, { front: string; back: string; backLabel: string; frontLabel: string }> = {
-  basic: { frontLabel: "Front", backLabel: "Back", front: "Question. Markdown, $math$, ```code```, pasted images.", back: "Answer" },
-  reversed: { frontLabel: "Front", backLabel: "Back", front: "Term — also asked the other way round", back: "Definition" },
+  basic: { frontLabel: "Front", backLabel: "Back", front: "Question", back: "Answer" },
+  reversed: { frontLabel: "Front", backLabel: "Back", front: "Term", back: "Definition" },
   cloze: {
     frontLabel: "Text",
     backLabel: "Back extra (optional)",
-    front: "Write the text and hide parts of it: {{c1::answer}} or {{c1::answer::hint}}. One card per number.",
+    front: "The capital of France is {{c1::Paris::city}}",
     back: "Shown under the answer",
   },
-  type_answer: { frontLabel: "Front", backLabel: "Answer to type", front: "Question", back: "The exact answer, short (a number, a term)" },
+  type_answer: { frontLabel: "Front", backLabel: "Answer to type", front: "Question", back: "Exact answer" },
 };
 
 /** Downscale a pasted image in the browser so it stays under 1 MB. */
@@ -266,7 +266,7 @@ export function NoteEditor({
           </span>
         )}
         {kind === "cloze" && front.trim() && ords.length === 0 && (
-          <span className="mt-1 block text-xs text-muted">No gap yet: select a word and press “[ … ] gap”.</span>
+          <span className="mt-1 block text-xs text-muted">No gap yet.</span>
         )}
       </label>
 

@@ -7,6 +7,7 @@ import { parseCsv } from "@/lib/flashcards/text";
 import { KIND_LABELS, NOTE_KINDS, isNoteKind, type NoteKind } from "@/lib/flashcards/types";
 import type { ImportReport, ImportRow } from "@/server/flashcards/data";
 import { DeckSelect } from "./DeckList";
+import { Info } from "@/components/ui/Info";
 
 const FIELDS = [
   ["ignore", "Ignore"],
@@ -104,10 +105,10 @@ export function Importer({ decks }: { decks: { id: string; path: string; depth: 
   return (
     <main className="mx-auto w-full max-w-4xl space-y-5 px-4 py-6 text-sm sm:px-6 sm:py-8">
       <div>
-        <h1 className="text-lg font-semibold tracking-tight">Import</h1>
-        <p className="mt-1 text-muted">
-          CSV or TSV, one note per line. A file exported from here (Deck → Export CSV) imports back as it was.
-        </p>
+        <h1 className="text-lg font-semibold tracking-tight">
+          Import
+          <Info>CSV or TSV, one note per line. A file from Export CSV imports back as it was.</Info>
+        </h1>
       </div>
 
       <div className="space-y-2">
