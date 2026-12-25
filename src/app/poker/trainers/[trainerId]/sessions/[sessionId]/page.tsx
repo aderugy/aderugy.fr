@@ -5,7 +5,7 @@ import { fmtBb } from "@/lib/solver/gameState";
 import { streetLines } from "@/lib/trainer/labels";
 import { END_LABELS, GRADE_LABELS, STREET_LABELS, type Grade, type TrainerAnswer, type TrainerHand } from "@/lib/trainer/types";
 import { getSessionReview } from "@/server/trainers";
-import { BandBar, GradeCounts } from "@/components/poker/trainer/Practice";
+import { BandBar, GradeCounts } from "@/components/poker/trainer/parts";
 import { GRADE_STYLES } from "@/components/poker/trainer/grades";
 import { BoardCards, PlayingCard } from "@/components/poker/trainer/Cards";
 

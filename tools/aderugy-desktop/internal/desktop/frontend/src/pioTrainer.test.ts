@@ -1,0 +1,215 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { RANKS } from "@/lib/solver/cards";
+import type { PioDecision, PioNode, PioPlayer, PioTree } from "@/lib/solver/pio";
+import { framesAfter } from "@/lib/trainer/replay";
+import { sceneFromState } from "@/lib/trainer/scene";
+import { addMember, addToStats, answerTally, covered, dealBoth, evLoss, expand, fileBag, grade, handTally, NO_STATS, parseGroups, playOn, startHand, type PioHand, type Source } from "./pioTrainer";
+
+const CARDS = [...RANKS].reverse().flatMap((r) => ["c", "d", "h", "s"].map((s) => r + s));
+const ORDER = CARDS.flatMap((a, i) => CARDS.slice(0, i).map((b) => a + b));
+const idx = (a: string, b: string) => ORDER.findIndex((h) => h === a + b || h === b + a);
+const vec = (f: (h: string) => number) => ORDER.map(f);
+const only = (...hands: number[]) => ORDER.map((_, i) => (hands.includes(i) ? 1 : 0));
+
+function rng(seed: number) {
+  return () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 2 ** 32;
+  };
+}
+
+const FLOP = ["Kh", "7d", "2c"];
+const STACK = 400;
+
+/** A small tree by rules: check / bet pot, call / fold facing a bet. Pot 100 chips. */
+function nodeAt(id: string): PioNode {
+  const board = [...FLOP];
+  const pot = { oop: 0, ip: 0, start: 100 };
+  let who: PioPlayer | undefined = "OOP";
+  let type = "OOP_DEC";
+  for (const t of id.split(":").slice(2)) {
+    if (/^[2-9TJQKA][cdhs]$/.test(t)) {
+      board.push(t);
+      who = "OOP";
+      type = "OOP_DEC";
+      continue;
+    }
+    const facing = pot.oop !== pot.ip;
+    if (t === "f") [who, type] = [undefined, "END_NODE"];
+    else if (t === "c" && !facing && who === "OOP") [who, type] = ["IP", "IP_DEC"];
+    else if (t === "c") {
+      pot.oop = pot.ip = Math.max(pot.oop, pot.ip);
+      who = undefined;
+      type = board.length === 5 || pot.oop >= STACK ? "END_NODE" : "SPLIT_NODE";
+    } else {
+      pot[who === "OOP" ? "oop" : "ip"] = Number(t.slice(1));
+      who = who === "OOP" ? "IP" : "OOP";
+      type = `${who}_DEC`;
+    }
+  }
+  return { id, type, player: who, last: id.split(":").pop(), board, pot, children: 2, flags: [], solved: true };
+}
+
+function kids(n: PioNode): string[] {
+  if (n.type === "SPLIT_NODE") return CARDS.filter((c) => !n.board.includes(c));
+  if (n.type === "END_NODE") return [];
+  if (n.pot.oop !== n.pot.ip) return ["c", "f"];
+  return [`b${Math.min(STACK, n.pot.oop + n.pot.start + 2 * n.pot.oop)}`, "c"];
+}
+
+const asked: string[] = [];
+const source = (over: { oop?: number[]; ip?: number[]; strategy?: (n: PioNode, k: number) => number; range?: (n: PioNode) => number } = {}): Source => ({
+  tree: async (file) =>
+    ({
+      file,
+      board: FLOP,
+      root: nodeAt("r"),
+      first: nodeAt("r:0"),
+      effectiveStack: STACK,
+      info: {},
+      infoBoardMatches: true,
+      ranges: { oop: over.oop ?? vec(() => 1), ip: over.ip ?? vec(() => 1) },
+    }) as PioTree,
+  node: async (_f, id) => ({ children: kids(nodeAt(id)).map((t) => nodeAt(`${id}:${t}`)) }),
+  decision: async (file, id) => {
+    asked.push(id);
+    const node = nodeAt(id);
+    const ks = kids(node);
+    return {
+      file,
+      node,
+      children: ks.map((t) => nodeAt(`${id}:${t}`)),
+      player: node.player!,
+      strategy: ks.map((_, k) => vec(() => over.strategy?.(node, k) ?? 1 / ks.length)),
+      range: vec(() => over.range?.(node) ?? 1),
+      stats: { childEv: ks.map((_, k) => vec(() => 20 * (k + 1))) },
+      ms: 1,
+    } as unknown as PioDecision;
+  },
+  handOrder: async () => ORDER,
+});
+
+const FILE = "3BP SB vs BTN/Kh7d2c.cfr";
+
+test("deals two combos off the board that share no card", () => {
+  const rand = rng(7);
+  for (let i = 0; i < 300; i++) {
+    const d = dealBoth(vec(() => 1), vec(() => 1), ORDER, FLOP, rand)!;
+    const cards = [...FLOP, ...[d.OOP, d.IP].flatMap((h) => [ORDER[h].slice(0, 2), ORDER[h].slice(2)])];
+    assert.equal(new Set(cards).size, 7);
+  }
+  const aa = idx("As", "Ah");
+  assert.equal(dealBoth(only(aa), only(aa), ORDER, FLOP, rand), null);
+});
+
+test("deals in proportion to both ranges, card removal included", () => {
+  // IP has AsAh or QsQh; OOP always holds the As: IP can only have queens.
+  const rand = rng(3);
+  for (let i = 0; i < 50; i++) {
+    const d = dealBoth(only(idx("As", "Kd")), only(idx("As", "Ah"), idx("Qs", "Qh")), ORDER, FLOP, rand)!;
+    assert.equal(d.IP, idx("Qs", "Qh"));
+  }
+});
+
+async function playAll(src: Source, seed: number, oneStreet = false): Promise<PioHand> {
+  const rand = rng(seed);
+  let h = await startHand(src, FILE, "both", { rand, oneStreet });
+  while (h.pending) {
+    const s = sceneFromState({ state: h.state, heroSeat: h.heroSeat, villainSeat: h.villainSeat, stackBb: 0, heroActions: h.pending.actions });
+    // What the button says is what the solver's child has in it.
+    h.pending.data.children.forEach((c, i) => {
+      const put = h.table.hero === "OOP" ? c.pot.oop - h.table.street.oop : c.pot.ip - h.table.street.ip;
+      const now = s.seats.find((x) => x.role === "hero")!.bet;
+      if (s.actions[i].kind === "bet") assert.ok(Math.abs(s.actions[i].amountBb! - put / 10) < 1e-6);
+      if (s.actions[i].kind === "call") assert.ok(Math.abs(s.actions[i].amountBb! + now - put / 10) < 1e-6);
+    });
+    h = await playOn(src, grade(h, Math.floor(rand() * h.pending.actions.length)), { rand, oneStreet });
+  }
+  return h;
+}
+
+test("a hand plays to a real end, chips conserved at every step", async () => {
+  const seen = new Set<string>();
+  for (let seed = 1; seed <= 150; seed++) {
+    const h = await playAll(source(), seed);
+    seen.add(h.end!.reason);
+    for (const s of h.steps) {
+      const { center, bets, stacks, board } = s.after;
+      const total = center + Object.values(bets).reduce((a, b) => a + b, 0) + Object.values(stacks).reduce((a, b) => a + b, 0);
+      assert.ok(Math.abs(total - (10 + 2 * 40)) < 1e-6, `${s.nodeId}: ${total}`);
+      const out = [...board, h.combo!.slice(0, 2), h.combo!.slice(2), h.villainCombo!.slice(0, 2), h.villainCombo!.slice(2)];
+      assert.equal(new Set(out).size, out.length);
+    }
+    assert.ok(framesAfter(h, h.decisions.length - 1).at(-1)!.end);
+  }
+  assert.deepEqual([...seen].sort(), ["allin", "fold", "showdown"]);
+});
+
+test("one street: the hand stops before the next card", async () => {
+  for (let seed = 1; seed <= 40; seed++) {
+    const h = await playAll(source(), seed, true);
+    assert.equal(h.state.board.length, 3);
+    assert.ok(["end_of_street", "fold", "allin"].includes(h.end!.reason));
+  }
+});
+
+test("the villain plays his strategy, and folding gives the other player the pot", async () => {
+  // OOP always bets, everyone facing a bet folds.
+  const src = source({ strategy: (n, k) => (n.pot.oop !== n.pot.ip ? (k === 1 ? 1 : 0) : k === 0 ? 1 : 0) });
+  const h = await startHand(src, FILE, "OOP", { rand: rng(1) });
+  assert.equal(h.heroSeat, "SB");
+  const end = await playOn(src, grade(h, 0), { rand: rng(2) });
+  assert.equal(end.end!.reason, "fold");
+  assert.deepEqual(end.state.terminal, { kind: "fold", winner: "SB", potBb: 20 });
+});
+
+test("a combo the solver never brings to a node ends the hand", async () => {
+  const src = source({ range: (n) => (n.board.length > 3 ? 0 : 1), strategy: (n, k) => (n.pot.oop !== n.pot.ip ? 1 - k : k) });
+  const h = await playOn(src, grade(await startHand(src, FILE, "OOP", { rand: rng(4) }), 1), { rand: rng(5) });
+  assert.equal(h.end!.reason, "off_range");
+});
+
+test("EV loss is against the best action; tallies add up", async () => {
+  const h = grade(await startHand(source(), FILE, "OOP", { rand: rng(9) }), 0);
+  const d = h.decisions[0];
+  // Bet is worth 2 bb, check 4 bb.
+  assert.deepEqual(d.evs, [2, 4]);
+  assert.equal(evLoss(d), 2);
+  const at = { id: "s", at: "2026-01-01" };
+  const s = addToStats(addToStats(NO_STATS, at, FILE, answerTally(d)), at, FILE, handTally(h));
+  assert.equal(s.sessions.length, 1);
+  assert.equal(s.files[FILE].decisions, 1);
+  assert.equal(s.total.hands, 1);
+  assert.equal(s.total.evLoss, 2);
+});
+
+test("groups: folders cover their saves and are read when the session starts", async () => {
+  let m = addMember([], { kind: "cfr", path: "a/b/x.cfr" });
+  m = addMember(m, { kind: "cfr", path: "c.cfr" });
+  m = addMember(m, { kind: "dir", path: "a" });
+  assert.deepEqual(m.map((x) => x.path), ["c.cfr", "a"]);
+  assert.equal(covered(m, "a/b/x.cfr"), "folder");
+  assert.equal(covered(m, "ab/x.cfr"), null);
+  const dirs: Record<string, { path: string; kind: "dir" | "cfr" }[]> = {
+    a: [{ path: "a/b", kind: "dir" }, { path: "a/y.cfr", kind: "cfr" }],
+    "a/b": [{ path: "a/b/x.cfr", kind: "cfr" }],
+  };
+  const list = async (d: string) => (dirs[d] ? { entries: dirs[d] } : Promise.reject(new Error("gone")));
+  assert.deepEqual(await expand([...m, { kind: "dir", path: "zzz" }], list), { files: ["c.cfr", "a/y.cfr", "a/b/x.cfr"], missing: ["zzz"] });
+  assert.deepEqual(parseGroups([{ id: "1", name: "n", members: [{ kind: "x" }, null] }, 3])[0].members, []);
+});
+
+test("the bag goes through every save before repeating, never twice in a row", () => {
+  const next = fileBag(["a", "b", "c"], rng(11));
+  let last: string | null = null;
+  for (let r = 0; r < 30; r++) {
+    const round = [next(), next(), next()];
+    assert.equal(new Set(round).size, 3);
+    assert.notEqual(round[0], last);
+    last = round[2];
+  }
+  const one = fileBag(["a"]);
+  assert.deepEqual([one(), one()], ["a", "a"]);
+  assert.equal(fileBag([])(), null);
+});

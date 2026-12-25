@@ -48,5 +48,7 @@ go run ./cmd/devwindow           # pages + API on http://127.0.0.1:5180, any OS
   (grid modes, aggregation, totals), `Decision` (the study screen), `grid` (hand grid, spot
   info, action cards), `sideTabs` (Hands, Summary, Filters, Notes), `Breakdown`, `ranges`
   (Ranges tab and curves). Read only the module you change. `PioSpread.tsx` is still large.
+- The Trainer page (`src/pages/Trainer.tsx`, hands played on saves in `src/pioTrainer.ts`) builds the site's `Hand`
+  (`src/lib/trainer/play.ts`) and shares `src/components/poker/trainer/` (`parts.tsx`, `PokerTable`) with the site.
 - Merging to `main` publishes a release that installed apps update to: see the root
   CLAUDE.md.

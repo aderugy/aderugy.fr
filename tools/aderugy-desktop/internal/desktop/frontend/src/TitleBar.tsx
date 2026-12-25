@@ -5,7 +5,7 @@ import { ThemeSwitch } from "./ThemeSwitch";
 import { hideWindow, inDesktopWindow, isMaximised, minimise, toggleMaximise } from "./windowControls";
 
 export type Branch = "play" | "study";
-export type Page = "hud" | "ranges" | "odds" | "hands" | "pio" | "spot" | "replayer" | "convert" | "settings";
+export type Page = "hud" | "ranges" | "odds" | "hands" | "pio" | "spot" | "replayer" | "trainer" | "convert" | "settings";
 
 export const BRANCHES: { id: Branch; label: string; pages: { id: Page; label: string; key: string }[] }[] = [
   {
@@ -23,6 +23,7 @@ export const BRANCHES: { id: Branch; label: string; pages: { id: Page; label: st
     label: "Study",
     pages: [
       { id: "pio", label: "Pio", key: "5" },
+      { id: "trainer", label: "Trainer", key: "0" },
       { id: "spot", label: "Spot", key: "8" },
       { id: "replayer", label: "Replayer", key: "9" },
       { id: "convert", label: "Converter", key: "6" },
