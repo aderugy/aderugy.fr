@@ -3,6 +3,8 @@ import { loadGraph } from "@/lib/maths/graph/load";
 import { chargerDonnees, revisionsParJour } from "@/server/maths/data";
 import { bilan } from "@/server/maths/jeu";
 import { BAREME, JOKERS_PAR_SEMAINE, type Evenement } from "@/lib/maths/jeu";
+import { Info } from "@/components/ui/Info";
+
 /** « 16 oct. » : un jour de Paris, sans heure. */
 const jourCourt = (jour: string) =>
   new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short", timeZone: "UTC" }).format(
@@ -28,11 +30,6 @@ export default async function RythmePage() {
   return (
     <main className="mx-auto w-full max-w-4xl px-4 py-6 sm:px-8 sm:py-8">
       <h1 className="text-2xl font-semibold tracking-tight">Rythme</h1>
-      <p className="chrome text-muted mt-1 max-w-[70ch]">
-        L&apos;XP compte l&apos;effort — capsules, exercices, révisions — et ne
-        décide de rien : l&apos;état des nœuds reste calculé sur les preuves
-        (cours lu, exercices, stabilité des cartes).
-      </p>
 
       {/* Niveau et série, côte à côte : les deux chiffres qu'on vient voir. */}
       <section className="border-line mt-6 grid gap-6 border-y py-5 sm:grid-cols-2">
@@ -163,7 +160,17 @@ export default async function RythmePage() {
         )}
       </Panneau>
 
-      <Panneau titre="Barème">
+      <Panneau
+        titre="Barème"
+        info={
+          <>
+            Un exercice ne rapporte que ses progrès : le refaire après l&apos;avoir réussi ne rapporte
+            rien, et déclarer un échec ne retire jamais rien. Niveau n à 100·n(n−1)/2 XP. Série : un jour
+            compte dès une capsule, un exercice, une carte ou une séance au journal ; {JOKERS_PAR_SEMAINE}{" "}
+            joker par semaine couvre un jour manqué isolé. L&apos;XP ne décide pas de l&apos;état des nœuds.
+          </>
+        }
+      >
         <table className="chrome w-full max-w-[60ch]">
           <tbody>
             {[
@@ -183,13 +190,6 @@ export default async function RythmePage() {
             ))}
           </tbody>
         </table>
-        <p className="chrome text-muted mt-2 max-w-[70ch]">
-          Un exercice ne rapporte que ses progrès : le refaire après l&apos;avoir
-          réussi ne rapporte rien, et déclarer un échec ne retire jamais rien.
-          Niveau n à 100·n(n−1)/2 XP. Série : un jour compte dès une capsule, un
-          exercice, une carte ou une séance au journal ; {JOKERS_PAR_SEMAINE} joker par
-          semaine couvre un jour manqué isolé.
-        </p>
       </Panneau>
     </main>
   );
@@ -210,10 +210,13 @@ function libelle(e: Evenement, titre: (id: string) => string): string {
   }
 }
 
-function Panneau({ titre, children }: { titre: string; children: React.ReactNode }) {
+function Panneau({ titre, info, children }: { titre: string; info?: React.ReactNode; children: React.ReactNode }) {
   return (
     <section className="mt-8">
-      <h2 className="border-line mb-3 border-b pb-1 text-lg font-semibold tracking-tight">{titre}</h2>
+      <h2 className="border-line mb-3 border-b pb-1 text-lg font-semibold tracking-tight">
+        {titre}
+        {info && <Info label={titre}>{info}</Info>}
+      </h2>
       {children}
     </section>
   );

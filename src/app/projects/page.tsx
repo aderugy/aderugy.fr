@@ -32,9 +32,6 @@ export default async function ProjectsPage() {
       <div className="flex items-baseline gap-3">
         <h1 className="flex-1 text-lg font-semibold tracking-tight">Projets de recherche</h1>
       </div>
-      <p className="mt-1 text-sm text-muted">
-        Contrat, étapes budgétées, une seule étape ouverte, parking, et le fil avec Claude.
-      </p>
 
       <ul className="mt-6 space-y-3">
         {states.map((s) => {
@@ -63,7 +60,7 @@ export default async function ProjectsPage() {
         })}
         {states.length === 0 && (
           <li className="rounded-lg border border-dashed border-line p-6 text-center text-sm text-muted">
-            Aucun projet. Crée-en un ici, ou demande à Claude de rédiger le contrat (save_project).
+            Aucun projet.
           </li>
         )}
       </ul>

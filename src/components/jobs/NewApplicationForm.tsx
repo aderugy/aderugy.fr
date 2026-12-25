@@ -161,11 +161,10 @@ export function NewApplicationForm({
         <div className="mt-1 flex flex-wrap gap-1">
           {tags.length === 0 && (
             <span className="text-xs text-muted">
-              No tags yet — create them in{" "}
+              No tags yet ·{" "}
               <Link href="/jobs/tags" className="underline">
-                Tags
+                Add
               </Link>
-              .
             </span>
           )}
           {tags.map((t) => (

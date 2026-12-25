@@ -134,11 +134,11 @@ export function PlayerList({ players, tags }: { players: PlayerSummary[]; tags: 
           <li className="px-3 py-8 text-center text-xs text-muted">
             {category === "unknown"
               ? unknowns.length
-                ? "No unknown matches. Tag, describe or note an unknown at the table and it shows here."
-                : "No unknown players yet. Every new session seats one per empty seat."
+                ? "No unknown matches."
+                : "No unknown players yet."
               : players.length
                 ? "Nobody matches."
-                : "No players yet. They are added from the table, or with + New."}
+                : "No players yet."}
           </li>
         )}
       </ul>

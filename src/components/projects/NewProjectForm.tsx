@@ -48,7 +48,6 @@ export function NewProjectForm() {
           Créer
         </button>
       </div>
-      <p className="mt-2 text-xs text-muted">Il démarre en brouillon : remplis le contrat, puis valide-le.</p>
       {error && <p className="mt-2 text-xs text-red-500">{error}</p>}
     </form>
   );

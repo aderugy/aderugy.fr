@@ -31,10 +31,6 @@ export function HiddenEvents({ rules, sources }: { rules: HiddenEventRule[]; sou
   return (
     <section id="hidden-events" className="scroll-mt-4 rounded-lg border border-line bg-surface p-4 text-sm">
       <h2 className="font-medium">Hidden events</h2>
-      <p className="mt-0.5 text-xs text-muted">
-        Events you hid from your calendars: off the grid and out of the totals. Your calendars still have them. Hide one from its
-        detail on the week.
-      </p>
       {error && <p className="mt-2 text-xs text-red-500">{error}</p>}
       {groups.length === 0 ? (
         <p className="mt-3 text-xs text-muted">Nothing hidden.</p>

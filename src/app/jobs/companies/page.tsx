@@ -41,9 +41,6 @@ export default async function CompaniesPage() {
   return (
     <main className="mx-auto w-full max-w-3xl px-4 py-6 sm:px-6 sm:py-8">
       <h1 className="text-lg font-semibold tracking-tight">Companies</h1>
-      <p className="mt-1 text-xs text-muted">
-        One page per company, shared by every application to it. New companies come from new applications.
-      </p>
       {sorted.length === 0 ? (
         <p className="mt-10 text-center text-sm text-muted">None yet.</p>
       ) : (

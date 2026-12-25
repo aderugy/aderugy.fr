@@ -76,7 +76,7 @@ export function OfferPanel({ app }: { app: Application }) {
         </div>
       ) : (
         <p className="text-xs text-muted">
-          No copy saved yet. {app.offer_url ? "Fetch it, or paste the text if the site refuses." : "Add a link, or paste the text."}
+          No copy saved yet.
         </p>
       )}
     </Section>

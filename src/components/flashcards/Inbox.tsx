@@ -53,8 +53,7 @@ export function Inbox({ notes }: { notes: (Note & { deck_path: string })[] }) {
       </div>
       {notes.length === 0 && (
         <p className="mt-6 text-sm text-muted">
-          When Claude writes cards through the connector, they wait here until you accept them. Ask it, for instance, to turn a chapter of{" "}
-          <Link href="/maths" className="text-accent hover:underline">/maths</Link> or an interview prep into cards.
+          Nothing to review.
         </p>
       )}
       {error && <p className="mt-3 text-xs text-red-600">{error}</p>}

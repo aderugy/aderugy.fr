@@ -37,8 +37,7 @@ export function CategoryTree({
 
       {tree.length === 0 && !addingRoot && (
         <p className="py-4 text-xs text-muted">
-          No categories yet. Start with the broad ones — poker, studies, freelance —
-          then nest as the shape becomes clear.
+          No categories yet.
         </p>
       )}
 

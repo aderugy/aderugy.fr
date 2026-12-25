@@ -61,12 +61,10 @@ function NodeList({ trainer, nodes }: { trainer: Trainer; nodes: TrainerPage["no
   if (nodes.length === 0) {
     return (
       <div className="rounded-lg border border-line bg-surface p-4 text-sm text-muted">
-        No entry yet. In{" "}
+        No entry yet ·{" "}
         <Link href="/poker/spots" className="text-accent hover:underline">
           Solver notes
         </Link>
-        , open a {trainer.hero_seat} vs {trainer.villain_seat} spot, select the node where hands should start (a flop,
-        a decision, a bet to face…) and use “Train from here…”. Each hand is then played down the tree.
       </div>
     );
   }
@@ -121,9 +119,6 @@ function NodeList({ trainer, nodes }: { trainer: Trainer; nodes: TrainerPage["no
           );
         })}
       </ul>
-      <p className="text-[11px] text-muted">
-        Hands start at these nodes. Boards, lines and pots are re-read from the trees at the start of each session.
-      </p>
     </div>
   );
 }

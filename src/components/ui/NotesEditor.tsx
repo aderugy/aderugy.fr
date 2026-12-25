@@ -87,7 +87,7 @@ export function NotesEditor({
         className="w-full resize-y rounded border border-line bg-background px-2 py-1 font-mono text-xs outline-none focus:border-accent"
       />
       <div className="mt-1 flex items-center gap-2 text-xs">
-        <span className="flex-1 text-muted">Markdown · Ctrl+Enter to save · Esc to cancel</span>
+        <span className="flex-1 text-muted">Markdown</span>
         {(value || startClosed) && (
           <button onClick={cancel} className="text-muted hover:text-foreground">
             Cancel

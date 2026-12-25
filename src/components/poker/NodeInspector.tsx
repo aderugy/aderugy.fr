@@ -29,6 +29,7 @@ import {
   type SpotSetup,
 } from "@/lib/solver/types";
 import { terminalText } from "@/components/poker/format";
+import { Info } from "@/components/ui/Info";
 
 export type ImportResult =
   | { ok: true; message: string; warnings: string[] }
@@ -107,7 +108,7 @@ export function NodeInspector({
             {pio.link ? (
               <p className="break-all text-foreground">{pio.link.file}</p>
             ) : (
-              <p className="text-muted">None: link one to import this flop&apos;s decisions from the solver.</p>
+              <p className="text-muted">None</p>
             )}
             <button type="button" onClick={pio.onLink} className="mt-1.5 rounded border border-line px-2 py-1 hover:border-accent">
               {pio.link ? "Change…" : "Link a save…"}
@@ -463,12 +464,12 @@ function StrategyMeta({
           >
             Paste CSV
           </button>
+          <Info label="CSV format">
+            Header row <code>Hand,RAISE 180,CALL,FOLD…</code>: one action node each. Rows are combos (<code>4c3c</code>) or
+            hands (<code>AKs</code>). Bare sizes are NL1000 chips (<code>BET 45</code> = 4.5bb); <code>33%</code> or{" "}
+            <code>18bb</code> are read as written.
+          </Info>
         </div>
-        <p className="mt-1 text-[11px] text-muted">
-          Or press <kbd>Ctrl</kbd>+<kbd>V</kbd> with this strategy selected. Header row <code>Hand,RAISE 180,CALL,FOLD…</code> sets the actions and creates one
-          action node each; rows are combos (<code>4c3c</code>) or hands (<code>AKs</code>). Bare sizes are NL1000
-          chips (<code>BET 45</code> = 4.5bb); <code>33%</code> or <code>18bb</code> are read as written.
-        </p>
         {importResult && (
           <div
             className={[
@@ -536,9 +537,6 @@ function ActionEditor({
             ))}
           </select>
         </label>
-        <p className="text-xs text-muted">
-          One of the decision&apos;s options. Edit sizings in its grid editor.
-        </p>
       </div>
     );
   }

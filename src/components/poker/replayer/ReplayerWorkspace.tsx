@@ -159,7 +159,7 @@ export function ReplayerWorkspace({
         ) : loading ? (
           <Message>Loading…</Message>
         ) : (
-          <Message>Paste hand ids to replay them.</Message>
+          <Message>No hand yet.</Message>
         )}
       </main>
     </div>

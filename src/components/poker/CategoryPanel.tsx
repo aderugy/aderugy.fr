@@ -215,18 +215,12 @@ export function CategoryPanel({
         )}
       </div>
 
-      <p className="text-[11px] text-muted">
-        {brushCat ? (
-          <>
-            Painting <b className="font-medium" style={{ color: brushCat.color }}>{brushCat.name}</b>: click or drag over hands
-            {filter ? " (only the combos the filter keeps)" : ""}; again to take them out. Click a combo below for one at a time.
-          </>
-        ) : cats.length ? (
-          "Pick a category above to paint it on the grid."
-        ) : (
-          "Create a category, then paint hands on the grid or pick groups on the right."
-        )}
-      </p>
+      {brushCat && (
+        <p className="text-[11px] text-muted">
+          Painting <b className="font-medium" style={{ color: brushCat.color }}>{brushCat.name}</b>
+          {filter ? " · filtered combos only" : ""}
+        </p>
+      )}
 
       <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_minmax(190px,230px)]">
         <div>
@@ -657,9 +651,7 @@ function ComboDetail({
   const combos = hand ? handCombos(hand).filter((c) => !comboBlocked(c, dead) && range.has(c)) : [];
   return (
     <div className="mt-3 min-h-[13rem] border-t border-line pt-3 text-xs">
-      {!hand ? (
-        <p className="text-muted">Hover a hand (tap on a phone) to see its combos.</p>
-      ) : combos.length === 0 ? (
+      {!hand ? null : combos.length === 0 ? (
         <p className="text-muted">{hand}: not in range here.</p>
       ) : (
         <>
@@ -785,7 +777,6 @@ function GroupsPanel({
   if (sections.length === 0) return null;
   return (
     <div className="space-y-3 text-[11px]">
-      <p className="text-muted">Pick groups to filter: any in a section, all across sections.</p>
       {sections.map((s) => (
         <Section key={s.id} label={s.label}>
           {s.groups.map((g) => {

@@ -23,11 +23,6 @@ export default async function PokerPage() {
       <div className="min-h-0 flex-1 overflow-y-auto">
         <main className="mx-auto w-full max-w-3xl px-4 py-6 sm:px-6 sm:py-8">
           <h1 className="text-lg font-semibold tracking-tight">Calculator</h1>
-          <p className="mt-1 text-sm text-muted">
-            What a call needs, what a draw is worth, and how often a semi-bluff has to
-            get through. Everything in big blinds, with the site&apos;s rake taken off
-            the pot.
-          </p>
           <div className="mt-6">
             <PokerCalculator profiles={profiles} />
           </div>

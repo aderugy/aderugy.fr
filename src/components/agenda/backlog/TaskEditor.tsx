@@ -327,9 +327,6 @@ export function TaskEditor({
         <TaskHistory taskId={task.id} />
 
         {error && <p className="text-xs text-red-500">{error}</p>}
-        <p className="hidden text-[11px] text-muted sm:block">
-          Ctrl+Enter to save · Esc to close
-        </p>
       </form>
     </Sheet>
   );

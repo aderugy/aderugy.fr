@@ -215,7 +215,7 @@ export function ApplicationView({
               />
             )}
             {app.interviews.length === 0 && !scheduling && (
-              <p className="text-xs text-muted">None yet. Scheduling one puts it on the agenda and in Google.</p>
+              <p className="text-xs text-muted">None yet.</p>
             )}
             <div className="flex flex-col gap-3">
               {[...upcoming, ...past].map((i) => (

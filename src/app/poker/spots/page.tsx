@@ -31,10 +31,6 @@ export default async function SpotsPage() {
   return (
     <main className="mx-auto h-full w-full max-w-3xl overflow-y-auto px-4 py-6 sm:px-6 sm:py-8">
       <h1 className="text-lg font-semibold tracking-tight">Spots</h1>
-      <p className="mt-1 text-sm text-muted">
-        A spot is a solver tree — a preflop matchup like BTN vs BB SRP. Open one
-        to build its flop, strategies and lines.
-      </p>
       <div className="mt-6">
         <SpotList spots={spots} />
       </div>

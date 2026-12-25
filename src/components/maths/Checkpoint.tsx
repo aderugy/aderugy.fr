@@ -87,8 +87,8 @@ export default function Checkpoint({
       </h2>
       <p className="chrome text-muted mt-2">
         {lue
-          ? "Capsule déjà lue : entraînement libre, rien n'est enregistré."
-          : `${questions.length} questions à réussir pour terminer la capsule. Une réponse fausse ne dévoile pas la bonne.`}
+          ? "entraînement libre, rien n'est enregistré"
+          : `${questions.length} questions`}
       </p>
 
       <ol className="mt-4 space-y-6">

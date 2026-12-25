@@ -13,6 +13,7 @@ import {
   type CramFocus,
   type CramOrder,
 } from "@/lib/flashcards/cram";
+import { Info } from "@/components/ui/Info";
 
 /**
  * Start a cram session over a deck subtree and/or a tag (or everything):
@@ -62,7 +63,7 @@ export function CramForm({ deckId = null, tag = null, compact = false }: { deckI
       <button type="submit" className="rounded-md bg-accent px-3 py-1.5 text-white">
         Mobutu
       </button>
-      {!compact && <p className="w-full text-xs text-muted">No limit, nothing rescheduled. Missed cards come back a few cards later until you know them.</p>}
+      {!compact && <Info>No limit, nothing rescheduled. Missed cards come back until you know them.</Info>}
     </form>
   );
 }

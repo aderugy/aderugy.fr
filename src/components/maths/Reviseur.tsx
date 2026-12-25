@@ -80,10 +80,6 @@ export default function Reviseur({
     return (
       <div className="mx-auto w-full max-w-3xl px-4 py-16 sm:px-8">
         <p className="text-lg font-semibold tracking-tight">Rien à réviser aujourd&apos;hui.</p>
-        <p className="chrome text-muted mt-2">
-          Les cartes reviennent quand l&apos;ordonnanceur estime que la
-          rétention est retombée à 90 %.
-        </p>
         <Link href="/maths" className="chrome mt-6 inline-block text-accent hover:underline">
           retour au parcours
         </Link>

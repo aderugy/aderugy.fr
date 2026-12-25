@@ -70,9 +70,9 @@ export function DeckList({
             ) : past > 0 ? (
               "Today’s limits are reached"
             ) : decks.length ? (
-              "Nothing due. Come back tomorrow, or go Mobutu below."
+              "Nothing due."
             ) : (
-              "Create a deck, then add notes to it."
+              "No deck yet."
             )}
             {doneToday.reviews + doneToday.fresh > 0 && (
               <span> · {doneToday.reviews + doneToday.fresh} done today</span>

@@ -36,7 +36,7 @@ export function LinkedTasks({ app, categories, now }: { app: ApplicationDetail; 
     >
       {adding && <NewTask app={app} categories={categories} now={now} onDone={() => setAdding(false)} />}
       {app.tasks.length === 0 && !adding && (
-        <p className="text-xs text-muted">Prep, a follow-up email, the cover letter: they land in the backlog, linked here.</p>
+        <p className="text-xs text-muted">None yet.</p>
       )}
       <ul className={`space-y-1 text-xs ${pending ? "opacity-60" : ""}`}>
         {[...open, ...closed].map((t) => {

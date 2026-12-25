@@ -6,6 +6,7 @@ import { flattenTree, buildTree } from "@/lib/categories";
 import { fmtDuration, fmtTime, minutesOfDay } from "@/lib/time";
 import { deleteArchivedEvent, hideExternalEvent } from "@/server/actions/google";
 import type { CalendarSource, Category, ExternalEvent } from "@/lib/types";
+import { Info } from "@/components/ui/Info";
 
 /**
  * Read-only detail for an event mirrored from a calendar.
@@ -166,24 +167,17 @@ export function ExternalDetail({
             </button>
           )}
         </div>
-        <p className="text-muted">
-          Off the grid and out of the totals — your calendar keeps it. Show it again from{" "}
-          <Link href="/agenda/settings#hidden-events" className="underline hover:text-foreground">
-            settings
-          </Link>
-          .
-        </p>
       </div>
 
       {archived ? (
         <div className="mt-auto space-y-2">
           <div className="rounded border border-line bg-surface px-2 py-1.5">
-            <p className="font-medium">⧗ Archived</p>
-            <p className="mt-1 text-muted">
-              Your calendar deleted this once it was over. It stays on the grid
-              and still counts towards{" "}
-              {category ? category.path : "its category"} — the hours happened.
-              Nothing but you can remove it.
+            <p className="font-medium">
+              ⧗ Archived
+              <Info>
+                Your calendar deleted this once it was over. It stays on the grid and still counts towards{" "}
+                {category ? category.path : "its category"}.
+              </Info>
             </p>
             {event.archived_at && (
               <p className="mt-1 tabular-nums text-muted">
@@ -228,12 +222,10 @@ export function ExternalDetail({
         </div>
       ) : (
         <p className="mt-auto text-muted">
-          Read-only — this comes from your calendar. Change it there, or adjust the
-          calendar in{" "}
+          Read-only ·{" "}
           <Link href="/agenda/settings" className="underline hover:text-foreground">
-            settings
+            Calendar settings
           </Link>
-          .
         </p>
       )}
     </div>

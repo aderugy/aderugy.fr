@@ -25,10 +25,7 @@ export default function CorpusPage() {
         <h1 className="text-2xl font-semibold tracking-tight">Corpus</h1>
         <p className="chrome text-muted mt-1">
           {noeuds.length} nœud{noeuds.length > 1 ? "s" : ""} rédigé
-          {noeuds.length > 1 ? "s" : ""}, dans l&apos;ordre topologique du
-          graphe. Pour un PDF : imprimer cette page et choisir « Enregistrer au
-          format PDF ». Les rails, les boutons et les formulaires sont retirés à
-          l&apos;impression.
+          {noeuds.length > 1 ? "s" : ""}
         </p>
       </header>
 

@@ -67,8 +67,7 @@ export default async function RecherchePage({
 
       {requete && resultats.length === 0 && (
         <p className="chrome text-muted mt-4">
-          Aucun résultat. La recherche est conjonctive : tous les mots doivent
-          apparaître.
+          Aucun résultat.
         </p>
       )}
     </main>

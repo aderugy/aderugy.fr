@@ -3,6 +3,7 @@ import { RUBRIQUE, type Capsule, type ExerciseFile } from "@/lib/maths/content";
 import type { Avancement } from "@/lib/maths/progression/capsules";
 import type { AttemptRow } from "@/server/maths/data";
 import ListeExercices from "@/components/maths/ListeExercices";
+import { Info } from "@/components/ui/Info";
 
 const LIBELLE_RUBRIQUE = new Map<string, string>(
   RUBRIQUE.map((r) => [r.id, r.label]),
@@ -111,18 +112,18 @@ export default function Parcours({
 
       {boss.length > 0 && (
         <div id="test-de-sortie" className="border-line mt-8 scroll-mt-24 border-t pt-4">
-          <div className="flex flex-wrap items-baseline gap-x-3">
-            <h2 className="text-lg font-semibold tracking-tight">Test de sortie</h2>
+          <div className="mb-3 flex flex-wrap items-baseline gap-x-3">
+            <h2 className="text-lg font-semibold tracking-tight">
+              Test de sortie
+              <Info>
+                Réussir un de ces exercices, seul ou avec indice, remplit la condition « exercice
+                difficile » et permet de valider le nœud sans le parcourir.
+              </Info>
+            </h2>
             <span className="chrome text-muted">
               {bossVaincu ? "✓ réussi" : "à réussir pour la maîtrise"}
             </span>
           </div>
-          <p className="chrome text-muted mt-1 mb-3 max-w-[70ch]">
-            Les exercices les plus difficiles du nœud. En réussir un, seul ou
-            avec indice, remplit la condition « exercice difficile » de la
-            maîtrise ; c&apos;est aussi le test qui permet de valider le nœud
-            sans le parcourir.
-          </p>
           <ListeExercices
             nodeId={nodeId}
             exercices={boss}

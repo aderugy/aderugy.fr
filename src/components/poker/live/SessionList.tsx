@@ -208,7 +208,6 @@ function StartForm({ last, venues, onCancel }: { last: SessionRow | null; venues
         <input type="checkbox" checked={fill} onChange={(e) => setFill(e.target.checked)} className="mt-0.5 size-4 accent-[var(--accent)]" />
         <span>
           Fill the other seats with unknown players
-          <span className="block text-xs text-muted">Tag and note them right away; name them when you know who they are.</span>
         </span>
       </label>
       <button type="button" onClick={() => setMoreOpen((x) => !x)} className="text-xs text-muted">

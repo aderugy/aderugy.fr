@@ -33,7 +33,6 @@ export function LiveTagManager({ tags, counts }: { tags: LiveTag[]; counts: Reco
   return (
     <main className={`mx-auto h-full w-full max-w-xl overflow-y-auto px-4 py-6 sm:px-6 sm:py-8 ${pending ? "opacity-80" : ""}`}>
       <h1 className="text-lg font-semibold tracking-tight">Tags</h1>
-      <p className="mt-1 text-xs text-muted">How you read a player: fish, reg, nit, maniac, calling station… A player can carry several, and their colours show on the table.</p>
 
       <form
         onSubmit={(e) => {

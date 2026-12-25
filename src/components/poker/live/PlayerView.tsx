@@ -178,7 +178,7 @@ function Upgrade({
       )}
       {mode === "merge" && (
         <div className="mt-2">
-          <p className="mb-2 text-xs text-muted">Their tags, notes, description, seats and hands move to the player you pick.</p>
+          <p className="mb-2 text-xs text-muted">Their notes and hands move to:</p>
           <PlayerPicker
             players={knownPlayers}
             tags={tags}

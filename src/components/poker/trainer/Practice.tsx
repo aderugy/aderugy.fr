@@ -21,6 +21,7 @@ import { PokerTable } from "@/components/poker/trainer/PokerTable";
 import { BoardCards, PlayingCard } from "@/components/poker/trainer/Cards";
 import { ActionRow, BandBar, EndBanner, GradeCounts, HandLine, ReplayBar, fmt } from "@/components/poker/trainer/parts";
 import { GRADE_STYLES } from "@/components/poker/trainer/grades";
+import { Info } from "@/components/ui/Info";
 
 type Stats = {
   /** Decisions answered. */
@@ -341,7 +342,7 @@ export function Practice({ trainer, entryCount }: { trainer: Trainer; entryCount
       <div className="rounded-lg border border-line bg-surface p-6 text-center">
         <p className="text-sm text-muted">
           {entryCount === 0
-            ? "No entry yet. Open Solver notes, select a node and use “Train from here…”."
+            ? "No entry yet."
             : `${entryCount} entr${entryCount > 1 ? "ies" : "y"} · hero ${trainer.hero_seat} vs ${trainer.villain_seat}`}
         </p>
         {error && <p className="mt-2 text-sm text-red-500">{error}</p>}
@@ -354,8 +355,8 @@ export function Practice({ trainer, entryCount }: { trainer: Trainer; entryCount
           {phase === "starting" ? "Dealing…" : "Start a session"}
         </button>
         <p className="mt-3 text-[11px] text-muted">
-          Each hand is played down the tree until it ends. Every decision shows a number 0–99: play the action whose
-          band holds it — bands follow the buttons left to right.
+          RNG 0–99
+          <Info label="RNG">Play the action whose band holds the number. Bands follow the buttons, left to right.</Info>
         </p>
       </div>
     );

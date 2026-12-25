@@ -142,7 +142,7 @@ export function SessionScreen({ data }: { data: SessionBundle }) {
           <section>
             <h2 className="mb-1 text-xs font-medium tracking-wide text-muted uppercase">Hands</h2>
             {hands.length === 0 ? (
-              <p className="text-xs text-muted">None yet. “+ Hand” at the bottom enters one.</p>
+              <p className="text-xs text-muted">None yet.</p>
             ) : (
               <ul className="divide-y divide-line rounded-lg border border-line bg-surface">
                 {[...hands].reverse().map((h) => (
@@ -381,8 +381,7 @@ function SeatSheet({
     return (
       <Sheet open onClose={onClose} title={title}>
         <p className="mb-2 text-xs text-muted">
-          {player ? "Wrong person? Pick who it really is." : "Who is it? Pick them, add them, or keep them as an unknown to tag and note."} Their whole stay in
-          this seat is updated.
+          Who is it?
         </p>
         <PlayerPicker
           players={players}
@@ -424,7 +423,6 @@ function SeatSheet({
           }}
           className="space-y-2"
         >
-          <p className="text-xs text-muted">They join your known players, with their tags, notes and description.</p>
           <input autoFocus value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Name or nickname" className={INPUT} />
           <ErrorLine error={error} />
           <button type="submit" disabled={pending || !newName.trim()} className="w-full rounded-lg bg-accent py-2.5 text-sm font-medium text-white disabled:opacity-50">
@@ -441,7 +439,7 @@ function SeatSheet({
     return (
       <Sheet open onClose={onClose} title={title}>
         <p className="mb-2 text-xs text-muted">
-          Who is it? Their tags, notes, description and hands move to that player, everywhere this unknown appears.
+          Their notes and hands move to:
         </p>
         <PlayerPicker
           players={players}

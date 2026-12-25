@@ -152,7 +152,6 @@ export function QuickAdd({
               <span style={{ color: parsed.priority && parsed.priority <= 2 ? PRIORITY_STYLE[parsed.priority].color : undefined }}>
                 {PRIORITY_STYLE[parsed.priority ?? 3].label}
               </span>
-              <span className="hidden sm:inline">Enter to add · edit the rest after</span>
             </>
           )}
         </div>

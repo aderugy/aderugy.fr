@@ -122,11 +122,7 @@ function HoverDetail({
   }, [hand, dead, stats]);
 
   if (!hand) {
-    return (
-      <p className={side ? "text-xs text-muted" : "mt-3 min-h-[22rem] border-t border-line pt-3 text-xs text-muted"}>
-        Hover a hand to see its combo breakdown.
-      </p>
-    );
+    return side ? null : <div className="mt-3 min-h-[22rem] border-t border-line" />;
   }
 
   const handVec = handDisplayVector(weights, hand, len) ?? zeroVector(len);

@@ -173,12 +173,6 @@ export function RakeMenu({
               No presets loaded — set the rake by hand.
             </p>
           )}
-
-          <p className="mt-3 text-[11px] leading-relaxed text-muted">
-            Taken as <span className="font-mono">min(percent × pot, cap)</span> and removed
-            from the pot before it pays your call. Your choice is remembered on this
-            device.
-          </p>
         </div>
       )}
     </div>

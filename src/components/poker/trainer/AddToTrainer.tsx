@@ -107,7 +107,6 @@ export function TrainFromHere({ node, setup, ns }: { node: PokerNode; setup: Spo
                 pot {fmtBb(totalPot(s))} · {fmtBb(effectiveStack(s))} behind
               </span>
             </div>
-            <p>Each hand starts here and is played down the tree until it ends or the tree stops.</p>
           </div>
 
           {error && <p className="text-[11px] text-red-500">{error}</p>}
