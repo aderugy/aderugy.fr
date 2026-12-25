@@ -12,6 +12,7 @@ import {
   paintHand,
   pureVector,
   remapWeights,
+  vectorTotal,
   zeroVector,
 } from "@/lib/solver/strategy";
 import {
@@ -24,7 +25,7 @@ import {
   type StrategyWeights,
 } from "@/lib/solver/types";
 import { Segmented } from "@/components/poker/ui";
-import { CellBars } from "@/components/poker/StrategyGrid";
+import { CellBars, CellLabel } from "@/components/poker/StrategyGrid";
 
 type Mode = "paint" | "inspect";
 
@@ -479,13 +480,11 @@ function Grid({
             title={hand}
             className={[
               "relative aspect-square overflow-hidden rounded-sm border border-line text-[10px] font-semibold sm:text-[13px]",
-              blocked ? "opacity-25" : "",
+              blocked ? "opacity-40" : "",
             ].join(" ")}
           >
             <CellBars actions={actions} vector={vec} />
-            <span className="absolute inset-0 flex items-center justify-center text-white mix-blend-difference">
-              {hand}
-            </span>
+            <CellLabel hand={hand} on={!!vec && vectorTotal(vec) > 0} />
           </button>
         );
       })}

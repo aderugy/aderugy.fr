@@ -4,11 +4,26 @@ import { GRID_HANDS, RANKS, comboBlocked, handCombos } from "@/lib/solver/cards"
 import { comboVector, handDisplayVector, vectorTotal } from "@/lib/solver/strategy";
 import type { StrategyAction, StrategyWeights } from "@/lib/solver/types";
 
+/** A hand's label in a cell: white with a dark outline, read on every action colour and on the empty part. */
+const OUTLINE = "0 0 2px rgb(0 0 0 / 0.9), 0 0 2px rgb(0 0 0 / 0.9), 0 0 1px rgb(0 0 0 / 0.9), 0 1px 1px rgb(0 0 0 / 0.6)";
+
+/** The hand's name over its bars; greyed when the hand is not in range. */
+export function CellLabel({ hand, on }: { hand: string; on: boolean }) {
+  return (
+    <span
+      className={`absolute inset-0 flex items-center justify-center ${on ? "text-white" : "font-normal text-muted/70"}`}
+      style={on ? { textShadow: OUTLINE } : undefined}
+    >
+      {hand}
+    </span>
+  );
+}
+
 /**
  * The colour bars that fill one hand cell. Actions sit side by side in
  * proportion to each other; when the frequencies sum to less than 100% (the
  * hand is only partly in range) the bars fill that share of the cell's height,
- * from the bottom up, and the rest stays background grey.
+ * from the bottom up, over a grey a step away from the background of empty cells.
  */
 export function CellBars({
   actions,
@@ -21,7 +36,7 @@ export function CellBars({
   if (!vector || total <= 0) return <span className="absolute inset-0 bg-background" />;
   const height = Math.min(100, total);
   return (
-    <span className="absolute inset-0 flex flex-col justify-end bg-background">
+    <span className="absolute inset-0 flex flex-col justify-end bg-foreground/25">
       <span className="flex w-full" style={{ height: `${height}%` }}>
         {actions.map((action, i) => {
           const w = ((vector[i] ?? 0) / total) * 100;
@@ -107,16 +122,12 @@ export function StrategyGrid({
             className={[
               "relative aspect-square overflow-hidden",
               mini ? "" : "rounded-sm border text-[10px] font-semibold sm:text-[13px]",
-              mini ? "" : hovered === hand ? "border-accent ring-1 ring-accent" : "border-line",
-              blocked ? "opacity-25" : "",
+              mini ? "" : hovered === hand ? "z-10 border-accent ring-2 ring-accent" : "border-line",
+              blocked ? "opacity-40" : "",
             ].join(" ")}
           >
             <CellBars actions={shown} vector={vec} />
-            {!mini && (
-              <span className="absolute inset-0 flex items-center justify-center text-black">
-                {hand}
-              </span>
-            )}
+            {!mini && <CellLabel hand={hand} on={!!vec && vectorTotal(vec) > 0} />}
           </div>
         );
       })}
