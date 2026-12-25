@@ -55,13 +55,16 @@ The poker desktop app for Windows, and the local bridge between aderugy.fr and P
     Groups view with every class and group as one row. Similarity: how alike the range (or the selection) plays on two
     cards, combo by combo, as a card × card matrix, clusters (→ Groups writes them as the runout groups) and the closest
     cards to one (`spread.ts`, `pages/PioSpread.tsx`). Runout groups and reports, and notes on any node, stay on this computer (localStorage, per save and node).
-  - **Trainer**: groups of saves to train on (`pages/Trainer.tsx`, logic in `pioTrainer.ts`). A group lists saves and whole
+  - **Trainer**: groups of saves to train on (`pages/Trainer.tsx`, the drill in `pages/TrainerDrill.tsx`, logic in `pioTrainer.ts`). A group lists saves and whole
     folders (read at each start, so new solves come in), the hero's side (or both), full hands or one street, and when
     results show. Each hand takes a save (each once before any repeats), deals both players a combo from their ranges and
     goes down the tree: the villain plays his combo's strategy, cards come at random, rivers the save lacks are re-solved on
     the fly. Answers are graded like the site's trainers (a roll 0–99 in the combo's frequencies), plus the EV lost against
     the combo's best action; *Pio ↗* opens the decision in the Pio page. 1–9 answer, Space goes on. The next hand is dealt
-    while the last one is reviewed. Groups and results stay on this computer (localStorage).
+    while the last one is reviewed. One to four tables at once: keys go to the table in focus, which moves by itself to the
+    one waiting the longest (Tab or a click to choose). PioSOLVER holds one save at a time, so every request goes through one
+    queue (`solverQueue.ts`: what a table waits for first, then the save already loaded), and what follows each possible
+    answer is read while the hero thinks. Groups and results stay on this computer (localStorage).
   - **Converter**: range text between PioSOLVER (`AA,AKs:0.8`) and Flopzilla (`AA,[80.0000]AKs,AcQc[/80.0000]`, as it exports): two boxes, type
     or paste in either and the other follows; the range on the grid underneath (`rangeFormat.ts`). Hands, ranges and
     combos are written the same in both; Pio gets plain hands (99-66 → 99,88,77,66).

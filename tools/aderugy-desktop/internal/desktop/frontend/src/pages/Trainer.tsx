@@ -1,70 +1,33 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { StrategyGrid } from "@/components/poker/StrategyGrid";
-import { BoardCards } from "@/components/poker/trainer/Cards";
-import { GRADE_STYLES } from "@/components/poker/trainer/grades";
-import { ActionRow, BandBar, EndBanner, fmt, HandLine, ReplayBar } from "@/components/poker/trainer/parts";
-import { PokerTable } from "@/components/poker/trainer/PokerTable";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Segmented } from "@/components/poker/ui";
-import { comboCards } from "@/lib/solver/cards";
 import { desktopApp, type PioFileEntry } from "@/lib/solver/desktopApp";
-import { totalPot } from "@/lib/solver/gameState";
-import { pioWeights } from "@/lib/solver/pio";
-import { STREET_LABELS } from "@/lib/solver/types";
-import { framesAfter, type Frame } from "@/lib/trainer/replay";
-import { sceneFromState } from "@/lib/trainer/scene";
-import { normalize } from "@/lib/trainer/score";
-import { GRADE_LABELS } from "@/lib/trainer/types";
 import { load, store } from "../api";
 import {
   accuracy,
   addMember,
-  addToStats,
-  answerTally,
-  type Ask,
   avgLoss,
   baseName,
   covered,
-  evLoss,
   expand,
-  fileBag,
-  grade,
   type Group,
-  handTally,
-  heroHand,
   newGroup,
   NO_STATS,
   NO_TALLY,
   parseGroups,
   parseStats,
-  type PioHand,
-  playOn,
   seatsOf,
-  type Source,
-  startHand,
   sumTally,
+  TABLES,
   type Tally,
 } from "../pioTrainer";
-import { cx, typing, useLocal } from "./pioShared";
+import { cx, useLocal } from "./pioShared";
 import { errText, SearchIcon } from "./pio/common";
+import { Drill, loss, type OpenPio, pct, statsKey } from "./TrainerDrill";
 
 const GROUPS_KEY = "aderugy-desktop.trainer.groups";
 const CURRENT_KEY = "aderugy-desktop.trainer.group";
 const DIR_KEY = "aderugy-desktop.trainer.dir";
-const statsKey = (id: string) => `aderugy-desktop.trainer.stats:${id}`;
 
-const SOURCE: Source = {
-  tree: desktopApp.tree,
-  node: desktopApp.node,
-  // Rivers a no_rivers save lacks are re-solved on the fly.
-  decision: (file, id) => desktopApp.decision(file, id, true),
-  handOrder: desktopApp.handOrder,
-};
-
-/** Opens the Pio page on a node of a save. */
-export type OpenPio = (file: string, id: string, hand: string) => void;
-
-const pct = (x: number | null) => (x == null ? "—" : `${Math.round(x)}%`);
-const loss = (x: number | null) => (x == null ? "—" : x.toFixed(2));
 
 /**
  * Training on PioSOLVER saves: groups of saves and folders on the left; a
@@ -250,6 +213,14 @@ function GroupView({
               { id: "each", label: "Each" },
               { id: "hand_end", label: "End" },
             ]}
+          />
+        </Option>
+        <Option label="Tables" title="Tables played at once">
+          <Segmented
+            size="sm"
+            value={String(group.tables)}
+            onChange={(n) => onChange({ ...group, tables: Number(n) })}
+            options={TABLES.map((n) => ({ id: String(n), label: String(n) }))}
           />
         </Option>
         <div className="ml-auto flex items-center gap-2">
@@ -467,428 +438,5 @@ function SavePicker({ active, group, onChange }: { active: boolean; group: Group
         ))}
       </ul>
     </section>
-  );
-}
-
-/* ----------------------------------------------------------------- drill */
-
-/**
- * `loading`: the solver is being read. `replay`: the table plays out what
- * happened. `deciding`: hero must act. `feedback`: the answer's result.
- * `over`: the hand is finished.
- */
-type View = "loading" | "replay" | "deciding" | "feedback" | "over";
-
-type Replay = { frames: Frame[]; i: number; then: () => void };
-
-/** Saves tried in a row before giving up on dealing a hand. */
-const TRIES = 5;
-
-function Drill({
-  active,
-  group,
-  files,
-  notice,
-  onEnd,
-  onOpenPio,
-}: {
-  active: boolean;
-  group: Group;
-  files: string[];
-  notice: string | null;
-  onEnd: () => void;
-  onOpenPio: OpenPio;
-}) {
-  const [stats, setStats] = useLocal(statsKey(group.id), NO_STATS, parseStats);
-  const statsRef = useRef(stats);
-  const [session] = useState(() => ({ id: crypto.randomUUID(), at: new Date().toISOString() }));
-  const [hand, setHand] = useState<PioHand | null>(null);
-  const [view, setView] = useState<View>("loading");
-  const [replay, setReplay] = useState<Replay | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [skipped, setSkipped] = useState<string | null>(notice);
-  /** The decision looked at in the panel (null: the last one). */
-  const [picked, setPicked] = useState<number | null>(null);
-  const opts = useMemo(() => ({ oneStreet: group.oneStreet }), [group.oneStreet]);
-
-  const alive = useRef(true);
-  const bag = useRef<(() => string | null) | null>(null);
-  /** The next hand, dealt while this one is being reviewed. */
-  const upcoming = useRef<Promise<PioHand> | null>(null);
-  /** The rest of the hand after the last answer. */
-  const rest = useRef<Promise<PioHand> | null>(null);
-  /** What to do again after an error. */
-  const again = useRef<() => void>(() => {});
-  const replayRef = useRef<Replay | null>(null);
-
-  const record = useCallback(
-    (file: string, t: Tally) => {
-      statsRef.current = addToStats(statsRef.current, session, file, t);
-      setStats(statsRef.current);
-    },
-    [session, setStats],
-  );
-
-  const dealOne = useCallback(async (): Promise<PioHand> => {
-    bag.current ??= fileBag(files);
-    let why: unknown = null;
-    for (let i = 0; i < Math.min(TRIES, files.length); i++) {
-      const file = bag.current();
-      if (!file) break;
-      try {
-        return await startHand(SOURCE, file, group.hero, opts);
-      } catch (e) {
-        why = e;
-        // A solver that is off or busy fails for every save: say it at once.
-        const code = (e as { code?: string }).code;
-        if (code && !["not_found", "not_cfr", "forbidden_path", "solver_error"].includes(code)) throw e;
-        if (alive.current) setSkipped(`${baseName(file)}: ${errText(e)}`);
-      }
-    }
-    throw why ?? new Error("No save to play");
-  }, [files, group.hero, opts]);
-
-  const prepare = useCallback(() => {
-    if (upcoming.current) return;
-    upcoming.current = dealOne();
-    // Handled when it is dealt.
-    upcoming.current.catch(() => {});
-  }, [dealOne]);
-
-  const play = useCallback((frames: Frame[], then: () => void) => {
-    const r = frames.length ? { frames, i: 0, then } : null;
-    replayRef.current = r;
-    setReplay(r);
-    if (r) setView("replay");
-    else then();
-  }, []);
-
-  const finishReplay = useCallback(() => {
-    const r = replayRef.current;
-    if (!r) return;
-    replayRef.current = null;
-    setReplay(null);
-    r.then();
-  }, []);
-
-  useEffect(() => {
-    if (!replay) return;
-    const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-    const t = window.setTimeout(
-      () => {
-        if (replayRef.current !== replay) return;
-        if (replay.i + 1 < replay.frames.length) {
-          const next = { ...replay, i: replay.i + 1 };
-          replayRef.current = next;
-          setReplay(next);
-        } else finishReplay();
-      },
-      replay.frames[replay.i].ms * (reduce ? 0.5 : 1),
-    );
-    return () => window.clearTimeout(t);
-  }, [replay, finishReplay]);
-
-  /** Shows a hand that moved: what happened since `from`, then hero's turn or the end. */
-  const show = useCallback(
-    (h: PioHand, from: number) => {
-      setHand(h);
-      if (h.end) {
-        record(h.table.file, handTally(h));
-        prepare();
-      }
-      play(framesAfter(h, from), () => setView(h.end ? "over" : "deciding"));
-    },
-    [play, prepare, record],
-  );
-
-  const deal = useCallback(() => {
-    setError(null);
-    setPicked(null);
-    setView("loading");
-    prepare();
-    const p = upcoming.current!;
-    void p
-      .then((h) => {
-        if (!alive.current || upcoming.current !== p) return;
-        upcoming.current = null;
-        show(h, -1);
-      })
-      .catch((e) => {
-        if (!alive.current || upcoming.current !== p) return;
-        upcoming.current = null;
-        again.current = deal;
-        setError(errText(e));
-      });
-  }, [prepare, show]);
-
-  const goOn = useCallback(
-    (h: PioHand) => {
-      setError(null);
-      setPicked(null);
-      setView("loading");
-      const p = (rest.current ??= playOn(SOURCE, h, opts));
-      void p
-        .then((next) => {
-          if (!alive.current || rest.current !== p) return;
-          rest.current = null;
-          show(next, next.decisions.length - 1);
-        })
-        .catch((e) => {
-          if (!alive.current || rest.current !== p) return;
-          rest.current = null;
-          again.current = () => goOn(h);
-          setError(errText(e));
-        });
-    },
-    [opts, show],
-  );
-
-  const begun = useRef(false);
-  useEffect(() => {
-    alive.current = true;
-    if (!begun.current) {
-      begun.current = true;
-      deal();
-    }
-    return () => {
-      alive.current = false;
-    };
-  }, [deal]);
-
-  const choose = useCallback(
-    (i: number) => {
-      if (view !== "deciding" || !hand?.pending || !hand.pending.actions[i]) return;
-      const h = grade(hand, i);
-      record(h.table.file, answerTally(h.decisions[h.decisions.length - 1]));
-      setHand(h);
-      // Read the rest while the result is on screen.
-      rest.current = playOn(SOURCE, h, opts);
-      rest.current.catch(() => {});
-      if (group.feedback === "each") setView("feedback");
-      else goOn(h);
-    },
-    [view, hand, group.feedback, goOn, opts, record],
-  );
-
-  const proceed = useCallback(() => {
-    if (error) again.current();
-    else if (view === "replay") finishReplay();
-    else if (view === "feedback" && hand) goOn(hand);
-    else if (view === "over") deal();
-  }, [error, view, hand, finishReplay, goOn, deal]);
-
-  useEffect(() => {
-    if (!active) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (typing(e) || e.ctrlKey || e.metaKey || e.altKey) return;
-      const n = Number(e.key);
-      if (n >= 1 && view === "deciding") {
-        e.preventDefault();
-        choose(n - 1);
-      } else if (e.key === " " || e.key === "Enter" || e.key === "ArrowRight") {
-        e.preventDefault();
-        if (!e.repeat) proceed();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [active, view, choose, proceed]);
-
-  const frame = replay ? replay.frames[replay.i] : null;
-  const last = hand?.decisions[hand.decisions.length - 1];
-  const asked = view === "deciding" ? hand?.pending : view === "feedback" ? last : null;
-  const scene = useMemo(
-    () =>
-      hand &&
-      sceneFromState({
-        state: frame ? frame.state : asked ? asked.state : hand.state,
-        heroSeat: hand.heroSeat,
-        villainSeat: hand.villainSeat,
-        stackBb: hand.table.stack / 10,
-        heroActions: !frame && asked ? asked.actions : [],
-      }),
-    [hand, frame, asked],
-  );
-
-  const mine = stats.sessions.find((s) => s.id === session.id)?.tally ?? NO_TALLY;
-  const over = view === "over";
-  // The solution shows after the answer, or once the hand is over: never before.
-  const solved = !!hand && (group.feedback === "each" ? hand.decisions.length > 0 : over);
-  const index = hand ? Math.min(picked ?? hand.decisions.length - 1, hand.decisions.length - 1) : -1;
-  const shown = solved ? hand?.decisions[index] : undefined;
-  const terminal = frame ? frame.state.terminal : over ? hand?.state.terminal : null;
-  const ended = !!hand?.end && (over || !!frame?.end);
-  const villain = ended && (hand.end!.reason === "showdown" || hand.end!.reason === "allin") ? hand.villainCombo : null;
-
-  return (
-    <div className="flex h-full min-h-0 flex-col">
-      <div className="flex h-9 shrink-0 items-center gap-5 border-b border-line px-4 text-xs">
-        <span className="font-semibold">{group.name}</span>
-        <Figure label="Hands" value={String(mine.hands)} />
-        <Figure label="Correct" value={pct(accuracy(mine))} title={`${mine.correct} / ${mine.decisions}`} />
-        <Figure label="Blunders" value={String(mine.blunders)} />
-        <Figure label="EV lost" value={loss(avgLoss(mine))} title="bb per decision, against the best action of each combo" />
-        {skipped && (
-          <button type="button" onClick={() => setSkipped(null)} title="Dismiss" className="min-w-0 truncate text-amber-600">
-            {skipped}
-          </button>
-        )}
-        <button type="button" onClick={onEnd} className="ml-auto shrink-0 rounded-md border border-line px-3 py-1 hover:border-red-500 hover:text-red-500">
-          End
-        </button>
-      </div>
-
-      <div className="flex min-h-0 flex-1">
-        <main className="flex min-w-0 flex-1 flex-col justify-center gap-3 overflow-y-auto p-4">
-          {hand && scene && (
-            <>
-              <div className="mx-auto flex w-full max-w-3xl items-center justify-between text-xs text-muted">
-                <span className="truncate" title={hand.table.file}>
-                  {baseName(hand.table.file)}
-                </span>
-                <span className="shrink-0">
-                  {hand.heroSeat} vs {hand.villainSeat}
-                </span>
-              </div>
-              <div onClick={frame ? finishReplay : undefined}>
-                <PokerTable
-                  scene={scene}
-                  combo={hand.combo}
-                  villainCombo={villain}
-                  handKey={hand.id}
-                  bubble={frame?.bubble ?? null}
-                  sweep={frame?.sweep ?? false}
-                  dealt={frame?.dealt ?? []}
-                  toAct={frame ? (frame.end ? null : frame.state.toAct) : view === "deciding" ? hand.heroSeat : null}
-                  winner={ended && terminal?.kind === "fold" ? terminal.winner : null}
-                />
-              </div>
-            </>
-          )}
-          <div className="mx-auto mt-2 min-h-[3.75rem] w-full max-w-3xl">
-            {error ? (
-              <div className="flex items-center gap-3 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm">
-                <span className="min-w-0 flex-1">{error}</span>
-                <button type="button" onClick={proceed} className="rounded-md border border-line px-2 py-0.5 text-xs hover:bg-inset">
-                  Retry
-                </button>
-              </div>
-            ) : frame && replay ? (
-              <ReplayBar frame={frame} index={replay.i} count={replay.frames.length} onSkip={finishReplay} />
-            ) : asked && scene ? (
-              <ActionRow decision={asked} scene={scene} answered={view === "feedback"} onChoose={choose} />
-            ) : over && hand ? (
-              <EndBanner hand={hand} />
-            ) : (
-              <p className="py-4 text-center text-xs text-muted">{hand ? "Solver…" : "Loading the save…"}</p>
-            )}
-          </div>
-        </main>
-
-        <aside className="flex w-[25rem] shrink-0 flex-col border-l border-line">
-          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
-            {hand && <HandLine hand={frame ? { ...hand, state: frame.state } : hand} />}
-            {hand && solved && hand.decisions.length > 1 && (
-              <div className="flex flex-wrap gap-1">
-                {hand.decisions.map((d, i) => (
-                  <button
-                    key={i}
-                    type="button"
-                    onClick={() => setPicked(i)}
-                    aria-pressed={i === index}
-                    title={d.scored ? GRADE_LABELS[d.scored.grade] : ""}
-                    className={cx("rounded-md border px-2 py-0.5 text-xs", i === index ? "border-accent font-semibold" : "border-line text-muted hover:text-foreground")}
-                  >
-                    <span className={cx("mr-1.5 inline-block size-2 rounded-full", d.scored && GRADE_STYLES[d.scored.grade])} />
-                    {STREET_LABELS[d.state.street]}
-                  </button>
-                ))}
-              </div>
-            )}
-            {hand && shown && <Solution hand={hand} d={shown} onOpenPio={onOpenPio} />}
-          </div>
-          {(view === "feedback" || over) && !error && (
-            <div className="border-t border-line p-3">
-              <button type="button" onClick={proceed} title="Space" className="w-full rounded-lg bg-accent py-2 text-sm font-medium text-white">
-                {over ? "Next hand" : "Continue"}
-              </button>
-            </div>
-          )}
-        </aside>
-      </div>
-    </div>
-  );
-}
-
-function Figure({ label, value, title }: { label: string; value: string; title?: string }) {
-  return (
-    <span className="shrink-0" title={title}>
-      <span className="text-muted">{label}</span> <b className="tabular-nums">{value}</b>
-    </span>
-  );
-}
-
-/** What the solver does with hero's combo at a decision answered, and with the whole range. */
-function Solution({ hand, d, onOpenPio }: { hand: PioHand; d: Ask; onOpenPio: OpenPio }) {
-  const [hover, setHover] = useState<number | null>(null);
-  const weights = useMemo(() => {
-    const w = pioWeights(d.data, hand.table.handOrder, d.state.board);
-    // Deep in the tree every hand is only partly there: the most present one fills its cell.
-    const top = Math.max(0, ...Object.values(w.hands).map((v) => v.reduce((x, y) => x + y, 0)));
-    const k = top > 0 ? 100 / top : 1;
-    const scale = (r: Record<string, number[]>) => Object.fromEntries(Object.entries(r).map(([h, v]) => [h, v.map((x) => x * k)]));
-    return { hands: scale(w.hands), combos: scale(w.combos) };
-  }, [d, hand.table.handOrder]);
-  const scored = d.scored;
-  if (!scored) return null;
-  const freqs = normalize(d.vector) ?? [];
-  const lost = evLoss(d);
-  const cls = heroHand(hand);
-  return (
-    <div className="space-y-2.5">
-      <div className="flex items-center gap-2 text-sm">
-        <span className={cx("rounded px-1.5 py-0.5 text-xs font-semibold", GRADE_STYLES[scored.grade])}>{GRADE_LABELS[scored.grade]}</span>
-        {hand.combo && <BoardCards cards={[...comboCards(hand.combo)]} size="xs" />}
-        {lost != null && (
-          <span className="tabular-nums text-muted" title={`Against the best action · pot ${fmt(totalPot(d.state))} bb`}>
-            {lost < 0.005 ? "no EV lost" : `−${lost.toFixed(2)} bb`}
-          </span>
-        )}
-        <button
-          type="button"
-          onClick={() => onOpenPio(hand.table.file, d.nodeId, cls)}
-          title="Study this decision in the Pio page"
-          className="ml-auto rounded-md border border-line px-2 py-0.5 text-xs text-muted hover:border-accent hover:text-foreground"
-        >
-          Pio ↗
-        </button>
-      </div>
-      <BandBar vector={d.vector} colors={d.actions.map((a) => a.color)} labels={d.actions.map((a) => a.label)} rng={d.rng} />
-      <table className="w-full text-xs tabular-nums">
-        <thead className="text-muted">
-          <tr>
-            <th />
-            <th className="text-right font-normal">Freq</th>
-            <th className="text-right font-normal">EV (bb)</th>
-          </tr>
-        </thead>
-        <tbody onPointerLeave={() => setHover(null)}>
-          {d.actions.map((a, i) => (
-            <tr key={a.id} onPointerEnter={() => setHover(i)} className={i === scored.expectedIndex ? "font-semibold" : ""}>
-              <td className="py-0.5">
-                <span className="mr-1.5 inline-block size-2.5 rounded-sm align-middle" style={{ backgroundColor: a.color }} />
-                {a.label}
-                {i === d.chosenIndex && <span className={cx("ml-1.5 font-normal", i === scored.expectedIndex ? "text-emerald-600" : "text-red-500")}>you</span>}
-              </td>
-              <td className="text-right">{fmt(Math.round((freqs[i] ?? 0) * 10) / 10)}%</td>
-              <td className="text-right">{loss(d.evs[i])}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      <div className="[&_.aspect-square]:text-[10px]">
-        <StrategyGrid actions={d.actions} weights={weights} dead={new Set(d.state.board)} hovered={cls} isolate={hover} />
-      </div>
-    </div>
   );
 }

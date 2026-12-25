@@ -41,10 +41,14 @@ export type Group = {
   /** The hand stops when the first street hero played is over. */
   oneStreet: boolean;
   feedback: Feedback;
+  /** Tables played at once. */
+  tables: number;
 };
 
+export const TABLES = [1, 2, 3, 4];
+
 export function newGroup(name: string): Group {
-  return { id: crypto.randomUUID(), name, members: [], hero: "both", oneStreet: false, feedback: "each" };
+  return { id: crypto.randomUUID(), name, members: [], hero: "both", oneStreet: false, feedback: "each", tables: 1 };
 }
 
 /** Groups as stored, whatever is in there. */
@@ -63,6 +67,7 @@ export function parseGroups(raw: unknown): Group[] {
         hero: g.hero === "OOP" || g.hero === "IP" ? g.hero : "both",
         oneStreet: g.oneStreet === true,
         feedback: g.feedback === "hand_end" ? "hand_end" : "each",
+        tables: TABLES.includes(g.tables as number) ? (g.tables as number) : 1,
       } satisfies Group,
     ];
   });
