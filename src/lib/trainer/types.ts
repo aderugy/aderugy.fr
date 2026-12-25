@@ -168,3 +168,11 @@ export type Drill = {
   /** Grids of the decision nodes below the entries. */
   weights: Record<string, StrategyWeights>;
 };
+
+/* ---------------------------------------------------------------- packs */
+
+/** A save cut down by aderugy-desktop (`lib/trainer/savedTree`), without its data: the browser reads it, once. */
+export type TreeMeta = { id: string; file: string; board: string; turns: string; bytes: number; updated_at: string };
+
+/** The trees of one of aderugy-desktop's trainer groups. */
+export type Pack = { id: string; name: string; trees: TreeMeta[]; bytes: number; updated_at: string };

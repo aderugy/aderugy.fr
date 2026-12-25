@@ -7,7 +7,7 @@ import { PackDrill } from "@/components/poker/trainer/PackDrill";
 import { Segmented } from "@/components/poker/ui";
 import { baseName, type HeroSide, seatsOf } from "@/lib/trainer/pioHand";
 import type { SavedTree } from "@/lib/trainer/savedTree";
-import type { Pack, TreeMeta } from "@/server/trainers";
+import type { Pack, TreeMeta } from "@/lib/trainer/types";
 
 /** Trees kept decoded: a few MB each. */
 const DECODED = 6;

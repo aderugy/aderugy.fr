@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { PackSetup } from "@/components/poker/trainer/PackSetup";
 import { createClient } from "@/lib/supabase/client";
 import { decodeTree, type SavedTree } from "@/lib/trainer/savedTree";
-import type { Pack, TreeMeta } from "@/server/trainers";
+import type { Pack, TreeMeta } from "@/lib/trainer/types";
 
 const CACHE = "trainer-trees";
 const PREFIX = "/trainer-trees/";

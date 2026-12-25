@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useState, useTransition } from "react";
 import { kb } from "@/components/poker/format";
 import { deletePack } from "@/server/actions/trainers";
-import type { Pack } from "@/server/trainers";
+import type { Pack } from "@/lib/trainer/types";
 
 const day = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "Europe/Paris" });
 

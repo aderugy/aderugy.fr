@@ -2,7 +2,7 @@ import "server-only";
 import { createClient, userFromClaims } from "@/lib/supabase/server";
 import type { PokerNode } from "@/lib/solver/types";
 import { entryLabel } from "@/lib/trainer/labels";
-import type { Trainer, TrainerAnswer, TrainerHand, TrainerNodeRow, TrainerSession } from "@/lib/trainer/types";
+import type { Pack, Trainer, TrainerAnswer, TrainerHand, TrainerNodeRow, TrainerSession, TreeMeta } from "@/lib/trainer/types";
 
 export const TRAINER_SELECT =
   "id, name, hero_seat, villain_seat, pot_bb, stack_bb, street, stop_at_street_end, feedback, archived, created_at, updated_at";
@@ -222,12 +222,6 @@ export async function getSessionReview(trainerId: string, sessionId: string) {
 }
 
 /* ----------------------------------------------------------------- packs */
-
-/** A save cut down by aderugy-desktop (`lib/trainer/savedTree`), without its data: the browser reads it, once. */
-export type TreeMeta = { id: string; file: string; board: string; turns: string; bytes: number; updated_at: string };
-
-/** The trees of one of aderugy-desktop's trainer groups. */
-export type Pack = { id: string; name: string; trees: TreeMeta[]; bytes: number; updated_at: string };
 
 type TreeRow = TreeMeta & { group_id: string; group_name: string };
 

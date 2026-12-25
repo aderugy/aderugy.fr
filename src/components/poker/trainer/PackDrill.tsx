@@ -33,7 +33,7 @@ import {
 import { framesAfter, type Frame } from "@/lib/trainer/replay";
 import { type SavedTree, treeSource } from "@/lib/trainer/savedTree";
 import { sceneFromState } from "@/lib/trainer/scene";
-import type { TreeMeta } from "@/server/trainers";
+import type { TreeMeta } from "@/lib/trainer/types";
 
 const tallyKey = (id: string) => `trainer-pack:${id}`;
 
