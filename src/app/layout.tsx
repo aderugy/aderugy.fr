@@ -35,6 +35,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
       </head>
       <body className="min-h-full flex flex-col">
+        <div className="status-strip" aria-hidden="true" />
         {children}
         <ServiceWorker />
         <LaunchHome />
