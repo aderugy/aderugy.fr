@@ -255,10 +255,10 @@ Tests: `supabase/tests/block_reminders_test.sql`,
 ## Database backups before migrations
 
 Supabase's GitHub integration applies `supabase/migrations` as soon as they
-reach `main`. Before that happens, `.github/workflows/db-backup.yml` dumps the
-database to Google Drive: it runs on every pull request to `main`, does the
-backup only when the pull request touches `supabase/migrations` (others pass at
-once), and branch protection makes it a required check, so a migration cannot
+reach `main`. Before that happens, the "Backup database" job of
+`.github/workflows/checks.yml` dumps the database to Google Drive: it runs only
+when a pull request touches `supabase/migrations` (skipped, it counts as
+passed), and branch protection makes it a required check, so a migration cannot
 be merged without a fresh backup. It can also be run by hand (Actions →
 Database backup → Run workflow).
 
@@ -309,11 +309,12 @@ Restoring into the live project means stopping the cron jobs first
 
 Supabase reads a migration's version from the number before the first `_`.
 Two pull requests that each add a `0023_*.sql` both look fine; the second one
-merged fails to apply. `.github/workflows/migration-numbers.yml` sets a
+merged fails to apply. `.github/workflows/checks.yml` sets a
 **Migration numbers** status on every pull request into `main`, failing when
 the migrations `main` would hold after the merge use a number twice. Because
 the clash usually appears when *another* pull request is merged, every push to
-`main` re-checks all open pull requests. Fix a failure by renaming the file to
+`main` that changes a migration re-checks all open pull requests
+(`migration-numbers.yml`). Fix a failure by renaming the file to
 the next free number.
 
 Setup, once: in the branch protection rule for `main`, add **Migration

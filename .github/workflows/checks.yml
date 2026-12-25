@@ -1,0 +1,120 @@
+# The checks main requires, in one run per pull request: each job starts only when
+# the pull request changes something it looks at (scripts/ci/scope.mjs decides).
+#
+#   Web CI             route types, typecheck, lint, unit tests: when the site changes
+#   Backup database    dump to Google Drive: when supabase/migrations changes
+#   Migration numbers  a commit status, set by the first job on every pull request
+#
+# So a change to CLAUDE.md or docs/ costs one job of a few seconds.
+#
+# No `paths` filter on pull_request: a required check whose workflow never starts
+# stays pending and blocks the merge, while a job skipped by its `if` counts as
+# passed. If the first job fails, its outputs are empty and every job runs
+# (`!= 'false'` and `!cancelled()`): a check is only skipped on purpose.
+#
+# Supabase applies supabase/migrations as soon as they reach main, with no hook to
+# run anything first, hence the backup on the pull request. It is taken when the job
+# runs, not at merge time: if the pull request sat open for a while, re-run the job
+# just before merging.
+
+name: Checks
+
+on:
+  # Every base branch, so stacked pull requests are checked too.
+  pull_request:
+  push:
+    branches: [main]
+    # What scope.mjs calls "not the site", as path filters.
+    paths:
+      - "**"
+      - "!**/*.md"
+      - "content/**"
+      - "src/**"
+      - "public/**"
+      - "!docs/**"
+      - "!.claude/**"
+      - "!tools/aderugy-desktop/**"
+      - "!supabase/migrations/**"
+      - "!supabase/tests/**"
+      - "!.github/**"
+      - ".github/workflows/checks.yml"
+
+permissions:
+  contents: read
+
+# A new push replaces the run of the previous one, a dump included: it starts over.
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scope:
+    name: Scope and migration numbers
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      statuses: write
+    outputs:
+      site: ${{ steps.scope.outputs.site }}
+      migrations: ${{ steps.scope.outputs.migrations }}
+      migration_names: ${{ steps.scope.outputs.migration_names }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/ci
+      - name: What changed
+        id: scope
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/ci/scope.mjs "$HEAD_SHA"
+      - name: Migration numbers
+        if: ${{ !cancelled() }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: node scripts/ci/migration-numbers.mjs pr "$PR"
+
+  web:
+    name: Web CI
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.site != 'false' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Route types
+        run: npx next typegen
+      - name: Typecheck
+        run: npx tsc --noEmit
+      - name: Lint
+        run: npx eslint .
+      - name: Unit tests
+        run: npm test
+
+  backup:
+    name: Backup database
+    needs: scope
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.scope.outputs.migrations != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    # Never two dumps at once, across pull requests (same group as db-backup.yml).
+    concurrency:
+      group: db-backup
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/db-backup
+        with:
+          supabase-db-url: ${{ secrets.SUPABASE_DB_URL }}
+          gdrive-client-id: ${{ secrets.GDRIVE_CLIENT_ID }}
+          gdrive-client-secret: ${{ secrets.GDRIVE_CLIENT_SECRET }}
+          gdrive-refresh-token: ${{ secrets.GDRIVE_REFRESH_TOKEN }}
+          note: Before merging PR #${{ github.event.pull_request.number }} (${{ needs.scope.outputs.migration_names }})

@@ -1,0 +1,99 @@
+# Dump the database and upload it to Google Drive. Used by checks.yml (pull requests
+# with a migration) and db-backup.yml (by hand). Needs a checkout of the repository.
+#
+# The repository is public, so this never prints table contents and never uploads
+# the dump as a workflow artifact: artifacts of a public repository can be
+# downloaded by anyone signed in to GitHub.
+
+name: Back up the database
+description: Dump the database and upload it to Google Drive
+
+inputs:
+  supabase-db-url:
+    description: Session pooler URI, with the password
+    required: true
+  gdrive-client-id:
+    description: OAuth client id
+    required: true
+  gdrive-client-secret:
+    description: OAuth client secret
+    required: true
+  gdrive-refresh-token:
+    description: From scripts/db-backup/auth.mjs
+    required: true
+  note:
+    description: Why this backup, stored with it
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Install pg_dump 17
+      shell: bash
+      run: |
+        # The server runs Postgres 17; pg_dump refuses a newer server than itself.
+        sudo install -d /usr/share/postgresql-common/pgdg
+        sudo curl -fsSo /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc \
+          https://www.postgresql.org/media/keys/ACCC4CF8.asc
+        . /etc/os-release
+        echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" \
+          | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq postgresql-client-17 > /dev/null
+        /usr/lib/postgresql/17/bin/pg_dump --version
+
+    - name: Dump
+      id: dump
+      env:
+        SUPABASE_DB_URL: ${{ inputs.supabase-db-url }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      shell: bash
+      run: |
+        if [ -z "$SUPABASE_DB_URL" ]; then
+          echo "::error::The SUPABASE_DB_URL secret is missing. See README → Database backups."
+          exit 1
+        fi
+        stamp=$(date -u +%Y-%m-%dT%H%MZ)
+        file="$RUNNER_TEMP/aderugy-db_${stamp}_${HEAD_SHA::7}.dump"
+
+        # Your data and the migration history. Live sign-in tokens are left
+        # out: a backup does not need them, and they would let anyone holding
+        # the file act as you.
+        /usr/lib/postgresql/17/bin/pg_dump \
+          --dbname="$SUPABASE_DB_URL" \
+          --format=custom --compress=9 \
+          --no-owner --no-privileges \
+          --schema=public --schema=auth --schema=supabase_migrations \
+          --exclude-table-data='auth.sessions' \
+          --exclude-table-data='auth.refresh_tokens' \
+          --exclude-table-data='auth.one_time_tokens' \
+          --exclude-table-data='auth.flow_state' \
+          --exclude-table-data='auth.mfa_challenges' \
+          --exclude-table-data='auth.oauth_authorizations' \
+          --file="$file"
+
+        # A dump that cannot be listed, or holds almost nothing, is not a backup.
+        /usr/lib/postgresql/17/bin/pg_restore --list "$file" > "$RUNNER_TEMP/toc.txt"
+        tables=$(grep -c " TABLE DATA public " "$RUNNER_TEMP/toc.txt" || true)
+        echo "Table data entries in public: $tables"
+        if [ "$tables" -lt 10 ]; then
+          echo "::error::The dump holds data for only $tables public tables — refusing to call it a backup."
+          exit 1
+        fi
+        echo "file=$file" >> "$GITHUB_OUTPUT"
+
+    - name: Upload to Google Drive
+      env:
+        GDRIVE_CLIENT_ID: ${{ inputs.gdrive-client-id }}
+        GDRIVE_CLIENT_SECRET: ${{ inputs.gdrive-client-secret }}
+        GDRIVE_REFRESH_TOKEN: ${{ inputs.gdrive-refresh-token }}
+        FILE: ${{ steps.dump.outputs.file }}
+        NOTE: ${{ inputs.note }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      shell: bash
+      run: node scripts/db-backup/upload.mjs "$FILE" "$NOTE at ${HEAD_SHA::7}"
+
+    - name: Remove the local copy
+      if: always()
+      shell: bash
+      run: rm -f "$RUNNER_TEMP"/*.dump "$RUNNER_TEMP/toc.txt"

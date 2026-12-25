@@ -7,10 +7,12 @@
 #
 # The verdict is a commit status, "Migration numbers", on each pull request's
 # head. Branch protection on main requires it. It is set:
-#   * on the pull request itself, whenever it is opened or pushed to;
-#   * on every open pull request into main, whenever main moves — GitHub never
-#     re-runs a pull request's checks when its base changes, and that is
-#     exactly when a clash appears (another pull request took the number).
+#   * on the pull request itself, whenever it is opened or pushed to: that part
+#     is the first job of checks.yml;
+#   * here, when a pull request is pointed at another base branch;
+#   * here, on every open pull request into main, whenever main's migrations
+#     change — GitHub never re-runs a pull request's checks when its base moves,
+#     and that is exactly when a clash appears (another one took the number).
 #
 # Fix a failure by renaming the migration to the next free number.
 # See scripts/ci/migration-numbers.mjs.
@@ -20,9 +22,10 @@ name: Migration numbers
 on:
   pull_request:
     branches: [main]
-    types: [opened, synchronize, reopened, ready_for_review, edited]
+    types: [edited]
   push:
     branches: [main]
+    paths: ["supabase/migrations/**", "scripts/ci/migration-numbers.mjs"]
   workflow_dispatch:
 
 permissions:
@@ -37,6 +40,8 @@ concurrency:
 jobs:
   check:
     name: Check migration numbers
+    # "edited" also fires for a new title or description: nothing to check then.
+    if: github.event_name != 'pull_request' || github.event.changes.base
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
