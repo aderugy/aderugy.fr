@@ -33,9 +33,11 @@ import {
   parseStats,
   type PioHand,
   playOn,
+  rollMiss,
   type Source,
   startHand,
   startSpot,
+  stopsHand,
   type Tally,
 } from "../pioTrainer";
 import { SolverQueue, type Ticket } from "../solverQueue";
@@ -62,8 +64,9 @@ export const loss = (x: number | null) => (x == null ? "—" : x.toFixed(2));
 
 /**
  * `loading`: the solver is being read. `replay`: the table plays out what
- * happened. `deciding`: hero must act. `feedback`: the answer's result.
- * `over`: the hand is finished.
+ * happened. `deciding`: hero must act. `feedback`: stopped on an
+ * action the solver doesn't play. `over`: the hand is finished; the next one
+ * follows by itself unless an answer went against the roll.
  */
 type View = "loading" | "replay" | "deciding" | "feedback" | "over";
 
@@ -82,6 +85,9 @@ const GUARD_MS = 250;
 
 /** Dealing a hand and showing how it ended tell nothing of its play: these frames go fast. */
 const AROUND_MS = 120;
+
+/** How long a finished hand with nothing to say stays before the next one. */
+const NEXT_MS = 700;
 
 /** The frames of a hand, its deal, its end and the last bets going in the pot cut short. */
 function quick(frames: Frame[]): Frame[] {
@@ -486,10 +492,10 @@ function Table({
       changeRef.current((cur) => noteAnswer(cur, spotOf(h, h.decisions[h.decisions.length - 1])));
       setHand(h);
       rest.current = ahead ?? goAhead(h, false);
-      if (group.feedback === "each") setView("feedback");
+      if (stopsHand(h.decisions[h.decisions.length - 1])) setView("feedback");
       else goOn(h);
     },
-    [view, hand, group.feedback, goOn, goAhead, record],
+    [view, hand, goOn, goAhead, record],
   );
 
   const proceed = useCallback(() => {
@@ -499,10 +505,20 @@ function Table({
     else if (view === "over") deal();
   }, [error, view, hand, finishReplay, goOn, deal]);
 
-  // Several tables: the solution takes the place of the felt after an answer, or
-  // after the hand when results show at its end.
-  const canFlip = many && !tall && !error && (view === "feedback" || view === "over");
-  const flip = canFlip && (flipped ?? (view === "feedback" || group.feedback !== "each"));
+  const over = view === "over";
+  const miss = over && hand ? rollMiss(hand) : -1;
+  /** Hero has a solution to look at. */
+  const stopped = view === "feedback" || miss >= 0;
+  const goesOn = over && miss < 0 && !error;
+  useEffect(() => {
+    if (!goesOn || !active) return;
+    const t = window.setTimeout(deal, NEXT_MS);
+    return () => window.clearTimeout(t);
+  }, [goesOn, active, deal]);
+
+  // Several tables: the solution takes the place of the felt.
+  const canFlip = many && !tall && !error && stopped;
+  const flip = canFlip && (flipped ?? true);
 
   useEffect(() => {
     if (!active || !focused) return;
@@ -525,7 +541,7 @@ function Table({
     return () => window.removeEventListener("keydown", onKey);
   }, [active, focused, guard, view, choose, proceed, canFlip, flip]);
 
-  const needsHero = !!error || view === "deciding" || view === "feedback" || view === "over";
+  const needsHero = !!error || view === "deciding" || stopped;
   useEffect(() => onWait(at, needsHero), [at, needsHero, onWait]);
 
   const frame = replay ? replay.frames[replay.i] : null;
@@ -544,19 +560,18 @@ function Table({
     [hand, frame, asked],
   );
 
-  const over = view === "over";
-  // The solution shows after the answer, or once the hand is over: never before.
-  const solved = !!hand && (group.feedback === "each" ? hand.decisions.length > 0 : over);
+  // Only where the hand stops: before its end, nothing says that an answer went against the roll.
+  const solved = !hand ? [] : view === "feedback" ? hand.decisions.slice(-1) : miss >= 0 ? hand.decisions : [];
   // The decision hero is on comes last: no solution yet, only its tags.
   const pending = view === "deciding" ? (hand?.pending ?? null) : null;
-  const steps: Ask[] = hand ? [...(solved ? hand.decisions : []), ...(pending ? [pending] : [])] : [];
-  const index = Math.min(picked ?? steps.length - 1, steps.length - 1);
+  const steps: Ask[] = [...solved, ...(pending ? [pending] : [])];
+  const index = Math.min(picked ?? (miss >= 0 ? miss : steps.length - 1), steps.length - 1);
   const shown: Ask | undefined = steps[index];
   const terminal = frame ? frame.state.terminal : over ? hand?.state.terminal : null;
   const ended = !!hand?.end && (over || !!frame?.end);
   const villain = ended && (hand.end!.reason === "showdown" || hand.end!.reason === "allin") ? hand.villainCombo : null;
 
-  const goLabel = !error && (view === "feedback" ? "Continue" : over ? "Next hand" : null);
+  const goLabel = !error && (view === "feedback" ? "Continue" : miss >= 0 ? "Next hand" : null);
   const tags = hand && shown && <TagBar key={shown.nodeId} spot={spotOf(hand, shown)} active={active && focused} />;
   const review = (
     <>

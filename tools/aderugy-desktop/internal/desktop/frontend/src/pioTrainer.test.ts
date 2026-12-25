@@ -5,7 +5,7 @@ import type { PioDecision, PioNode, PioPlayer, PioTree } from "@/lib/solver/pio"
 import { framesAfter } from "@/lib/trainer/replay";
 import { noteAnswer, parseSpots, spotOf, tagCounts, toggleTag } from "./trainerTags";
 import { sceneFromState } from "@/lib/trainer/scene";
-import { addMember, addToStats, answerTally, covered, dealBoth, evLoss, expand, fileBag, grade, handTally, NO_STATS, parseGroups, playOn, startHand, startSpot, type PioHand, type Source } from "./pioTrainer";
+import { addMember, addToStats, answerTally, covered, dealBoth, evLoss, expand, fileBag, grade, handTally, NO_STATS, parseGroups, playOn, rollMiss, startHand, startSpot, stopsHand, type PioHand, type Source } from "./pioTrainer";
 
 const CARDS = [...RANKS].reverse().flatMap((r) => ["c", "d", "h", "s"].map((s) => r + s));
 const ORDER = CARDS.flatMap((a, i) => CARDS.slice(0, i).map((b) => a + b));
@@ -252,4 +252,17 @@ test("tags: on, off, one spelling, and the last answer kept", async () => {
   s = toggleTag(toggleTag(s, spot, "leak"), spot, "3bet pot");
   assert.deepEqual(s.map((x) => x.id), ["other"]);
   assert.equal(toggleTag(s, spot, "  "), s);
+});
+
+test("only an action the solver doesn't play stops the hand; one against the roll waits for its end", async () => {
+  // The first action's share, against a roll of 0–99.
+  const answers = async (first: number, i: number) => {
+    const src = source({ strategy: (_, k) => (k === 0 ? first : 1 - first) });
+    return Promise.all([...Array(12).keys()].map(async (s) => grade(await startHand(src, FILE, "OOP", { rand: rng(s + 1) }), i)));
+  };
+  for (const h of await answers(1, 0)) assert.deepEqual([stopsHand(h.decisions[0]), rollMiss(h)], [false, -1]);
+  for (const h of await answers(0, 0)) assert.deepEqual([stopsHand(h.decisions[0]), rollMiss(h)], [true, -1]);
+  const mixed = await answers(0.5, 0);
+  assert.ok(mixed.every((h) => !stopsHand(h.decisions[0])));
+  assert.deepEqual([...new Set(mixed.map(rollMiss))].sort(), [-1, 0]);
 });

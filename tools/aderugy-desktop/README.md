@@ -56,12 +56,13 @@ The poker desktop app for Windows, and the local bridge between aderugy.fr and P
     cards, combo by combo, as a card × card matrix, clusters (→ Groups writes them as the runout groups) and the closest
     cards to one (`spread.ts`, `pages/PioSpread.tsx`). Runout groups and reports, and notes on any node, stay on this computer (localStorage, per save and node).
   - **Trainer**: groups of saves to train on (`pages/Trainer.tsx`, the drill in `pages/TrainerDrill.tsx`, logic in `pioTrainer.ts`). A group lists saves and whole
-    folders (read at each start, so new solves come in), the hero's side (or both), full hands or one street, and when
-    results show. Each hand takes a save (each once before any repeats), deals both players a combo from their ranges and
+    folders (read at each start, so new solves come in), the hero's side (or both), full hands or one
+    street. Each hand takes a save (each once before any repeats), deals both players a combo from their ranges and
     goes down the tree: the villain plays his combo's strategy, cards come at random, rivers the save lacks are re-solved on
     the fly. Answers are graded like the site's trainers (a roll 0–99 in the combo's frequencies), plus the EV lost against
-    the combo's best action; *Pio ↗* opens the decision in the Pio page. 1–9 answer, Space goes on. The next hand is dealt
-    while the last one is reviewed. One to four tables at once: keys go to the table in focus, which moves by itself to the
+    the combo's best action; *Pio ↗* opens the decision in the Pio page. 1–9 answer, Space goes on. A hand played
+    right never stops, and the next one follows; an action the solver doesn't play (Blunder, Mistake) stops it at once; an
+    answer against the roll only (Wrong band) is shown when the hand is over. One to four tables at once: keys go to the table in focus, which moves by itself to the
     one waiting the longest (Tab or a click to choose). Each table shows its own solution: in place of the felt (S to switch back), or under
     the table when its cell is tall enough (two tables); one table alone has it on the right. PioSOLVER holds one save at a time, so every request goes through one
     queue (`solverQueue.ts`: what a table waits for first, then the save already loaded), and what follows each possible

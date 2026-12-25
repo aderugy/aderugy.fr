@@ -24,7 +24,7 @@ import type { Street } from "@/lib/solver/types";
 import { pickWeighted } from "@/lib/trainer/deal";
 import type { Decision, Hand, Step } from "@/lib/trainer/play";
 import { playableFreqs, rollRng, scoreAnswer } from "@/lib/trainer/score";
-import type { EndReason, Feedback, Grade } from "@/lib/trainer/types";
+import type { EndReason, Grade } from "@/lib/trainer/types";
 
 /* ---------------------------------------------------------------- groups */
 
@@ -40,7 +40,6 @@ export type Group = {
   hero: HeroSide;
   /** The hand stops when the first street hero played is over. */
   oneStreet: boolean;
-  feedback: Feedback;
   /** Tables played at once. */
   tables: number;
 };
@@ -48,7 +47,7 @@ export type Group = {
 export const TABLES = [1, 2, 3, 4];
 
 export function newGroup(name: string): Group {
-  return { id: crypto.randomUUID(), name, members: [], hero: "both", oneStreet: false, feedback: "each", tables: 1 };
+  return { id: crypto.randomUUID(), name, members: [], hero: "both", oneStreet: false, tables: 1 };
 }
 
 /** Groups as stored, whatever is in there. */
@@ -66,7 +65,6 @@ export function parseGroups(raw: unknown): Group[] {
         members,
         hero: g.hero === "OOP" || g.hero === "IP" ? g.hero : "both",
         oneStreet: g.oneStreet === true,
-        feedback: g.feedback === "hand_end" ? "hand_end" : "each",
         tables: TABLES.includes(g.tables as number) ? (g.tables as number) : 1,
       } satisfies Group,
     ];
@@ -186,6 +184,12 @@ export function answerTally(ask: Ask): Tally {
     evDecisions: loss == null ? 0 : 1,
   };
 }
+
+/** An action the solver doesn't play: the hand stops there to show it. */
+export const stopsHand = (d: Ask): boolean => d.scored?.grade === "blunder" || d.scored?.grade === "mistake";
+
+/** The first answer against the roll only: the hand goes on, and says it at its end. -1 when there is none. */
+export const rollMiss = (h: PioHand): number => h.decisions.findIndex((d) => d.scored?.grade === "wrong_band");
 
 /** A finished hand, its answers left out (they count as they are given). */
 export function handTally(h: PioHand): Tally {

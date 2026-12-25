@@ -221,17 +221,6 @@ function GroupView({
             ]}
           />
         </Option>
-        <Option label="Result" title="Show the solution after each decision, or once the hand is over">
-          <Segmented
-            size="sm"
-            value={group.feedback}
-            onChange={(feedback) => onChange({ ...group, feedback })}
-            options={[
-              { id: "each", label: "Each" },
-              { id: "hand_end", label: "End" },
-            ]}
-          />
-        </Option>
         <Option label="Tables" title="Tables played at once">
           <Segmented
             size="sm"
