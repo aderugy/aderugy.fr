@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Pt4Hand } from "@/lib/hud/types";
+import { allInSpot, equities } from "@/lib/replayer/allin";
 import { parseHandHistory, type ParsedHand, type Street } from "@/lib/replayer/parse";
 import { cardFromPt4, HERO_NAMES } from "@/lib/replayer/pt4";
 import { buildReplay, stepsByStreet, type Replay } from "@/lib/replayer/replay";
@@ -23,7 +24,8 @@ export const wonClass = (x: number) =>
 
 /**
  * One hand, step by step: the table, the transport bar under it and the
- * written action beside it. ← → step, Home End jump, space plays, C turns the
+ * written action beside it. Once the players are all-in their cards are turned
+ * over, with each one's equity on the board so far. ← → step, Home End jump, space plays, C turns the
  * known cards over, P N go to the neighbour hands at the same table.
  */
 export function Replayer({
@@ -122,13 +124,15 @@ export function Replayer({
   const state = replay ? (step === 0 ? replay.start : replay.steps[step - 1].state) : null;
   const atEnd = step === total;
 
+  const allIn = useAllIn(replay, hand);
+  const runout = allIn !== null && step >= allIn.step;
   const last = replay ? lastActions(replay, step) : null;
   const seats: ReplaySeat[] = fromHero(state?.seats ?? [], heroName).map((s) => {
     const p = byName.get(s.name);
     const isHero = s.name === heroName;
-    const known = isHero && heroCards.length ? heroCards : cardsOf(p?.cards ?? []);
-    // PT4 knows the cards shown down: face up at the end, or whenever asked for.
-    const up = isHero || reveal || (atEnd && !s.folded);
+    const known = isHero && heroCards.length ? heroCards : (allIn?.cards.get(s.seat) ?? cardsOf(p?.cards ?? []));
+    // PT4 knows the cards shown down: face up at the end, once all-in, or whenever asked for.
+    const up = isHero || reveal || ((atEnd || runout) && !s.folded);
     const act = last?.get(s.seat);
     const kind = act ? decisionKind(act) : null;
     return {
@@ -143,6 +147,7 @@ export function Replayer({
       cards: s.shown ?? (up && known.length ? known : null),
       action: act && kind ? { label: actionLabel(act), color: colorForKind(kind) } : null,
       won: s.won,
+      equity: runout && !state!.done ? (allIn.equity.get(state!.board.length)?.get(s.seat) ?? null) : null,
     };
   });
 
@@ -206,6 +211,48 @@ export function Replayer({
       )}
     </div>
   );
+}
+
+/**
+ * The all-in, if the hand comes to one: when, every card known, and the
+ * equities by board length and seat. They are worked out as soon as the hand
+ * opens, so they are there when the all-in is reached (preflop takes a
+ * second or two); there are none when a player still in never showed.
+ */
+function useAllIn(replay: Replay | null, hand: Pt4Hand) {
+  const spot = useMemo(() => {
+    const at = replay && allInSpot(replay);
+    if (!at) return null;
+    const seats = replay.steps.at(-1)!.state.seats;
+    const cards = new Map<number, string[]>();
+    for (const s of seats) {
+      const known = s.shown ?? cardsOf(hand.players.find((p) => p.name === s.name)?.cards ?? []);
+      if (known.length === 2) cards.set(s.seat, known);
+    }
+    return { ...at, cards };
+  }, [replay, hand.players]);
+  const [equity, setEquity] = useState<Map<number, Map<number, number>>>(() => new Map());
+
+  useEffect(() => {
+    if (!spot || !spot.seats.every((s) => spot.cards.has(s))) return;
+    let stop = false;
+    const holes = new Map(spot.seats.map((s) => [s, spot.cards.get(s)!]));
+    const dead = [...spot.cards].flatMap(([s, c]) => (holes.has(s) ? [] : c));
+    const pause = () => new Promise<void>((resolve, reject) => setTimeout(() => (stop ? reject(new Error("stopped")) : resolve())));
+    void (async () => {
+      // The longest boards first: they take no time.
+      for (const board of [...spot.boards].reverse()) {
+        const eq = await equities(holes, board, dead, pause);
+        if (stop) return;
+        setEquity((cur) => new Map(cur).set(board.length, eq));
+      }
+    })().catch(() => {});
+    return () => {
+      stop = true;
+    };
+  }, [spot]);
+
+  return spot && { ...spot, equity };
 }
 
 /* --------------------------------------------------------------- transport */

@@ -27,7 +27,8 @@ The poker desktop app for Windows, and the local bridge between aderugy.fr and P
   - **Replayer**: PT4 cash hands replayed step by step, the same component as the site's `/poker/replayer`
     (`src/components/poker/replayer/`). Paste a list of ids in any layout (PT4 `id_hand`, Winamax or Betclic numbers,
     replayer links; `src/lib/replayer/ids.ts`, 500 at most): the list keeps cards, board and result of each hand, ↑ ↓ go
-    through it. ← → step, space plays, C turns the known cards over, P / N are the neighbour hands at the table.
+    through it. ← → step, space plays, C turns the known cards over, P / N are the neighbour hands at the table. Once the players are all-in
+    their cards are turned over with each one's exact equity on the board so far (`src/lib/replayer/allin.ts`).
     `http://127.0.0.1:7878/replay/<id>` (or `<id>,<id>,…`) is a link that opens hands there; Claude gives these, and the
     Hands page has *Replay* buttons. One hand joins the list, several replace it.
   - **Pio**: a save's tree studied in GTO Wizard's layout. One bar holds the line (flop, then a chip per decision or
