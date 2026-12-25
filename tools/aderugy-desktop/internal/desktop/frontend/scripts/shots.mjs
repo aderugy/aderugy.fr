@@ -58,10 +58,14 @@ const SHOTS = {
     keys: ["Space", "t", "l", "e", "a", "k", "Enter", "1"],
     thens: [/^End$/, /^Tagged spots/, /Train 1$/],
   },
-  "trainer-send": { page: "trainer", clicks: [/^To phone$/] },
+  "trainer-send": { page: "trainer", clicks: [/^To phone/] },
+  "trainer-send-board": { page: "trainer", clicks: [/^To phone/, /^A♠\s*8♦\s*3♣/] },
+  "trainer-sending": { page: "trainer", clicks: [/^To phone/, /^Send/] },
   // The site's page, at a phone's size.
-  "trainer-phone": { page: "phone", phone: true, until: { button: /^(Check|Fold)/, keys: ["Shift"] } },
-  "trainer-phone-stop": { page: "phone", phone: true, until: { button: /^Next hand$/, tap: /^(Bet|Raise|All-in|Call)/ } },
+  "trainer-phone-boards": { page: "phone", phone: true, wait: /Train$/ },
+  "trainer-phone": { page: "phone", phone: true, wait: /Train$/, clicks: [/Train$/], until: { button: /^(Check|Fold)/, keys: ["Shift"] } },
+  "trainer-phone-stop": { page: "phone", phone: true, wait: /Train$/, clicks: [/Train$/], until: { button: /^(Next hand|Continue)$/, tap: /^(Bet|Raise|All-in|Call)/ } },
+  "trainer-phone-range": { page: "phone", phone: true, wait: /Train$/, clicks: [/Train$/], until: { button: /^(Next hand|Continue)$/, tap: /^(Bet|Raise|All-in|Call)/ }, then: /^Range$/ },
   "trainer-pio": { page: "trainer", clicks: [/Train$/], until: { button: /^Continue$/, keys: ["1", "Space"] }, then: /^Pio ↗$/ },
   spread: { page: "pio", popup: "Spread" },
   ranges: { page: "ranges" },
@@ -120,6 +124,8 @@ try {
     page.on("pageerror", (e) => errors.push(String(e)));
     await page.goto(`${base}mock.html?page=${shot.page}&theme=${theme}`);
     await settle(page);
+    // The page is made ready by the fake solver.
+    if (shot.wait) await page.getByRole("button", { name: shot.wait }).first().waitFor({ timeout: 90_000 });
     for (const name of shot.clicks ?? []) {
       await page.getByRole("button", { name }).first().click();
       await settle(page);

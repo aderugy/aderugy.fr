@@ -38,6 +38,9 @@ export type BridgeStatus = {
   gameMode: boolean;
 };
 
+/** A save cut down for the phone, as the account has it. */
+export type TreeRow = { id: string; group_name: string; file: string; board: string; turns: string; stamp: string; bytes: number; updated_at: string };
+
 export type SpotRow = { id: string; name: string; updated_at: string };
 
 export class ApiError extends Error {}
@@ -100,9 +103,11 @@ export const api = {
   spot: (id: string) => req<SpotRow & { data: unknown }>("GET", `/app/spots/${id}`),
   saveSpot: (id: string, name: string, data: unknown) => req<SpotRow>("PUT", `/app/spots/${id}`, { name, data }),
   deleteSpot: (id: string) => req<{ ok: boolean }>("DELETE", `/app/spots/${id}`),
-  /** Trainer hands for the phone, on the account; a group's pack replaces the one it sent before. */
-  savePack: (id: string, name: string, hands: number, data: string) =>
-    req<{ id: string; updated_at: string; bytes: number }>("PUT", `/app/packs/${id}`, { name, hands, data }),
+  /** A trainer group's saves on the phone: trees on the account, one per save. */
+  trees: (group: string) => req<TreeRow[]>("GET", `/app/trees/${group}`),
+  saveTree: (group: string, tree: { name: string; file: string; board: string; turns: string; stamp: string; data: string }) => req<TreeRow>("PUT", `/app/trees/${group}`, tree),
+  renameTrees: (group: string, name: string) => req<{ ok: boolean }>("PATCH", `/app/trees/${group}`, { name }),
+  deleteTree: (group: string, id: string) => req<{ ok: boolean }>("DELETE", `/app/trees/${group}/${id}`),
   /** The user's ranges (poker_ranges rows). Throws SignedOutError when not signed in. */
   ranges: async (): Promise<RangeRow[]> => {
     const res = await fetch("/app/ranges", { cache: "no-store" });

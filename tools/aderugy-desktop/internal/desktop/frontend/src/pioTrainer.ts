@@ -4,9 +4,11 @@
  * here. The page is `pages/Trainer.tsx`.
  */
 
-import { type HeroSide, NO_TALLY, type Streets, sumTally, type Tally } from "@/lib/trainer/pioHand";
+import { DECK } from "@/lib/solver/cards";
+import { baseName, type HeroSide, NO_TALLY, type Streets, sumTally, type Tally } from "@/lib/trainer/pioHand";
 
 export * from "@/lib/trainer/pioHand";
+export { fileBag } from "@/lib/trainer/deal";
 
 /* ---------------------------------------------------------------- groups */
 
@@ -21,13 +23,34 @@ export type Group = {
   streets: Streets;
   /** Tables played at once. */
   tables: number;
+  /** The turns sent to the phone with every board, and those of the boards that have their own. */
+  turns: string[];
+  ownTurns: Record<string, string[]>;
 };
 
 export const TABLES = [1, 2, 3, 4];
 
 export function newGroup(name: string): Group {
-  return { id: crypto.randomUUID(), name, members: [], hero: "both", streets: "all", tables: 1 };
+  return { id: crypto.randomUUID(), name, members: [], hero: "both", streets: "all", tables: 1, turns: [], ownTurns: {} };
 }
+
+const DECK_ORDER = new Map(DECK.map((c, i) => [c, i]));
+
+/** Cards of the deck, once each, high ones first. */
+export function cleanCards(raw: unknown): string[] {
+  const cards = Array.isArray(raw) ? raw.filter((c): c is string => DECK_ORDER.has(c)) : [];
+  return [...new Set(cards)].sort((a, b) => DECK_ORDER.get(a)! - DECK_ORDER.get(b)!);
+}
+
+/** The cards named in a save's file name: its board (none when it names none). */
+export function boardOf(file: string): string[] {
+  const m = /(?:(?<![A-Za-z0-9])|^)(?:[2-9TJQKA][cdhs][ _-]?){3,5}(?![A-Za-z0-9])/.exec(baseName(file));
+  const cards = m?.[0].match(/[2-9TJQKA][cdhs]/g) ?? [];
+  return new Set(cards).size === cards.length ? cards : [];
+}
+
+/** The turns a save goes to the phone with. */
+export const turnsOf = (g: Group, file: string, board = boardOf(file)): string[] => (g.ownTurns[file] ?? g.turns).filter((c) => !board.includes(c));
 
 /** Groups as stored, whatever is in there. */
 export function parseGroups(raw: unknown): Group[] {
@@ -46,6 +69,8 @@ export function parseGroups(raw: unknown): Group[] {
         hero: g.hero === "OOP" || g.hero === "IP" ? g.hero : "both",
         streets: g.streets === "turn" || g.streets === "one" || g.streets === "all" ? g.streets : g.oneStreet === true ? "one" : "all",
         tables: TABLES.includes(g.tables as number) ? (g.tables as number) : 1,
+        turns: cleanCards(g.turns),
+        ownTurns: Object.fromEntries(Object.entries(g.ownTurns && typeof g.ownTurns === "object" ? g.ownTurns : {}).map(([f, c]) => [f, cleanCards(c)])),
       } satisfies Group,
     ];
   });
@@ -86,22 +111,6 @@ export async function expand(members: Member[], list: Listing): Promise<{ files:
     }
   }
   return { files: [...files], missing };
-}
-
-/** Saves in random order, each once before any comes back, never twice in a row. */
-export function fileBag(files: string[], rand: () => number = Math.random): () => string | null {
-  let left: string[] = [];
-  let last: string | null = null;
-  return () => {
-    if (files.length === 0) return null;
-    if (left.length === 0) left = [...files];
-    const pool = left.length > 1 || files.length === 1 ? left.filter((f) => f !== last || files.length === 1) : left;
-    const from = pool.length ? pool : files.filter((f) => f !== last);
-    const f = from[Math.min(from.length - 1, Math.floor(rand() * from.length))];
-    left = left.filter((x) => x !== f);
-    last = f;
-    return f;
-  };
 }
 
 /* ----------------------------------------------------------------- stats */

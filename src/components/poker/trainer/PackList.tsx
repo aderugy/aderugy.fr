@@ -2,13 +2,14 @@
 
 import Link from "next/link";
 import { useState, useTransition } from "react";
+import { kb } from "@/components/poker/format";
 import { deletePack } from "@/server/actions/trainers";
-import type { PackMeta } from "@/server/trainers";
+import type { Pack } from "@/lib/trainer/types";
 
 const day = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "Europe/Paris" });
 
-/** Hands sent by aderugy-desktop, playable without PioSOLVER. */
-export function PackList({ packs }: { packs: PackMeta[] }) {
+/** Boards sent by aderugy-desktop, playable without PioSOLVER. */
+export function PackList({ packs }: { packs: Pack[] }) {
   const [pending, startTransition] = useTransition();
   const [sure, setSure] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -19,9 +20,9 @@ export function PackList({ packs }: { packs: PackMeta[] }) {
           <li key={p.id} className="flex items-center gap-3 rounded-lg border border-line bg-surface px-3 py-2.5">
             {/* No prefetch: the page is only read when it is played. */}
             <Link href={`/poker/trainers/packs/${p.id}`} prefetch={false} className="min-w-0 flex-1">
-              <span className="block truncate text-sm font-medium">{p.name || "Hands"}</span>
+              <span className="block truncate text-sm font-medium">{p.name || "Boards"}</span>
               <span className="block text-xs text-muted">
-                {p.hands} hands · {Math.max(1, Math.round(p.bytes / 1000))} KB · {day.format(new Date(p.updated_at))}
+                {p.trees.length} board{p.trees.length > 1 ? "s" : ""} · {kb(p.bytes)} · {day.format(new Date(p.updated_at))}
               </span>
             </Link>
             <button

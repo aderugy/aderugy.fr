@@ -180,7 +180,7 @@ export function endSentence(hand: Hand): string {
     case "off_range":
       return "Off range: the solution has no strategy for this hand here.";
     case "no_runout":
-      return "No runout in the tree is possible with your cards.";
+      return "The tree has no card to deal here.";
     case "end_of_street":
       return "End of street: the betting round is over.";
   }

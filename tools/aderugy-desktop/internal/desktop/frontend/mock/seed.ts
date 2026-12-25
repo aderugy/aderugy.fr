@@ -35,7 +35,7 @@ if (page === "spot" && params.get("spot") !== "empty" && missing("aderugy-deskto
 if (page === "trainer" && params.get("groups") !== "empty" && missing("aderugy-desktop.trainer.groups")) {
   const tally = (hands: number, perfect: number, decisions: number, correct: number, blunders: number, evLoss: number) => ({ hands, perfect, decisions, correct, blunders, evLoss, evDecisions: decisions });
   put("aderugy-desktop.trainer.groups", [
-    { id: "srp", name: "SRP BB vs BTN", members: [{ kind: "dir", path: "SRP/BB vs BTN" }], hero: params.get("hero") ?? "OOP", streets: params.get("streets") ?? "all", tables: Number(params.get("tables") ?? 1) },
+    { id: "srp", name: "SRP BB vs BTN", members: [{ kind: "dir", path: "SRP/BB vs BTN" }], hero: params.get("hero") ?? "OOP", streets: params.get("streets") ?? "all", tables: Number(params.get("tables") ?? 1), turns: ["As", "Th", "9c", "5d", "2h"], ownTurns: { "SRP/BB vs BTN/As8d3c.cfr": ["Kd", "Tc", "8h"] } },
     { id: "3bp", name: "3BP SB vs BTN", members: [{ kind: "cfr", path: "3BP/BTN vs SB/AhQd5s.cfr" }, { kind: "cfr", path: "3BP/BTN vs SB/Ts9s8h.cfr" }], hero: "both", streets: "one" },
   ]);
   put("aderugy-desktop.trainer.dir", "SRP/BB vs BTN");

@@ -16,3 +16,6 @@ export function terminalText(t: Terminal): string {
       return `All-in — runout · pot ${fmtBb(t.potBb)} bb`;
   }
 }
+
+/** 12 KB, 3.4 MB. */
+export const kb = (bytes: number) => (bytes < 1e6 ? `${Math.max(1, Math.round(bytes / 1000))} KB` : `${(bytes / 1e6).toFixed(1)} MB`);

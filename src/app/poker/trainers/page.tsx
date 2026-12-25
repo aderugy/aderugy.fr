@@ -27,7 +27,7 @@ export default async function TrainersPage() {
       </p>
       {packs.length > 0 && (
         <section className="mt-6">
-          <h2 className="mb-2 text-sm font-medium" title="Hands dealt on your PioSOLVER saves by aderugy-desktop (Trainer, To phone)">
+          <h2 className="mb-2 text-sm font-medium" title="Flops and turns of your PioSOLVER saves, sent by aderugy-desktop (Trainer, To phone)">
             From the desktop app
           </h2>
           <PackList packs={packs} />

@@ -6,11 +6,11 @@ export const metadata = { title: "Trainer — Poker" };
 
 export default async function PackPage({ params }: PageProps<"/poker/trainers/packs/[packId]">) {
   const { packId } = await params;
-  const meta = await getPack(packId);
-  if (!meta) notFound();
+  const pack = await getPack(packId);
+  if (!pack) notFound();
   return (
     <main className="h-full">
-      <PackView meta={meta} />
+      <PackView pack={pack} />
     </main>
   );
 }

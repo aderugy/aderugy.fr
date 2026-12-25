@@ -1,23 +1,22 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
-import { PackDrill } from "@/components/poker/trainer/PackDrill";
+import { PackSetup } from "@/components/poker/trainer/PackSetup";
 import { createClient } from "@/lib/supabase/client";
-import { decodePack, type Pack } from "@/lib/trainer/pack";
-import type { PackMeta } from "@/server/trainers";
+import { decodeTree, type SavedTree } from "@/lib/trainer/savedTree";
+import type { Pack, TreeMeta } from "@/lib/trainer/types";
 
-const CACHE = "trainer-packs";
-const PREFIX = "/trainer-packs/";
+const CACHE = "trainer-trees";
+const PREFIX = "/trainer-trees/";
 
-/** The pack's data: downloaded once per version, then read from this device. */
-async function packData(meta: PackMeta): Promise<string> {
+/** A tree's data: downloaded once per version, then read from this device. */
+async function treeData(meta: TreeMeta): Promise<string> {
   const key = `${PREFIX}${meta.id}?v=${encodeURIComponent(meta.updated_at)}`;
   // No cache in private windows of some browsers: downloaded every time.
   const cache = await globalThis.caches?.open(CACHE).catch(() => null);
   const kept = await cache?.match(key).catch(() => undefined);
   if (kept) return kept.text();
-  const { data, error } = await createClient().from("poker_trainer_packs").select("data").eq("id", meta.id).single();
+  const { data, error } = await createClient().from("poker_trainer_trees").select("data").eq("id", meta.id).single();
   if (error) throw new Error(error.message);
   if (cache) {
     try {
@@ -31,22 +30,9 @@ async function packData(meta: PackMeta): Promise<string> {
   return data.data as string;
 }
 
-export function PackView({ meta }: { meta: PackMeta }) {
+const load = async (t: TreeMeta): Promise<SavedTree> => decodeTree(await treeData(t));
+
+export function PackView({ pack }: { pack: Pack }) {
   const router = useRouter();
-  const [pack, setPack] = useState<Pack | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let live = true;
-    packData(meta)
-      .then(decodePack)
-      .then((p) => live && setPack(p))
-      .catch((e) => live && setError(e instanceof Error ? e.message : String(e)));
-    return () => {
-      live = false;
-    };
-  }, [meta]);
-
-  if (!pack) return <p className="p-6 text-center text-sm text-muted">{error ?? "Loading the hands…"}</p>;
-  return <PackDrill id={meta.id} version={meta.updated_at} name={meta.name} pack={pack} onEnd={() => router.push("/poker/trainers")} />;
+  return <PackSetup pack={pack} load={load} onEnd={() => router.push("/poker/trainers")} />;
 }

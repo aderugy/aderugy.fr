@@ -1,7 +1,7 @@
 /**
  * Playing a hand down a PioSOLVER tree. Pure logic: the solver's data comes in
- * as a `Source` (aderugy-desktop's bridge, or a pack of hands dealt ahead, see
- * `pack.ts`) and randomness is injected, so tests run both.
+ * as a `Source` (aderugy-desktop's bridge, or a save cut down for the phone, see
+ * `savedTree.ts`) and randomness is injected, so tests run both.
  *
  * - Both players are dealt a combo from their ranges at the start of the tree,
  *   card removal included, and the villain plays *his* combo's strategy: his
