@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { comboEquities, engine, evaluate, newDecision, rangeEquity, rootState, type Spot, textToWeights, villainCombos, weightsToFlopzilla, weightsToPio } from "./spot";
+import { after, answerTo, comboEquities, type DecisionNode, engine, evaluate, newDecision, rangeEquity, repaired, rootState, type Spot, type SpotNode, textToWeights, villainCombos, weightsToFlopzilla, weightsToPio } from "./spot";
 
 /** Hero's two usual lines (a new hero node has none: Arthur picks them). */
 const lines = () => [
@@ -84,4 +84,56 @@ test("EQR set on a node applies to lines that stop after it", () => {
 test("Flopzilla export: full hands first, then one bracket per weight", () => {
   const w = textToWeights("KK,QQ:0.5,AsKs:0.25");
   assert.equal(weightsToFlopzilla(w), "KK,[50.0000]QQ[/50.0000],[25.0000]AsKs[/25.0000]");
+});
+
+const kinds = (n: SpotNode) => (n as DecisionNode).actions.map((a) => a.kind);
+
+test("after a check the other player checks or bets; after a bet he folds, calls or raises", () => {
+  const [bet, check] = lines();
+  assert.deepEqual(kinds(answerTo(check, "hero", [])[0]), ["check", "bet"]);
+  assert.deepEqual(kinds(answerTo(bet, "hero", [])[0]), ["fold", "call", "raise"]);
+  assert.deepEqual(kinds(answerTo(check, "villain", [])[0]), ["bet"]);
+  assert.deepEqual(kinds(answerTo(bet, "villain", [])[0]), ["fold", "call"]);
+});
+
+test("check, villain bets a third of the pot: hero faces it", () => {
+  const spot = base({ potBb: 9 });
+  const checked = after(lines()[1], "hero", rootState(engine(spot)));
+  assert.equal(checked.closes, false);
+  const { state, closes } = after({ id: "b", kind: "bet", size: 100 / 3, next: null }, "villain", checked.state);
+  assert.equal(closes, false);
+  assert.ok(Math.abs(state.vil - 3) < 1e-9);
+});
+
+/** A study as built before the fix: `n` sits after a check by the other player. */
+const old = (n: DecisionNode): Spot => {
+  const root = newDecision(n.actor === "villain" ? "hero" : "villain", false, [], [{ id: "c", kind: "check", next: n.id }]);
+  return base({ heroIp: n.actor === "hero", root: root.id, nodes: { [root.id]: root, [n.id]: n } });
+};
+
+test("an old study's fold / call / raise after hero's check becomes check / bet, painting and tree kept", () => {
+  const v = newDecision("villain", true, []);
+  v.split!.combos = { KsKh: [0.2, 0.3, 0.5] };
+  v.actions[1].next = "card";
+  v.actions[2].next = "hero";
+  const spot = old(v);
+  const fixed = repaired(spot);
+  const n = fixed.nodes[v.id] as DecisionNode;
+  assert.deepEqual(n.actions.map((a) => [a.kind, a.size, a.next]), [["check", undefined, "card"], ["bet", undefined, "hero"]]);
+  assert.deepEqual(n.split!.combos.KsKh, [0.5, 0.5]);
+  assert.equal(repaired(fixed), fixed); // nothing left to repair
+});
+
+test("an old study's fold / call after villain's check becomes a real hero decision", () => {
+  const untouched = newDecision("hero", true, []);
+  const a = repaired(old(untouched));
+  const n = a.nodes[untouched.id] as DecisionNode;
+  assert.deepEqual(kinds(n), ["bet"]);
+  assert.ok(a.nodes[n.actions[0].next!]);
+
+  const called = newDecision("hero", true, []);
+  called.actions[1].next = "card";
+  called.pick = 1;
+  const m = repaired(old(called)).nodes[called.id] as DecisionNode;
+  assert.deepEqual([kinds(m), m.actions[0].next, m.pick], [["check"], "card", 0]);
 });

@@ -33,6 +33,8 @@ const SHOTS = {
   "spot-copy": { page: "spot", rightClicks: [/^Call\s*\d+%$/] },
   "spot-size-edit": { page: "spot", dblClicks: [/^Raise 3x\s*\d+%$/] },
   "spot-size": { page: "spot", dblClicks: [/^Raise 3x\s*\d+%$/], keys: ["4", "Enter"] },
+  "spot-check": { page: "spot", clicks: [/^Bet 75%\s*▾$/, /^Check/] },
+  "spot-check-bet": { page: "spot", clicks: [/^Bet 75%\s*▾$/, /^Check/], dblClicks: [/^Bet\s*\d+%$/], keys: ["3", "3", "Enter"] },
   "spot-picker": { page: "spot&spot=empty", clicks: [/^Ah$/, /^Qd$/] },
   "spot-new": { page: "spot", keys: ["Control+n"] },
   "spot-no-tree": { page: "spot", clicks: [/^Range tree$/] },
