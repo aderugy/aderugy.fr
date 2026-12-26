@@ -12,6 +12,7 @@ import {
   unsized,
   after,
   amountOf,
+  answerTo,
   type CardNode,
   comboEquities,
   type DecisionNode,
@@ -29,6 +30,7 @@ import {
   RAKE_PRESETS,
   rangeEquity,
   rangeWeights,
+  repaired,
   ROW_ORDER,
   emptySpot,
   ready,
@@ -129,7 +131,7 @@ const suitKey = (combo: string) => {
 export function SpotPage({ active = true }: { active?: boolean }) {
   const [spot, setSpotRaw] = useState<Spot>(() => {
     const s = load<Spot | null>(KEY, null);
-    return s && s.nodes && s.root ? { ...s, id: s.id ?? newUuid() } : emptySpot();
+    return s && s.nodes && s.root ? repaired({ ...s, id: s.id ?? newUuid() }) : emptySpot();
   });
   const [path, setPath] = useState<string[]>([]);
   const [mode, setMode] = useState<"range" | "tree">("tree");
@@ -216,18 +218,17 @@ export function SpotPage({ active = true }: { active?: boolean }) {
     if (a.next) return { node, extra: {}, child: a.next };
     const { state: st, closes } = after(a, node.actor, state);
     const extra: Record<string, SpotNode> = {};
-    let child: SpotNode;
+    let child: string;
     if (closes) {
       if (st.board.length >= 5 || st.heroBehind <= 0 || st.vilBehind <= 0) return { node, extra, child: null };
-      child = { id: newId(), type: "card", card: null, next: null };
-    } else if (node.actor === "hero") child = newDecision("villain", true, st.board, undefined, !unsized(a));
-    else {
-      const made = heroDecision(true, st.board);
-      child = made[0];
-      made.slice(1).forEach((n) => (extra[n.id] = n));
+      child = newId();
+      extra[child] = { id: child, type: "card", card: null, next: null };
+    } else {
+      const made = answerTo(a, node.actor, st.board);
+      made.forEach((n) => (extra[n.id] = n));
+      child = made[0].id;
     }
-    extra[child.id] = child;
-    return { node: { ...node, actions: node.actions.map((x, j) => (j === i ? { ...x, next: child.id } : x)) }, extra, child: child.id };
+    return { node: { ...node, actions: node.actions.map((x, j) => (j === i ? { ...x, next: child } : x)) }, extra, child };
   };
 
   const putNodes = (nodes: Record<string, SpotNode>) => setSpot({ ...spot, nodes: { ...spot.nodes, ...nodes } });
@@ -891,7 +892,7 @@ function SavesMenu({
       .then((r) => {
         const data = r.data as Spot;
         if (!data?.nodes || !data.root) throw new Error("This study can't be read");
-        onOpen({ ...data, id: r.id, name: r.name });
+        onOpen(repaired({ ...data, id: r.id, name: r.name }));
         setOpen(false);
       })
       .catch((x) => setErr(String(x.message ?? x)));

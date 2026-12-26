@@ -134,6 +134,57 @@ export function heroDecision(facing: boolean, board: string[], actions?: SpotAct
   return out;
 }
 
+/**
+ * The other player's decision after an action that doesn't close the street,
+ * its first node first. After a check nobody faces a bet: he checks or bets.
+ */
+export function answerTo(a: SpotAction, actor: Actor, board: string[]): SpotNode[] {
+  const facing = a.kind !== "check";
+  return actor === "hero" ? [newDecision("villain", facing, board, undefined, facing && !unsized(a))] : heroDecision(facing, board);
+}
+
+/**
+ * Studies built before `answerTo` could hold fold / call / raise after a check.
+ * Those nodes become check / bet, keeping what was painted (call and fold → check,
+ * raise → bet) and the tree under them.
+ */
+export function repaired(spot: Spot): Spot {
+  const nodes = { ...spot.nodes };
+  let changed = false;
+  for (const id of Object.keys(spot.nodes)) {
+    const parent = nodes[id];
+    if (parent.type !== "decision") continue;
+    for (const { kind, next } of parent.actions) {
+      const n = kind === "check" && next ? nodes[next] : undefined;
+      if (n?.type !== "decision" || !n.actions.some((a) => a.kind === "fold" || a.kind === "call")) continue;
+      changed = true;
+      for (const x of n.actor === "villain" ? [uncalled(n)] : heroUncalled(n)) nodes[x.id] = x;
+    }
+  }
+  return changed ? { ...spot, nodes } : spot;
+}
+
+/** Fold / call / raise → check / bet; a raise's size (× the bet) means nothing as a bet, so it is dropped. */
+function uncalled(n: DecisionNode): DecisionNode {
+  const call = n.actions.find((a) => a.kind === "call");
+  const actions = n.actions.map((a): SpotAction => (a.kind === "fold" ? { ...a, kind: "check", next: call?.next ?? null } : a.kind === "raise" ? { ...a, kind: "bet", size: undefined } : a));
+  const i = actions.findIndex((a) => a.kind === "call");
+  const node = { ...n, actions };
+  return i < 0 ? node : withoutAction(node, i);
+}
+
+function heroUncalled(n: DecisionNode): SpotNode[] {
+  const hasCheck = n.actions.some((a) => a.kind === "check");
+  let node: DecisionNode = { ...n, actions: n.actions.map((a): SpotAction => (a.kind === "call" && !hasCheck ? { ...a, kind: "check" } : a)) };
+  for (let i = node.actions.length - 1; i >= 0; i--) if (node.actions[i].kind === "fold" || node.actions[i].kind === "call") node = withoutAction(node, i);
+  const played = node.actions.findIndex((a) => a.next);
+  if (played >= 0) return [node.actions[node.pick ?? 0]?.next ? node : { ...node, pick: played }];
+  // Nothing played under it: a fresh node, with the sizings he typed.
+  const bets = node.actions.filter((a) => a.kind === "bet");
+  const [hero, ...rest] = heroDecision(false, [], bets.length ? bets : undefined);
+  return [{ ...hero, id: n.id }, ...rest];
+}
+
 /* ------------------------------------------------------------ categories */
 
 const WEAK: MadeClass[] = ["ace_high", "king_high", "nothing"];
