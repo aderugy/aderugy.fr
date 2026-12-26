@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { after, answerTo, comboEquities, type DecisionNode, engine, evaluate, newDecision, rangeEquity, repaired, rootState, type Spot, type SpotNode, textToWeights, villainCombos, weightsToFlopzilla, weightsToPio } from "./spot";
+import { type Actor, addAction, actionLabel, after, answerTo, goesOn, illegal, minSize, missingActions, type SpotAction, withAction, withoutAction, withSize, comboEquities, type DecisionNode, engine, evaluate, newDecision, rangeEquity, repaired, rootState, type Spot, type SpotNode, textToWeights, villainCombos, weightsToFlopzilla, weightsToPio } from "./spot";
 
 /** Hero's two usual lines (a new hero node has none: Arthur picks them). */
 const lines = () => [
@@ -86,14 +86,15 @@ test("Flopzilla export: full hands first, then one bracket per weight", () => {
   assert.equal(weightsToFlopzilla(w), "KK,[50.0000]QQ[/50.0000],[25.0000]AsKs[/25.0000]");
 });
 
+const done = (a: SpotAction, actor: Actor, s = rootState(engine(base({})))) => after(a, actor, s).state;
 const kinds = (n: SpotNode) => (n as DecisionNode).actions.map((a) => a.kind);
 
 test("after a check the other player checks or bets; after a bet he folds, calls or raises", () => {
   const [bet, check] = lines();
-  assert.deepEqual(kinds(answerTo(check, "hero", [])[0]), ["check", "bet"]);
-  assert.deepEqual(kinds(answerTo(bet, "hero", [])[0]), ["fold", "call", "raise"]);
-  assert.deepEqual(kinds(answerTo(check, "villain", [])[0]), ["bet"]);
-  assert.deepEqual(kinds(answerTo(bet, "villain", [])[0]), ["fold", "call"]);
+  assert.deepEqual(kinds(answerTo(check, "hero", done(check, "hero"))[0]), ["check", "bet"]);
+  assert.deepEqual(kinds(answerTo(bet, "hero", done(bet, "hero"))[0]), ["fold", "call", "raise"]);
+  assert.deepEqual(kinds(answerTo(check, "villain", done(check, "villain"))[0]), ["bet"]);
+  assert.deepEqual(kinds(answerTo(bet, "villain", done(bet, "villain"))[0]), ["fold", "call"]);
 });
 
 test("check, villain bets a third of the pot: hero faces it", () => {
@@ -136,4 +137,60 @@ test("an old study's fold / call after villain's check becomes a real hero decis
   called.pick = 1;
   const m = repaired(old(called)).nodes[called.id] as DecisionNode;
   assert.deepEqual([kinds(m), m.actions[0].next, m.pick], [["check"], "card", 0]);
+});
+
+const mk = (kind: SpotAction["kind"], size?: number, allin?: boolean): SpotAction => ({ id: `${kind}${size}${allin}`, kind, size, allin, next: null });
+const labels = (xs: SpotAction[]) => xs.map(actionLabel);
+
+test("legal actions: check or bet with no bet to face, fold / call / raise facing one, sized or not", () => {
+  const s0 = rootState(engine(base({}))); // pot 10, 100 behind
+  const empty = (actor: Actor) => newDecision(actor, false, [], []);
+  assert.deepEqual(labels(missingActions(empty("villain"), s0)), ["Check", "Bet 25%", "Bet 33%", "Bet 50%", "Bet 75%", "Bet 100%", "Bet 150%", "All-in"]);
+  assert.deepEqual(labels(missingActions(empty("villain"), done(mk("bet", 50), "hero"))), ["Fold", "Call", "Raise 2.5x", "Raise 3x", "Raise 4x", "All-in"]);
+  assert.deepEqual(labels(missingActions(empty("villain"), done(mk("bet"), "hero"))).slice(0, 3), ["Fold", "Call", "Raise 2.5x"]);
+});
+
+test("all-in: the whole stack goes in, the other can only fold or call, and a call ends the betting", () => {
+  const s = done(mk("bet", undefined, true), "villain");
+  assert.equal(s.vil, 100);
+  assert.deepEqual(kinds(answerTo(mk("bet", undefined, true), "villain", s)[0]), ["fold", "call"]);
+  assert.deepEqual(labels(missingActions(newDecision("hero", true, [], []), s)), ["Fold", "Call"]);
+  assert.deepEqual(kinds(answerTo(mk("bet", undefined, true), "hero", done(mk("bet", undefined, true), "hero"))[0]), ["fold", "call"]);
+  assert.equal(goesOn(mk("call"), "hero", s), false);
+  assert.equal(illegal(mk("raise", 3), "hero", s), "All in: call or fold");
+});
+
+test("smallest sizes: 1 bb, then a raise adds at least the last one", () => {
+  const s0 = rootState(engine(base({})));
+  assert.equal(minSize("hero", s0), 10);
+  assert.equal(illegal(mk("bet", 5), "hero", s0), "Min 10%");
+  const bet = done(mk("bet", 100), "hero"); // 10
+  assert.equal(minSize("villain", bet), 2);
+  const raise = done(mk("raise", 3), "villain", bet); // to 30, +20: next to 50
+  assert.equal(minSize("hero", raise), 1.67);
+  assert.equal(illegal(mk("raise", 1.5), "hero", raise), "Min 1.67x");
+  assert.equal(illegal(mk("raise", 2), "hero", raise), null);
+});
+
+test("editing a node keeps actions in order, with frequencies and hero's pick on the right action", () => {
+  let v = newDecision("villain", false, []); // check, bet
+  v.split!.combos = { KsKh: [0.4, 0.6] };
+  v = withAction(withSize(v, 1, 75), mk("bet", 33));
+  assert.deepEqual(labels(v.actions), ["Check", "Bet 33%", "Bet 75%"]);
+  assert.deepEqual(v.split!.combos.KsKh, [0.4, 0, 0.6]);
+  v = withSize(v, 1, 150);
+  assert.deepEqual([labels(v.actions), v.split!.combos.KsKh], [["Check", "Bet 75%", "Bet 150%"], [0.4, 0.6, 0]]);
+  // Check removed: its hands go to what is left, still 100 %.
+  assert.deepEqual(withoutAction(v, 0).split!.combos.KsKh, [1, 0]);
+  const h = withAction(newDecision("hero", false, [], [mk("bet", 75)]), mk("check"));
+  assert.deepEqual([labels(h.actions), h.pick], [["Check", "Bet 75%"], 1]);
+});
+
+test("villain's first sizing takes his unused unsized bet, the next ones are added; a painted one is kept", () => {
+  const v = newDecision("villain", false, []);
+  const one = addAction(v, mk("bet", 33));
+  assert.deepEqual(labels(one.actions), ["Check", "Bet 33%"]);
+  assert.deepEqual(labels(addAction(one, mk("bet", 75)).actions), ["Check", "Bet 33%", "Bet 75%"]);
+  v.split!.combos = { KsKh: [0, 1] };
+  assert.deepEqual(labels(addAction(v, mk("bet", 33)).actions), ["Check", "Bet", "Bet 33%"]);
 });
