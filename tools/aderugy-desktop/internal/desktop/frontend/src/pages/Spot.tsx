@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { GRID_HANDS, handCombos, SUIT_COLORS, SUIT_SYMBOLS, type Suit } from "@/lib/solver/cards";
 import { betRamp, foldColor, passiveColor, PREFLOP_COLOR } from "@/lib/solver/colors";
 import { api, load, SignedOutError, type SpotRow, store } from "../api";
@@ -12,7 +12,10 @@ import {
   unsized,
   after,
   amountOf,
+  addAction,
   answerTo,
+  canRaise,
+  rootState,
   type CardNode,
   comboEquities,
   type DecisionNode,
@@ -29,8 +32,15 @@ import {
   nextStreet,
   RAKE_PRESETS,
   rangeEquity,
+  goesOn,
+  illegal,
+  minSize,
+  missingActions,
+  passiveOf,
+  play,
   rangeWeights,
   repaired,
+  sameAs,
   ROW_ORDER,
   emptySpot,
   ready,
@@ -64,11 +74,13 @@ const potOf = (s: State) => s.pot + s.hero + s.vil;
 /** What the grid's numbers and the categories show: combos, or % of the range there. Tab switches. */
 type Display = "combos" | "pct";
 
+const sizeRank = (a: SpotAction) => (a.allin ? 1e6 : (a.size ?? 0));
+
 /** Fold blue, check/call green, bets and raises along the bet ramp, biggest darkest. */
 /** Order in a cell or bar, left to right (Pio's): aggressive actions by sizing, largest first, then check / call, then fold. */
 function drawOrder(actions: SpotAction[]): number[] {
   const rank = (a: SpotAction) => (a.kind === "bet" || a.kind === "raise" ? 0 : a.kind === "fold" ? 2 : 1);
-  return actions.map((_, i) => i).sort((i, j) => rank(actions[i]) - rank(actions[j]) || (actions[j].size ?? 0) - (actions[i].size ?? 0) || i - j);
+  return actions.map((_, i) => i).sort((i, j) => rank(actions[i]) - rank(actions[j]) || (sizeRank(actions[j]) - sizeRank(actions[i])) || i - j);
 }
 
 function colorsOf(actions: SpotAction[]): string[] {
@@ -76,13 +88,14 @@ function colorsOf(actions: SpotAction[]): string[] {
   const aggr = actions
     .map((a, i) => ({ a, i }))
     .filter(({ a }) => a.kind === "bet" || a.kind === "raise")
-    .sort((x, y) => (y.a.kind === "raise" ? 100 : 0) + (y.a.size ?? 0) - ((x.a.kind === "raise" ? 100 : 0) + (x.a.size ?? 0)));
+    .sort((x, y) => (y.a.kind === "raise" ? 100 : 0) + sizeRank(y.a) - ((x.a.kind === "raise" ? 100 : 0) + sizeRank(x.a)));
   const out: string[] = actions.map((a) => (a.kind === "fold" ? foldColor() : passiveColor()));
   aggr.forEach(({ i }, k) => (out[i] = ramp[Math.min(ramp.length - 1, Math.round((k * (ramp.length - 1)) / Math.max(1, aggr.length - 1)))]));
   return out;
 }
 
-const passiveOf = (node: DecisionNode) => Math.max(0, node.actions.findIndex((a) => a.kind === "fold" || a.kind === "check"));
+/** What the main area shows: villain's range, the node reached, or the whole action tree. */
+type Mode = "range" | "tree" | "actions";
 
 /** Follows hero's picks (and dealt cards) from the end of the path, so the line always lands on villain's answer. */
 function follow(e: Engine, path: string[]): string[] {
@@ -134,7 +147,7 @@ export function SpotPage({ active = true }: { active?: boolean }) {
     return s && s.nodes && s.root ? repaired({ ...s, id: s.id ?? newUuid() }) : emptySpot();
   });
   const [path, setPath] = useState<string[]>([]);
-  const [mode, setMode] = useState<"range" | "tree">("tree");
+  const [mode, setMode] = useState<Mode>("tree");
   const [display, setDisplayRaw] = useState<Display>(() => load<Display>(DISPLAY_KEY, "combos"));
   const [suits, setSuits] = useState<Set<string>>(() => new Set(ALL_SUITS));
   const [treeHidden, setTreeHidden] = useState(() => load<boolean>(TREE_HIDDEN_KEY, false));
@@ -152,7 +165,7 @@ export function SpotPage({ active = true }: { active?: boolean }) {
     setSave({ kind: "pending" });
   };
   /** Another study (opened or new): shown as is, nothing to save until edited. */
-  const replaceSpot = (s: Spot, m: "range" | "tree" = "tree") => {
+  const replaceSpot = (s: Spot, m: Mode = "tree") => {
     setSpotRaw(s);
     store(KEY, s);
     store(UNSAVED_KEY, false);
@@ -214,17 +227,16 @@ export function SpotPage({ active = true }: { active?: boolean }) {
   /** The node after action i of a decision, created if missing. */
   const ensure = (node: DecisionNode, i: number, state: State): { node: DecisionNode; extra: Record<string, SpotNode>; child: string | null } => {
     const a = node.actions[i];
-    if (a.kind === "fold") return { node, extra: {}, child: null };
+    if (!goesOn(a, node.actor, state)) return { node, extra: {}, child: null };
     if (a.next) return { node, extra: {}, child: a.next };
     const { state: st, closes } = after(a, node.actor, state);
     const extra: Record<string, SpotNode> = {};
     let child: string;
     if (closes) {
-      if (st.board.length >= 5 || st.heroBehind <= 0 || st.vilBehind <= 0) return { node, extra, child: null };
       child = newId();
       extra[child] = { id: child, type: "card", card: null, next: null };
     } else {
-      const made = answerTo(a, node.actor, st.board);
+      const made = answerTo(a, node.actor, st);
       made.forEach((n) => (extra[n.id] = n));
       child = made[0].id;
     }
@@ -257,7 +269,7 @@ export function SpotPage({ active = true }: { active?: boolean }) {
     const s = steps[k];
     const n0 = s.node as DecisionNode;
     const node = withAction(n0, a);
-    const i = node.actions.length - 1;
+    const i = node.actions.findIndex((x) => x.id === a.id);
     if (n0.actions.length) {
       putNodes({ [node.id]: node });
       return;
@@ -265,6 +277,25 @@ export function SpotPage({ active = true }: { active?: boolean }) {
     const r = ensure({ ...node, pick: i }, i, s.state);
     putNodes({ [r.node.id]: r.node, ...r.extra });
     setPath(full.slice(0, k));
+    setMode("tree");
+  };
+
+  /** Tree view: the branch after action i of any node, built if missing (the line on screen doesn't move). */
+  const grow = (node: DecisionNode, i: number, state: State) => {
+    const r = ensure(node, i, state);
+    if (r.child && r.child !== node.actions[i].next) putNodes({ [r.node.id]: r.node, ...r.extra });
+  };
+
+  /** Tree view: study the node at the end of this path; hero plays the actions that lead there. */
+  const openPath = (p: string[]) => {
+    const nodes: Record<string, SpotNode> = {};
+    walk(e, p).forEach(({ node }, k) => {
+      if (node.type !== "decision" || node.actor !== "hero" || k >= p.length) return;
+      const i = node.actions.findIndex((a) => a.next === p[k]);
+      if (i >= 0 && i !== (node.pick ?? 0)) nodes[node.id] = { ...node, pick: i };
+    });
+    if (Object.keys(nodes).length) putNodes(nodes);
+    setPath(p);
     setMode("tree");
   };
 
@@ -297,6 +328,7 @@ export function SpotPage({ active = true }: { active?: boolean }) {
   const setRange = (range: Record<string, number>, rangeName?: string) =>
     setSpot({ ...spot, range, rangeName: rangeName ?? spot.rangeName, villainRange: rangeName ? weightsToPio(range) : spot.villainRange });
 
+  const [folded, setFolded] = useState<Set<string>>(() => new Set());
   const heroStep = [...steps].reverse().find((s) => s.node.type === "decision" && s.node.actor === "hero");
   // Flopzilla mode: an unsized bet or raise on the line → no EV anywhere below it.
   const evOff = steps.some((st, k) => {
@@ -355,6 +387,7 @@ export function SpotPage({ active = true }: { active?: boolean }) {
         steps={steps}
         mode={mode}
         onRange={() => setMode("range")}
+        onActions={() => setMode(mode === "actions" ? "tree" : "actions")}
         onBoard={setBoard}
         onHand={setHand}
         onGo={(k) => (setPath(full.slice(0, k)), setMode("tree"))}
@@ -383,6 +416,8 @@ export function SpotPage({ active = true }: { active?: boolean }) {
             <RangeScreen e={e} display={display} onRange={setRange} onNext={() => setMode("tree")} />
           ) : !ready(spot) ? (
             <Setup spot={spot} onBoard={setBoard} onHand={setHand} />
+          ) : mode === "actions" ? (
+            <TreeScreen e={e} line={steps.map((s) => s.id)} folded={folded} onFolded={setFolded} onChange={(n) => putNodes({ [n.id]: n })} onGrow={grow} onOpen={openPath} />
           ) : cur.node.type === "card" ? (
             <div className="p-4">
               <div className="mb-2 text-[13px] font-semibold">{STREET[cur.state.board.length + 1]}: pick the card</div>
@@ -404,25 +439,21 @@ export function SpotPage({ active = true }: { active?: boolean }) {
               onVillain={(i) => playVillain(steps.length - 1, i)}
               evOff={evOff}
             />
-          ) : !cur.node.actions.length ? (
-            <div className="p-6 text-[12px]">
-              <div className="mb-2 text-[13px] font-semibold">Hero&apos;s line</div>
-              <div className="w-64 rounded-lg border border-line bg-surface p-2">
-                <HeroMenu
+          ) : (
+            <div className="p-6">
+              <div className="mb-2 text-[13px] font-semibold">Hero</div>
+              <div className="w-72 rounded-lg border border-line bg-surface p-2">
+                <ActionMenu
+                  key={cur.id}
                   node={cur.node}
-                  values={[]}
-                  best={0}
-                  colors={[]}
-                  facing={cur.state.vil > cur.state.hero}
-                  onPick={() => {}}
+                  state={cur.state}
+                  values={heroValues(e, cur.node, cur.state)}
+                  onPick={(i) => pickHero(steps.length - 1, i)}
                   onChange={(n) => putNodes({ [n.id]: n })}
                   onAdd={(a) => addHero(steps.length - 1, a)}
                 />
               </div>
-              <div className="mt-2 text-muted">Type a sizing (or check). Add other lines later from its ▾ menu to compare them.</div>
             </div>
-          ) : (
-            <div className="p-6 text-[13px] text-muted">Hero folds: the hand ends here. Pick another action in the ▾ menu above.</div>
           )}
         </div>
       </div>
@@ -521,6 +552,7 @@ function LineBar({
   steps,
   mode,
   onRange,
+  onActions,
   onBoard,
   onHand,
   onGo,
@@ -537,8 +569,9 @@ function LineBar({
   saves: React.ReactNode;
   e: Engine;
   steps: ReturnType<typeof walk>;
-  mode: "range" | "tree";
+  mode: Mode;
   onRange: () => void;
+  onActions: () => void;
   onBoard: (cards: string[]) => void;
   onHand: (combo: string) => void;
   onGo: (k: number) => void;
@@ -630,7 +663,6 @@ function LineBar({
         const colors = colorsOf(node.actions);
         if (node.actor === "hero") {
           const pick = node.pick ?? 0;
-          const out = evaluate(e, node.id, s.state, "hero");
           const none = !node.actions.length;
           return (
             <span key={s.id} className="relative flex items-center gap-1">
@@ -640,18 +672,16 @@ function LineBar({
                 onClick={() => toggle(s.id)}
                 className={cx("flex items-center gap-1 rounded px-1.5 py-0.5 font-medium", none ? "font-semibold text-accent hover:bg-accent/10" : "text-[#1a1a19]")}
                 style={none ? undefined : { backgroundColor: colors[pick] }}
-                title={none ? "Hero's action: type a sizing or check" : "Hero's action on this line: ▾ for the other branches"}
+                title={none ? "Hero's action" : "Hero's action on this line: ▾ for the other branches"}
               >
                 {none ? "Hero ?" : actionLabel(node.actions[pick])}
                 <span className="text-[10px]">▾</span>
               </button>
-              <Pop open={menu === s.id} onClose={close} className="left-3 w-56">
-                <HeroMenu
+              <Pop open={menu === s.id} onClose={close} className="left-3 w-72">
+                <ActionMenu
                   node={node}
-                  values={out.actions!.map((v, i) => (unsized(node.actions[i]) ? NaN : v + s.state.heroAdded))}
-                  best={out.best ?? 0}
-                  colors={colors}
-                  facing={s.state.vil > s.state.hero}
+                  state={s.state}
+                  values={heroValues(e, node, s.state)}
                   onPick={(i) => (close(), onHero(k, i))}
                   onChange={onChangeNode}
                   onAdd={(a) => (node.actions.length || close(), onAddHero(k, a))}
@@ -678,7 +708,7 @@ function LineBar({
                 <button
                   key={a.id}
                   type="button"
-                  disabled={a.kind === "fold"}
+                  disabled={!goesOn(a, "villain", s.state)}
                   onClick={() => onVillain(k, i)}
                   onContextMenu={(ev) => askCopy(ev, `Villain ${actionLabel(a).toLowerCase()}`, () => stateWeights(e, s.state, node, i))}
                   title={a.kind === "fold" ? "" : `Continue after villain's ${actionLabel(a).toLowerCase()}`}
@@ -710,7 +740,19 @@ function LineBar({
         );
       })}
 
-      <span className="relative ml-auto">
+      {ready(e.spot) && (
+        <button
+          type="button"
+          onClick={onActions}
+          aria-label="Action tree"
+          aria-pressed={mode === "actions"}
+          title="Action tree"
+          className={cx("ml-auto rounded p-1", mode === "actions" ? "bg-accent/15 text-accent" : "text-muted hover:bg-inset hover:text-foreground")}
+        >
+          <BranchIcon />
+        </button>
+      )}
+      <span className={cx("relative", !ready(e.spot) && "ml-auto")}>
         <button type="button" onClick={() => toggle("spot")} className="flex items-center gap-1.5 rounded-md px-1.5 py-1 text-muted hover:bg-inset hover:text-foreground" title="Pot, stacks, position, rake, EQR">
           <span className="tabular-nums">
             Pot {fmt(e.spot.potBb)} · {fmt(e.spot.stackBb)} · {e.spot.heroIp ? "IP" : "OOP"}
@@ -839,6 +881,17 @@ function SidebarIcon({ filled }: { filled: boolean }) {
   );
 }
 
+function BranchIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden>
+      <circle cx="3" cy="8" r="1.7" />
+      <circle cx="13" cy="3" r="1.7" />
+      <circle cx="13" cy="13" r="1.7" />
+      <path d="M4.7 8h2.6M11.3 3H9.3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2" />
+    </svg>
+  );
+}
+
 function FolderIcon() {
   return (
     <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden>
@@ -861,7 +914,7 @@ function SavesMenu({
 }: {
   spot: Spot;
   save: SaveState;
-  onOpen: (s: Spot, mode?: "range" | "tree") => void;
+  onOpen: (s: Spot, mode?: Mode) => void;
   onSave: () => void;
   onRename: (name: string) => void;
 }) {
@@ -983,15 +1036,25 @@ function newFrom(s: Spot): Spot {
   return emptySpot(s);
 }
 
+/** A typed size: "4x", "x4" or "4" for a raise (× the bet faced), "33%" or "33" for a bet; NaN otherwise. */
+function parseSize(text: string, kind: SpotAction["kind"]): number {
+  const t = text.trim().toLowerCase().replace(",", ".");
+  const unit = kind === "raise" ? /^[x×]\s*|\s*[x×]$/ : /\s*%$/;
+  const n = t.replace(unit, "");
+  return n ? Number(n) : NaN;
+}
+
 /** Inline sizing editor: Enter saves, Escape or blur cancels, empty = no sizing. */
-function SizeInput({ action, onSave, onCancel }: { action: SpotAction; onSave: (size: number | undefined) => void; onCancel: () => void }) {
+function SizeInput({ action, bad, onSave, onCancel }: { action: SpotAction; bad: (size: number) => string | null; onSave: (size: number | undefined) => void; onCancel: () => void }) {
   const [v, setV] = useState(action.size == null ? "" : String(action.size));
   const save = () => {
     const t = v.trim().replace(",", ".");
     if (!t) return onSave(undefined);
-    const x = Number(t);
-    if (x > 0) onSave(x);
+    const x = parseSize(t, action.kind);
+    if (x > 0 && !bad(x)) onSave(x);
   };
+  const typed = parseSize(v, action.kind);
+  const why = typed > 0 && typed !== action.size ? bad(typed) : null;
   return (
     <span className="flex items-center gap-1" onClick={(ev) => ev.stopPropagation()}>
       <span>{action.kind === "raise" ? "Raise ×" : "Bet %"}</span>
@@ -1007,7 +1070,8 @@ function SizeInput({ action, onSave, onCancel }: { action: SpotAction; onSave: (
         onBlur={onCancel}
         onFocus={(ev) => ev.target.select()}
         placeholder={action.kind === "raise" ? "3" : "75"}
-        className="w-12 rounded border border-line bg-inset px-1 py-0 text-foreground"
+        title={why ?? undefined}
+        className={cx("w-12 rounded border bg-inset px-1 py-0 text-foreground", why ? "border-red-500" : "border-line")}
       />
     </span>
   );
@@ -1015,87 +1079,249 @@ function SizeInput({ action, onSave, onCancel }: { action: SpotAction; onSave: (
 
 const resizable = (a: SpotAction) => a.kind === "bet" || a.kind === "raise";
 
-function HeroMenu({
+/** Why this size can't be given to that action here: illegal, or already one of the node's. */
+function badSize(node: DecisionNode, a: SpotAction, size: number, state: State): string | null {
+  const next = { ...a, size, allin: undefined };
+  return illegal(next, node.actor, state) ?? (sameAs({ ...node, actions: node.actions.filter((b) => b.id !== a.id) }, next, state) ? "Already there" : null);
+}
+
+/** Hero's EV for each action, counted from this decision (NaN with no sizing). */
+function heroValues(e: Engine, node: DecisionNode, state: State): number[] {
+  return evaluate(e, node.id, state, "hero").actions!.map((v, i) => (unsized(node.actions[i]) ? NaN : v + state.heroAdded));
+}
+
+/**
+ * The actions of any decision, hero's or villain's: resize or remove each one,
+ * add any legal one that is missing. `values`: hero's EV of each action.
+ */
+function ActionMenu({
   node,
+  state,
   values,
-  best,
-  colors,
-  facing,
   onPick,
   onChange,
-  onAdd,
+  onAdd = (a) => onChange(node.actor === "villain" ? addAction(node, a) : withAction(node, a)),
 }: {
   node: DecisionNode;
-  values: number[];
-  best: number;
-  colors: string[];
-  facing: boolean;
-  onPick: (i: number) => void;
+  state: State;
+  values?: number[];
+  onPick?: (i: number) => void;
   onChange: (n: DecisionNode) => void;
-  onAdd: (a: SpotAction) => void;
+  onAdd?: (a: SpotAction) => void;
 }) {
   const [size, setSize] = useState("");
-  const [editing, setEditing] = useState<number | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
+  const colors = colorsOf(node.actions);
+  const missing = missingActions(node, state);
+  const canSize = !state.facing || canRaise(node.actor, state);
+  const x = parseSize(size, state.facing ? "raise" : "bet");
+  const typed: SpotAction = { id: "", kind: state.facing ? "raise" : "bet", size: x, next: null };
+  const why = x > 0 ? badSize(node, typed, x, state) : size.trim() ? (state.facing ? "4x" : "33%") : null;
   const add = () => {
-    const x = Number(size);
-    if (!(x > 0)) return;
-    onAdd({ id: newId(), kind: facing ? "raise" : "bet", size: x, next: null });
+    if (!(x > 0) || why) return;
+    onAdd({ ...typed, id: newId() });
     setSize("");
   };
-  const canCheck = !facing && !node.actions.some((a) => a.kind === "check");
+  const best = values?.length ? values.reduce((b, v, i) => (v > values[b] || Number.isNaN(values[b]) ? i : b), 0) : -1;
+  const chip = "rounded bg-inset px-2 py-0.5 text-muted hover:text-foreground";
   return (
     <div className="text-[12px]">
-      {node.actions.map((a, i) => (
-        <div key={a.id} className={cx("group flex items-center gap-2 rounded px-2 py-1 hover:bg-inset", (node.pick ?? 0) === i && "bg-inset")}>
-          {editing === i ? (
-            <span className="flex flex-1 items-center gap-2">
-              <span className="h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: colors[i] }} />
-              <SizeInput action={a} onSave={(x) => (setEditing(null), onChange(withSize(node, i, x)))} onCancel={() => setEditing(null)} />
+      {node.actions.map((a, i) => {
+        const wrong = illegal(a, node.actor, state);
+        const amount = a.kind === "bet" || a.kind === "raise" ? amountOf(a, node.actor, state) : 0;
+        const face = (
+          <>
+            <span className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ backgroundColor: colors[i] }} />
+            <span className={cx(i === best && "font-semibold", wrong && "text-red-400 line-through")} title={wrong ?? undefined}>
+              {actionLabel(a)}
             </span>
-          ) : (
-            <button
-              type="button"
-              onClick={() => onPick(i)}
-              onDoubleClick={() => resizable(a) && setEditing(i)}
-              className="flex flex-1 items-center gap-2 text-left"
-              title={resizable(a) ? "Play this line · double-click: change its sizing" : "Play this line"}
-            >
-              <span className="h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: colors[i] }} />
-              <span className={cx(i === best && "font-semibold")}>{actionLabel(a)}</span>
-              <span className="ml-auto tabular-nums text-muted">{sgn(values[i])}</span>
-            </button>
-          )}
-          {resizable(a) && editing !== i && (
-            <button type="button" title="Change sizing" onClick={() => setEditing(i)} className="invisible text-muted hover:text-foreground group-hover:visible">
-              ✎
-            </button>
-          )}
-          {node.actions.length > 1 && (
-            <button type="button" title="Remove" onClick={() => onChange(withoutAction(node, i))} className="invisible text-muted hover:text-foreground group-hover:visible">
-              ×
-            </button>
-          )}
-        </div>
-      ))}
-      <div className={cx("flex items-center gap-1 px-1", node.actions.length > 0 && "mt-1 border-t border-line pt-1.5")}>
-        {canCheck && (
-          <button type="button" onClick={() => onAdd({ id: newId(), kind: "check", next: null })} className="mr-1 rounded bg-inset px-2 py-0.5 text-muted hover:text-foreground" title="Add check as a line">
-            Check
+            {amount > 0 && <span className="tabular-nums text-muted">{fmt(amount, 1)}</span>}
+            {values && <span className="ml-auto tabular-nums text-muted">{sgn(values[i])}</span>}
+          </>
+        );
+        return (
+          <div key={a.id} className={cx("flex items-center gap-2 rounded px-2 py-1 hover:bg-inset", onPick && (node.pick ?? 0) === i && "bg-inset")}>
+            {editing === a.id ? (
+              <span className="flex flex-1 items-center gap-2">
+                <span className="h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: colors[i] }} />
+                <SizeInput action={a} bad={(y) => badSize(node, a, y, state)} onSave={(y) => (setEditing(null), onChange(withSize(node, i, y)))} onCancel={() => setEditing(null)} />
+              </span>
+            ) : onPick ? (
+              <button type="button" onClick={() => onPick(i)} onDoubleClick={() => resizable(a) && setEditing(a.id)} className="flex flex-1 items-center gap-2 text-left">
+                {face}
+              </button>
+            ) : (
+              <span onDoubleClick={() => resizable(a) && setEditing(a.id)} className="flex flex-1 items-center gap-2">
+                {face}
+              </span>
+            )}
+            {resizable(a) && editing !== a.id && (
+              <button type="button" title="Sizing" aria-label={`Sizing of ${actionLabel(a)}`} onClick={() => setEditing(a.id)} className="text-muted hover:text-foreground">
+                ✎
+              </button>
+            )}
+            {node.actions.length > 1 && (
+              <button type="button" title="Remove" aria-label={`Remove ${actionLabel(a)}`} onClick={() => onChange(withoutAction(node, i))} className="text-muted hover:text-red-400">
+                ×
+              </button>
+            )}
+          </div>
+        );
+      })}
+      <div className={cx("flex flex-wrap items-center gap-1 px-1", node.actions.length > 0 && "mt-1 border-t border-line pt-1.5")}>
+        {missing.map((a) => (
+          <button key={`${a.kind}${a.size ?? ""}${a.allin ? "!" : ""}`} type="button" onClick={() => onAdd(a)} className={chip} aria-label={`Add ${actionLabel(a)}`}>
+            {a.size == null ? actionLabel(a) : a.kind === "bet" ? `${a.size}%` : `${a.size}x`}
           </button>
+        ))}
+        {canSize && (
+          <span className="flex items-center gap-1">
+            <input
+              value={size}
+              onChange={(ev) => setSize(ev.target.value)}
+              onKeyDown={(ev) => ev.key === "Enter" && add()}
+              placeholder={state.facing ? "4x" : "33%"}
+              aria-label={state.facing ? "Raise ×" : "Bet %"}
+              title={why ?? `${state.facing ? "Raise ×" : "Bet %"} · min ${minSize(node.actor, state)}`}
+              className={cx("w-14 rounded border bg-inset px-1.5 py-0.5", why ? "border-red-500" : "border-line")}
+            />
+            <button type="button" onClick={add} className={chip} aria-label="Add this sizing" title="Add">
+              +
+            </button>
+          </span>
         )}
-        <span className="text-muted">{facing ? "Raise ×" : "Bet %"}</span>
-        <input
-          autoFocus={!node.actions.length}
-          value={size}
-          onChange={(ev) => setSize(ev.target.value)}
-          onKeyDown={(ev) => ev.key === "Enter" && add()}
-          placeholder={facing ? "2.5" : "33"}
-          className="w-14 rounded border border-line bg-inset px-1.5 py-0.5"
-        />
-        <button type="button" onClick={add} className="rounded bg-inset px-2 py-0.5 text-muted hover:text-foreground" title={node.actions.length ? "Add this sizing as another line" : "Play this sizing"}>
-          +
-        </button>
       </div>
+    </div>
+  );
+}
+
+/** A "+" that opens the actions of a decision. */
+function EditActions(props: Parameters<typeof ActionMenu>[0]) {
+  const [open, setOpen] = useState(false);
+  return (
+    <span className="relative">
+      <button
+        type="button"
+        onMouseDown={(ev) => open && ev.stopPropagation()}
+        onClick={() => setOpen(!open)}
+        aria-label={`Actions of ${props.node.actor}`}
+        aria-expanded={open}
+        title="Actions"
+        className={cx("rounded-md border border-dashed px-2 py-0.5 text-[13px]", open ? "border-accent text-accent" : "border-line text-muted hover:border-foreground/50 hover:text-foreground")}
+      >
+        +
+      </button>
+      <Pop open={open} onClose={() => setOpen(false)} className="left-0 w-72">
+        <ActionMenu {...props} />
+      </Pop>
+    </span>
+  );
+}
+
+/* ---------------------------------------------------------- action tree */
+
+/**
+ * The whole tree, one row per decision or card: its actions (click: show or
+ * hide what follows, built if missing), "+" to edit them, the player's name to
+ * study that node.
+ */
+function TreeScreen({
+  e,
+  line,
+  folded,
+  onFolded,
+  onChange,
+  onGrow,
+  onOpen,
+}: {
+  e: Engine;
+  line: string[];
+  folded: Set<string>;
+  onFolded: (s: Set<string>) => void;
+  onChange: (n: DecisionNode) => void;
+  onGrow: (n: DecisionNode, i: number, s: State) => void;
+  onOpen: (path: string[]) => void;
+}) {
+  const rows = useMemo(() => {
+    const out: { node: SpotNode; state: State; path: string[]; via?: { a: SpotAction; color: string } }[] = [];
+    const visit = (id: string, state: State, path: string[], via?: { a: SpotAction; color: string }) => {
+      const node = e.spot.nodes[id];
+      if (!node || path.length > 60) return;
+      out.push({ node, state, path, via });
+      if (node.type === "card") {
+        if (node.card && node.next) visit(node.next, nextStreet(state, node.card, e.combos), [...path, node.next]);
+        return;
+      }
+      const colors = colorsOf(node.actions);
+      node.actions.forEach((a, i) => {
+        if (!a.next || folded.has(a.next) || !goesOn(a, node.actor, state)) return;
+        visit(a.next, play(e, node, i, state).state, [...path, a.next], { a, color: colors[i] });
+      });
+    };
+    visit(e.spot.root, rootState(e), []);
+    return out;
+  }, [e, folded]);
+  const toggle = (node: DecisionNode, i: number, state: State) => {
+    const next = node.actions[i].next;
+    if (!next || !e.spot.nodes[next]) return onGrow(node, i, state);
+    const s = new Set(folded);
+    if (!s.delete(next)) s.add(next);
+    onFolded(s);
+  };
+  return (
+    <div className="h-full overflow-auto p-4 pb-64 text-[12px]">
+      {rows.map(({ node, state, path, via }) => {
+        const colors = node.type === "decision" ? colorsOf(node.actions) : [];
+        const total = sum(state.w);
+        const freqs = node.type === "decision" && node.actor === "villain" ? splitFor(node, e.combos, state.board) : null;
+        return (
+          <div key={path.join("/")} className={cx("flex w-max items-center gap-1.5 rounded py-1 pr-2 hover:bg-inset/50", line.includes(node.id) && "bg-inset/60")} style={{ paddingLeft: 8 + path.length * 22 }}>
+            {via && (
+              <span className="flex items-center gap-1 text-muted">
+                <span className="h-2 w-2 rounded-sm" style={{ backgroundColor: via.color }} />
+                {actionLabel(via.a)}
+                <span className="text-muted/60">›</span>
+              </span>
+            )}
+            {node.type === "card" ? (
+              <button type="button" onClick={() => onOpen(path)} className="flex items-center gap-1 rounded px-1 py-0.5 font-semibold hover:bg-inset">
+                {STREET[state.board.length + 1]} {node.card ? <Card card={node.card} /> : <span className="text-accent">?</span>}
+              </button>
+            ) : (
+              <>
+                <button type="button" onClick={() => onOpen(path)} className="rounded px-1 py-0.5 font-semibold hover:bg-inset hover:text-accent" title={`Study · pot ${fmt(potOf(state))}`}>
+                  {node.actor === "hero" ? "Hero" : "Villain"}
+                </button>
+                {node.actions.map((a, i) => {
+                  const on = goesOn(a, node.actor, state);
+                  const shown = on && !!a.next && !folded.has(a.next);
+                  const wrong = illegal(a, node.actor, state);
+                  const amount = a.kind === "bet" || a.kind === "raise" ? amountOf(a, node.actor, state) : 0;
+                  const share = freqs && total > 0 ? state.w.reduce((t, w, k) => t + w * (freqs[k][i] ?? 0), 0) / total : NaN;
+                  return (
+                    <button
+                      key={a.id}
+                      type="button"
+                      disabled={!on}
+                      onClick={() => toggle(node, i, state)}
+                      aria-expanded={on ? shown : undefined}
+                      title={wrong ?? undefined}
+                      className={cx("flex items-center gap-1 rounded-md px-2 py-0.5 font-medium tabular-nums text-[#1a1a19] enabled:hover:brightness-110", on && !shown && "opacity-60", wrong && "line-through outline outline-2 outline-red-500")}
+                      style={{ backgroundColor: colors[i] }}
+                    >
+                      {actionLabel(a)}
+                      {amount > 0 && <span className="opacity-70">{fmt(amount, 1)}</span>}
+                      {Number.isFinite(share) && <span className="opacity-70">{pct(share, 0)}</span>}
+                      {on && <span className="text-[9px]">{shown ? "▾" : "▸"}</span>}
+                    </button>
+                  );
+                })}
+                <EditActions node={node} state={state} onChange={onChange} />
+              </>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -1336,6 +1562,33 @@ type Cell = { w: number; full: number; segs: number[]; eq: number };
 /** Dark outline so white text reads on any action colour and on the dark part of a partly filled cell. */
 const HALO = { textShadow: "0 0 2px rgba(0,0,0,.95), 0 0 1px rgba(0,0,0,.95), 0 1px 1px rgba(0,0,0,.6)" };
 
+/**
+ * Cell size of a 13-wide grid in whole screen pixels. With Windows scaling (125 %, 150 %)
+ * fractional cells are rounded one by one, which makes the gaps uneven or hides them.
+ */
+function useCellPx(box: React.RefObject<HTMLElement | null>): { w: number; h: number; gap: number } {
+  const [px, setPx] = useState({ w: 50, h: 38, gap: 1 });
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const measure = () => {
+      const width = el.getBoundingClientRect().width;
+      if (!width) return; // page hidden
+      const dpr = window.devicePixelRatio || 1;
+      const gap = Math.max(1, Math.round(dpr));
+      const w = Math.max(1, Math.floor((width * dpr - 12 * gap) / 13));
+      const next = { w: w / dpr, h: Math.round(w / 1.3) / dpr, gap: gap / dpr };
+      setPx((p) => (p.w === next.w && p.h === next.h && p.gap === next.gap ? p : next));
+    };
+    measure();
+    const seen = new ResizeObserver(measure);
+    seen.observe(el);
+    window.addEventListener("resize", measure); // also a change of zoom or screen
+    return () => (seen.disconnect(), window.removeEventListener("resize", measure));
+  }, [box]);
+  return px;
+}
+
 function HandGrid({
   cells,
   colors,
@@ -1359,10 +1612,13 @@ function HandGrid({
     window.addEventListener("mouseup", up);
     return () => window.removeEventListener("mouseup", up);
   }, []);
+  const box = useRef<HTMLDivElement>(null);
+  const px = useCellPx(box);
   return (
+    <div ref={box} style={{ maxWidth: "calc((100vh - 150px) * 1.3)" }}>
     <div
-      className="grid select-none gap-px overflow-hidden rounded-md bg-line"
-      style={{ gridTemplateColumns: "repeat(13, minmax(0, 1fr))", maxWidth: "calc((100vh - 150px) * 1.3)" }}
+      className="grid w-max select-none overflow-hidden rounded-md bg-line"
+      style={{ gridTemplateColumns: `repeat(13, ${px.w}px)`, gridAutoRows: `${px.h}px`, gap: px.gap }}
       onMouseLeave={() => (painting.current = false)}
     >
       {GRID_HANDS.map((h) => {
@@ -1383,7 +1639,7 @@ function HandGrid({
               if (live) onUnpaint(h);
             }}
             title={on ? `${h} · ${fmt(a.w, 2)} of ${a.full} combos · ${pct(a.w / total, 1)} of the range · hero eq ${pct(a.eq, 0)}` : h}
-            className={cx("relative aspect-[1.3] cursor-pointer overflow-hidden", live ? "bg-surface" : "bg-inset")}
+            className={cx("relative cursor-pointer overflow-hidden", live ? "bg-surface" : "bg-inset")}
           >
             {on && (
               // Like the Pio grid: the height is the share of the hand still there, filled from the bottom; actions split it across.
@@ -1400,6 +1656,7 @@ function HandGrid({
           </div>
         );
       })}
+    </div>
     </div>
   );
 }
@@ -1696,12 +1953,15 @@ function VillainScreen({
   evOff: boolean;
 }) {
   const colors = colorsOf(node.actions);
-  const passive = passiveOf(node);
+  const passive = passiveOf(node.actions);
   const firstActive = node.actions.findIndex((a) => a.kind === "call" || a.kind === "bet");
-  const [brushRaw, setBrush] = useState(firstActive >= 0 ? firstActive : 0);
+  // Kept by id: adding or resizing an action moves the others.
+  const [brushId, setBrushId] = useState(node.actions[Math.max(0, firstActive)]?.id);
+  const setBrush = (i: number) => setBrushId(node.actions[i].id);
   const [sizing, setSizing] = useState<number | null>(null);
   const askCopy = useContext(CopyCtx);
-  const brush = Math.min(brushRaw, node.actions.length - 1);
+  const found = node.actions.findIndex((a) => a.id === brushId);
+  const brush = found >= 0 ? found : Math.max(0, firstActive);
   const [freq, setFreq] = useState(100);
   const [filter, setFilter] = useState<string | null>(null);
 
@@ -1789,7 +2049,7 @@ function VillainScreen({
           {node.actions.map((a, i) =>
             sizing === i ? (
               <span key={a.id} className="flex items-center rounded-md px-2 py-1 font-medium text-[#1a1a19] ring-2 ring-foreground/80" style={{ backgroundColor: colors[i] }}>
-                <SizeInput action={a} onSave={(x) => (setSizing(null), onChange(withSize(node, i, x)))} onCancel={() => setSizing(null)} />
+                <SizeInput action={a} bad={(x) => badSize(node, a, x, state)} onSave={(x) => (setSizing(null), onChange(withSize(node, i, x)))} onCancel={() => setSizing(null)} />
               </span>
             ) : (
             <button
@@ -1807,6 +2067,15 @@ function VillainScreen({
             </button>
             ),
           )}
+          <EditActions
+            node={node}
+            state={state}
+            onChange={(n) => {
+              const added = n.actions.find((a) => !node.actions.some((b) => b.id === a.id));
+              if (added) setBrushId(added.id);
+              onChange(n);
+            }}
+          />
           <FreqSlider freq={freq} onChange={setFreq} title="Share of the hands you click that takes this action (the rest folds)" />
           <button
             type="button"
@@ -1872,7 +2141,7 @@ function VillainScreen({
             <button
               key={a.id}
               type="button"
-              disabled={a.kind === "fold"}
+              disabled={!goesOn(a, "villain", state)}
               onClick={() => onVillain(i)}
               onContextMenu={(ev) => askCopy(ev, `Villain ${actionLabel(a).toLowerCase()}`, () => stateWeights(e, state, node, i))}
               title={a.kind === "fold" ? "" : `Continue after villain's ${actionLabel(a).toLowerCase()}`}

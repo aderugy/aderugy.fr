@@ -21,8 +21,8 @@ import { parseAnyRange } from "./rangeFormat";
 export type Actor = "hero" | "villain";
 export type ActKind = "fold" | "check" | "call" | "bet" | "raise";
 
-/** `size`: % of the pot for a bet, × the bet faced for a raise. */
-export type SpotAction = { id: string; kind: ActKind; size?: number; next: string | null };
+/** `size`: % of the pot for a bet, × the bet faced for a raise. `allin`: a bet or raise of the whole stack (no size). */
+export type SpotAction = { id: string; kind: ActKind; size?: number; allin?: boolean; next: string | null };
 
 /**
  * Villain's split: a frequency for each action (same order as the actions),
@@ -101,7 +101,7 @@ export function defaultActions(actor: Actor, facing: boolean, sized = false): Sp
 
 /** A bet or raise with no size: Flopzilla mode, no chips move and EV is off. */
 export function unsized(a: SpotAction): boolean {
-  return (a.kind === "bet" || a.kind === "raise") && a.size == null;
+  return (a.kind === "bet" || a.kind === "raise") && a.size == null && !a.allin;
 }
 
 export function newDecision(actor: Actor, facing: boolean, board: string[], given?: SpotAction[], sized = false): DecisionNode {
@@ -121,26 +121,34 @@ export function newDecision(actor: Actor, facing: boolean, board: string[], give
  * already in place (default split), so a new branch shows villain's response
  * at once. Returns every node created, the hero node first.
  */
-export function heroDecision(facing: boolean, board: string[], actions?: SpotAction[]): SpotNode[] {
+export function heroDecision(facing: boolean, board: string[], actions?: SpotAction[], state?: State): SpotNode[] {
   const hero = newDecision("hero", facing, board, actions);
   const out: SpotNode[] = [hero];
   for (const a of hero.actions) {
     if (a.kind === "fold" || a.kind === "call") continue;
     // Bet / raise: villain faces it. Check: villain acts first behind it.
-    const v = newDecision("villain", a.kind !== "check", board, undefined, !unsized(a));
+    const v = villainAnswer(a, board, state && after(a, "hero", state).state);
     a.next = v.id;
     out.push(v);
   }
   return out;
 }
 
+/** Villain's node after hero's action, without the raise when a stack is all in. */
+function villainAnswer(a: SpotAction, board: string[], state?: State): DecisionNode {
+  const facing = a.kind !== "check";
+  const sized = facing && !unsized(a);
+  const actions = defaultActions("villain", facing, sized).filter((x) => x.kind !== "raise" || !state || canRaise("villain", state));
+  return newDecision("villain", facing, board, actions);
+}
+
 /**
  * The other player's decision after an action that doesn't close the street,
- * its first node first. After a check nobody faces a bet: he checks or bets.
+ * its first node first (`state`: after that action). After a check nobody faces
+ * a bet: he checks or bets.
  */
-export function answerTo(a: SpotAction, actor: Actor, board: string[]): SpotNode[] {
-  const facing = a.kind !== "check";
-  return actor === "hero" ? [newDecision("villain", facing, board, undefined, facing && !unsized(a))] : heroDecision(facing, board);
+export function answerTo(a: SpotAction, actor: Actor, state: State): SpotNode[] {
+  return actor === "hero" ? [villainAnswer(a, state.board, state)] : heroDecision(a.kind !== "check", state.board, undefined, state);
 }
 
 /**
@@ -224,36 +232,62 @@ export function defaultSplit(actions: SpotAction[], board: string[]): Split {
   return { rows, combos: {} };
 }
 
+/** The node's actions put in order (fold, check, call, then bets and raises by size), its split and pick following. */
+function ordered(node: DecisionNode): DecisionNode {
+  const rank = (a: SpotAction) => ["fold", "check", "call"].indexOf(a.kind);
+  const key = (a: SpotAction) => (rank(a) >= 0 ? rank(a) - 3 : a.allin ? Infinity : (a.size ?? 0));
+  const order = node.actions.map((_, i) => i).sort((i, j) => (key(node.actions[i]) === key(node.actions[j]) ? i - j : key(node.actions[i]) - key(node.actions[j])));
+  const move = <T,>(xs: T[]) => order.map((i) => xs[i]);
+  return { ...node, actions: move(node.actions), split: mapSplit(node.split, move), pick: node.pick == null ? undefined : order.indexOf(node.pick) };
+}
+
+const mapSplit = (split: Split | undefined, f: (x: number[]) => number[]): Split | undefined =>
+  split && {
+    rows: Object.fromEntries(Object.entries(split.rows).map(([k, x]) => [k, f(x)])),
+    combos: Object.fromEntries(Object.entries(split.combos).map(([k, x]) => [k, f(x)])),
+  };
+
 /** A new action added to a node: every row and hand keeps its frequencies, the new one starts at 0. */
 export function withAction(node: DecisionNode, a: SpotAction): DecisionNode {
-  const pad = (f: number[]) => [...f, 0];
-  const split = node.split && {
-    rows: Object.fromEntries(Object.entries(node.split.rows).map(([k, f]) => [k, pad(f)])),
-    combos: Object.fromEntries(Object.entries(node.split.combos).map(([k, f]) => [k, pad(f)])),
-  };
-  return { ...node, actions: [...node.actions, a], split };
+  return ordered({ ...node, actions: [...node.actions, a], split: mapSplit(node.split, (f) => [...f, 0]) });
 }
 
 /** A bet or raise resized after the fact (undefined = unsized, Flopzilla mode). The tree under it is kept. */
 export function withSize(node: DecisionNode, i: number, size: number | undefined): DecisionNode {
-  return { ...node, actions: node.actions.map((a, j) => (j === i ? { ...a, size } : a)) };
+  return ordered({ ...node, actions: node.actions.map((a, j) => (j === i ? { ...a, size, allin: undefined } : a)) });
 }
 
-/** An action removed: its share goes to the passive action (fold, else check). */
+/**
+ * An action added from villain's menu. The first sizing goes to his unsized bet or raise
+ * while nothing uses it (no hand, no tree under it); after that each one is a new action.
+ */
+export function addAction(node: DecisionNode, a: SpotAction): DecisionNode {
+  const i = node.actions.findIndex((b) => b.kind === a.kind && unsized(b) && !b.next);
+  const used = i < 0 || [...Object.values(node.split?.rows ?? {}), ...Object.values(node.split?.combos ?? {})].some((f) => f[i] > 0);
+  if (used || unsized(a)) return withAction(node, a);
+  return ordered({ ...node, actions: node.actions.map((b, j) => (j === i ? { ...b, size: a.size, allin: a.allin } : b)) });
+}
+
+/** The action that takes the hands given to no other: fold, else check, else call, else the first. */
+export function passiveOf(actions: SpotAction[]): number {
+  for (const kind of ["fold", "check", "call"]) {
+    const i = actions.findIndex((a) => a.kind === kind);
+    if (i >= 0) return i;
+  }
+  return 0;
+}
+
+/** An action removed: its share goes to the passive action left. */
 export function withoutAction(node: DecisionNode, i: number): DecisionNode {
-  const passive = node.actions.findIndex((a, j) => j !== i && (a.kind === "fold" || a.kind === "check"));
-  const drop = (f: number[]) => {
-    const g = [...f];
-    if (passive >= 0) g[passive] += g[i];
-    g.splice(i, 1);
+  const actions = node.actions.filter((_, j) => j !== i);
+  const passive = passiveOf(actions);
+  const split = mapSplit(node.split, (f) => {
+    const g = f.filter((_, j) => j !== i);
+    if (g.length) g[passive] += f[i];
     return g;
-  };
-  const split = node.split && {
-    rows: Object.fromEntries(Object.entries(node.split.rows).map(([k, f]) => [k, drop(f)])),
-    combos: Object.fromEntries(Object.entries(node.split.combos).map(([k, f]) => [k, drop(f)])),
-  };
+  });
   const pick = node.pick == null ? undefined : node.pick === i ? 0 : node.pick > i ? node.pick - 1 : node.pick;
-  return { ...node, actions: node.actions.filter((_, j) => j !== i), split, pick };
+  return { ...node, actions, split, pick };
 }
 
 /* ---------------------------------------------------------------- ranges */
@@ -482,6 +516,8 @@ export type State = {
   heroBehind: number;
   vilBehind: number;
   acted: number; // decisions taken on this street
+  facing: boolean; // the player to act faces a bet or raise (sized or not)
+  raiseBy: number; // chips the last bet or raise added on top: the next raise adds at least as much
   w: Float64Array; // villain's range weights
   heroAdded: number; // chips hero put in since the root
   eqr: number; // % applied if the line stops here before the river
@@ -514,6 +550,8 @@ export function rootState(e: Engine): State {
     heroBehind: e.spot.stackBb,
     vilBehind: e.spot.stackBb,
     acted: 0,
+    facing: false,
+    raiseBy: 0,
     w: Float64Array.from(e.combos, (c) => c.w),
     heroAdded: 0,
     eqr: 100,
@@ -530,13 +568,74 @@ export function amountOf(a: SpotAction, actor: Actor, s: State): number {
   const theirs = actor === "hero" ? s.vil : s.hero;
   const behind = actor === "hero" ? s.heroBehind : s.vilBehind;
   const toCall = theirs - mine;
+  if (a.allin) return behind;
   if (a.kind === "call") return Math.min(behind, toCall);
   if (a.kind === "bet") return a.size == null ? 0 : Math.min(behind, (a.size / 100) * (s.pot + s.hero + s.vil));
   if (a.kind === "raise") return a.size == null ? 0 : Math.min(behind, a.size * theirs - mine);
   return 0;
 }
 
+/** Whether the player to act can raise: he has more than the call, and the other isn't all in. */
+export function canRaise(actor: Actor, s: State): boolean {
+  const [mine, theirs, behind, other] = actor === "hero" ? [s.hero, s.vil, s.heroBehind, s.vilBehind] : [s.vil, s.hero, s.vilBehind, s.heroBehind];
+  return behind > theirs - mine + 1e-9 && other > 1e-9;
+}
+
+/** The smallest legal size, in the unit of `size`: a 1 bb bet, or a raise that adds as much as the last one. */
+export function minSize(actor: Actor, s: State): number {
+  if (!s.facing) return Math.ceil(100 / Math.max(1e-9, s.pot + s.hero + s.vil));
+  const theirs = actor === "hero" ? s.vil : s.hero;
+  return theirs > 0 ? Math.ceil(((theirs + s.raiseBy) / theirs) * 100 - 1e-6) / 100 : 1;
+}
+
+/** Why this action isn't legal here (null when it is). A sizing changed upstream can make one illegal. */
+export function illegal(a: SpotAction, actor: Actor, s: State): string | null {
+  if (a.kind === "fold" || a.kind === "call") return s.facing ? null : "No bet to face";
+  if (a.kind === "check" || a.kind === "bet") {
+    if (s.facing) return "Faces a bet";
+  } else {
+    if (!s.facing) return "No bet to raise";
+    if (!canRaise(actor, s)) return "All in: call or fold";
+  }
+  if (a.kind === "check" || a.allin || a.size == null) return null;
+  const behind = actor === "hero" ? s.heroBehind : s.vilBehind;
+  const min = minSize(actor, s);
+  if (a.size < min - 1e-9 && amountOf(a, actor, s) < behind - 1e-9) return a.kind === "bet" ? `Min ${min}%` : `Min ${min}x`;
+  return null;
+}
+
+const BET_SIZES = [25, 33, 50, 75, 100, 150];
+const RAISE_SIZES = [2.5, 3, 4];
+
+/** The legal actions a node doesn't have yet: fold / check / call, the usual sizings, and all-in. */
+export function missingActions(node: DecisionNode, s: State): SpotAction[] {
+  const kind = s.facing ? "raise" : "bet";
+  const all = [
+    act("fold"),
+    act("check"),
+    act("call"),
+    ...(s.facing ? RAISE_SIZES : BET_SIZES).map((x) => act(kind, x)),
+    { ...act(kind), allin: true },
+  ];
+  const behind = node.actor === "hero" ? s.heroBehind : s.vilBehind;
+  // A usual sizing that puts the whole stack in is the all-in.
+  return all.filter((a) => !illegal(a, node.actor, s) && !sameAs(node, a, s) && !(a.size != null && amountOf(a, node.actor, s) >= behind - 1e-9));
+}
+
+/** The node already has this action (same kind; for a bet or raise, the same chips or size). */
+export function sameAs(node: DecisionNode, a: SpotAction, s: State): boolean {
+  return node.actions.some((b) => {
+    if (b.kind !== a.kind) return false;
+    if (a.kind !== "bet" && a.kind !== "raise") return true;
+    if (unsized(a) || unsized(b)) return unsized(a) && unsized(b);
+    if (a.size === b.size && !a.allin === !b.allin) return true;
+    const x = amountOf(a, node.actor, s);
+    return x > 0 && Math.abs(x - amountOf(b, node.actor, s)) < 1e-6;
+  });
+}
+
 export function actionLabel(a: SpotAction): string {
+  if (a.allin) return "All-in";
   if (a.kind === "bet") return a.size == null ? "Bet" : `Bet ${a.size}%`;
   if (a.kind === "raise") return a.size == null ? "Raise" : `Raise ${a.size}x`;
   return a.kind[0].toUpperCase() + a.kind.slice(1);
@@ -545,7 +644,10 @@ export function actionLabel(a: SpotAction): string {
 /** The state after an action; `closes` when it ends the street (call, second check) or the hand (fold). */
 export function after(a: SpotAction, actor: Actor, s: State): { state: State; closes: boolean } {
   const x = amountOf(a, actor, s);
-  const st: State = { ...s, acted: s.acted + 1 };
+  const aggressive = a.kind === "bet" || a.kind === "raise";
+  const mine = actor === "hero" ? s.hero : s.vil;
+  const theirs = actor === "hero" ? s.vil : s.hero;
+  const st: State = { ...s, acted: s.acted + 1, facing: aggressive, raiseBy: aggressive ? Math.max(s.raiseBy, mine + x - theirs) : s.raiseBy };
   if (actor === "hero") {
     st.hero += x;
     st.heroBehind -= x;
@@ -567,7 +669,7 @@ export function nextStreet(s: State, card: string | null, combos: VCombo[]): Sta
       if (c.cards[0] === id || c.cards[1] === id) w[i] = 0;
     });
   }
-  return { ...s, board: card ? [...s.board, card] : s.board, pot: s.pot + s.hero + s.vil, hero: 0, vil: 0, acted: 0, w };
+  return { ...s, board: card ? [...s.board, card] : s.board, pot: s.pot + s.hero + s.vil, hero: 0, vil: 0, acted: 0, facing: false, raiseBy: 0, w };
 }
 
 function showdown(e: Engine, s: State): number {
@@ -650,6 +752,23 @@ export function evaluate(e: Engine, id: string, s0: State, actor: Actor): Outcom
   return { value, parts };
 }
 
+/** Action i of a decision taken: chips moved, and villain's range cut to the hands that take it. */
+export function play(e: Engine, node: DecisionNode, i: number, s: State): { state: State; closes: boolean } {
+  let state = s;
+  if (node.actor === "villain") {
+    const freqs = splitFor(node, e.combos, s.board);
+    state = { ...s, w: Float64Array.from(s.w, (x, j) => x * (freqs[j][i] ?? 0)) };
+  }
+  return after(node.actions[i], node.actor, state);
+}
+
+/** Whether the hand goes on after an action: not after a fold, nor a closing call or check when all in or on the river. */
+export function goesOn(a: SpotAction, actor: Actor, s: State): boolean {
+  if (a.kind === "fold") return false;
+  const { state, closes } = after(a, actor, s);
+  return !closes || (state.board.length < 5 && state.heroBehind > 0 && state.vilBehind > 0);
+}
+
 /** Walks a path of action indices from the root: the state and actor at each step. */
 export type PathStep = { id: string; node: SpotNode; state: State; actor: Actor; via?: { from: string; action: number } };
 
@@ -675,16 +794,9 @@ export function walk(e: Engine, path: string[]): PathStep[] {
     }
     const i = node.actions.findIndex((a) => a.next === nextId);
     if (i < 0) break;
-    const a: SpotAction = node.actions[i];
-    if (node.actor === "villain") {
-      const freqs = splitFor(node, e.combos, state.board);
-      const prev = state.w;
-      state = { ...state, w: Float64Array.from(prev, (x, j) => x * (freqs[j][i] ?? 0)) };
-    }
-    const r = after(a, node.actor, state);
-    state = r.state;
+    state = play(e, node, i, state).state;
     actor = node.actor === "hero" ? "villain" : "hero";
-    id = a.next;
+    id = nextId;
   }
   return steps;
 }
