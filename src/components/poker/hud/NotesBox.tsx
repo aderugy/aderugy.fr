@@ -60,6 +60,7 @@ export function NotesBox({
 
   const text = draft?.text ?? note?.text ?? "";
   const color = draft?.color ?? note?.color ?? 0;
+  const label = noteColor(color);
   const dirty = draft !== null && (stored(draft.text) !== (note?.text ?? "") || draft.color !== (note?.color ?? 0));
 
   // PT4's note moved on while editing (the page follows it as it polls):
@@ -116,6 +117,7 @@ export function NotesBox({
         surface ? "bg-surface p-3" : "bg-inset p-2.5",
         clash !== undefined ? "ring-1 ring-amber-500" : "",
       ].join(" ")}
+      style={label && { borderColor: label.hex, borderTopWidth: 4 }}
     >
       <div className="mb-1.5 flex flex-wrap items-center gap-1 text-[11px] text-muted">
         {surface && <span className="mr-1.5 font-sans text-xs font-semibold text-foreground">Note</span>}

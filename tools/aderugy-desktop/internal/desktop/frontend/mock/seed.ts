@@ -2,6 +2,7 @@
    ?page=pio|trainer|spot|replayer|ranges|odds|hands|convert|hud|settings opens that page;
    ?theme=light|dark sets the theme. The Pio page opens on a sample save. */
 import { sampleSpot } from "../src/spot";
+import { HUD_PINS } from "./hud";
 
 const params = new URLSearchParams(location.search);
 const put = (key: string, value: unknown) => {
@@ -52,6 +53,12 @@ if (page === "trainer" && params.get("groups") !== "empty" && missing("aderugy-d
 // The Replayer opens on a sample list (?list=empty shows a real start).
 if (page === "replayer" && params.get("list") !== "empty" && missing("aderugy.replayer.list"))
   put("aderugy.replayer.list", { refs: ["384120", "384127", "384139", "384999"], current: "384120" });
+
+// The HUD opens on a full table.
+if (page === "hud" && missing("poker.hud.pins")) {
+  put("poker.hud.pins", HUD_PINS);
+  put("poker.hud.selected", 2);
+}
 
 const theme = params.get("theme");
 if (theme === "light" || theme === "dark") {

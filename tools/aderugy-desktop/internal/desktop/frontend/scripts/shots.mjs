@@ -78,6 +78,8 @@ const SHOTS = {
   "replayer-fold": { page: "replayer", keys: ["ArrowDown", ...Array(12).fill("ArrowRight")] },
   "replayer-allin": { page: "replayer", keys: ["ArrowDown", "ArrowDown", ...Array(6).fill("ArrowRight")] },
   "replayer-empty": { page: "replayer&list=empty" },
+  hud: { page: "hud" },
+  "hud-uncoloured": { page: "hud", clicks: [/Dorian88/] },
   convert: { page: "convert" },
   settings: { page: "settings" },
   "settings-palette": { page: "settings", clicks: [/^Edit Night$/] },
