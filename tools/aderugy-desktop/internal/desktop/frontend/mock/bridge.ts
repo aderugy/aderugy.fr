@@ -26,6 +26,7 @@ try {
   }
 }
 
+import { HUD_PINS, mockHud, mockNotes, saveMockNote } from "./hud";
 import { mockHand, mockHandList } from "./hands";
 
 const RANKS = "23456789TJQKA";
@@ -724,6 +725,21 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
           palette: JSON.parse(localStorage.getItem("aderugy-desktop.palette") ?? '"pio"'),
           custom: JSON.parse(localStorage.getItem("aderugy-desktop.customPalettes") ?? "[]"),
         });
+      case "/pt4/status":
+        return json({ ...status.pt4, notesVersion: "1" });
+      case "/pt4/limits":
+        return json({ limits: [{ id: 1, name: "NL50", bb: 0.5, currency: "€", hands: 284113 }] });
+      case "/pt4/players":
+        return json({ players: HUD_PINS.filter((p) => p.name.toLowerCase().includes((q("q") ?? "").toLowerCase())) });
+      case "/pt4/hud":
+        return json({ maxHand: 284113, players: q("ids")!.split(",").map((id) => mockHud(Number(id))), ms: 3 });
+      case "/pt4/notes":
+        if (init?.method === "POST") return json({ note: saveMockNote(JSON.parse(String(init.body))) });
+        return json({ notes: mockNotes(q("ids")!.split(",")) });
+      case "/pt4/autonotes":
+        return json({ autonotes: {} });
+      case "/pt4/reload":
+        return json({ players: HUD_PINS.length });
       case "/pt4/hand": {
         const hand = mockHand(q("id") ?? q("no") ?? "");
         return hand ? json(hand) : json({ error: "not_found", message: "No such cash hand in the PT4 database" }, 404);

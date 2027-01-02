@@ -17,7 +17,7 @@ import type {
 } from "@/lib/hud/types";
 import { DesktopAppError } from "@/lib/solver/desktopApp";
 import { LIMPERS } from "@/lib/hud/extra";
-import { noteColor } from "@/lib/hud/noteColors";
+import { noteColor, noteTint } from "@/lib/hud/noteColors";
 import { HudPanel } from "./HudPanel";
 import { NotesBox } from "./NotesBox";
 
@@ -287,6 +287,8 @@ export function HudView({ dense = false, desktop = false }: {
 
   const current = selected !== null ? huds[selected] : undefined;
   const currentPin = pins.find((p) => p.id === selected);
+  // The selected player's PT4 colour, repeated around the HUD.
+  const label = currentPin && noteColor(notes[currentPin.id]?.color ?? 0);
   const limitNames = useMemo(() => new Map(limits.map((l) => [l.id, l.name])), [limits]);
   const popupGroup = POPUPS.find((g) => g.name === popup) ?? POPUPS[0];
 
@@ -365,20 +367,23 @@ export function HudView({ dense = false, desktop = false }: {
           </div>
         )}
         {desktop && (
-          <div className="flex h-12 shrink-0 items-center gap-3 border-b border-line px-4">
+          <div
+            className="flex h-12 shrink-0 items-center gap-3 border-b border-line px-4"
+            style={label && { backgroundColor: noteTint(label.hex, 32), borderBottomColor: label.hex, boxShadow: `inset 0 4px ${label.hex}` }}
+          >
             {currentPin ? (
               <>
                 <h1 className="truncate text-[15px] font-semibold tracking-tight">{currentPin.name}</h1>
-                <span className="shrink-0 text-xs text-muted">{currentPin.site}</span>
+                <span className={`shrink-0 text-xs ${label ? "" : "text-muted"}`}>{currentPin.site}</span>
                 {current && (
-                  <span className="truncate text-xs tabular-nums text-muted">
+                  <span className={`truncate text-xs tabular-nums ${label ? "" : "text-muted"}`}>
                     {current.hud.hands.toLocaleString()} hands
                     {current.hud.hands !== current.hud.total && ` of ${current.hud.total.toLocaleString()}`} ·{" "}
                     {describeFilters(filters, limitNames)}
                   </span>
                 )}
                 {(loading || (current && current.key !== key)) && (
-                  <span className="shrink-0 text-xs text-accent">updating…</span>
+                  <span className={`shrink-0 text-xs ${label ? "" : "text-accent"}`}>updating…</span>
                 )}
               </>
             ) : (
@@ -394,19 +399,26 @@ export function HudView({ dense = false, desktop = false }: {
 
         {currentPin ? (
           <section className="flex flex-col lg:min-h-0 lg:flex-1">
-            <div className={desktop ? "hidden" : "flex flex-wrap items-baseline gap-x-3 gap-y-1 pr-12"}>
+            <div
+              className={
+                desktop
+                  ? "hidden"
+                  : `flex flex-wrap items-baseline gap-x-3 gap-y-1 pr-12 ${label ? "rounded-md border-l-4 py-1 pl-2.5" : ""}`
+              }
+              style={label && { backgroundColor: noteTint(label.hex, 32), borderColor: label.hex }}
+            >
               <h1 className={dense ? "text-base font-semibold tracking-tight" : "text-lg font-semibold tracking-tight"}>
                 {currentPin.name}
               </h1>
-              <span className="text-xs text-muted">{currentPin.site}</span>
+              <span className={`text-xs ${label ? "" : "text-muted"}`}>{currentPin.site}</span>
               {current && (
-                <span className="text-xs text-muted">
+                <span className={`text-xs ${label ? "" : "text-muted"}`}>
                   {current.hud.hands.toLocaleString()} hands
                   {current.hud.hands !== current.hud.total && ` of ${current.hud.total.toLocaleString()}`} ·{" "}
                   {describeFilters(filters, limitNames)}
                 </span>
               )}
-              {(loading || (current && current.key !== key)) && <span className="text-xs text-accent">updating…</span>}
+              {(loading || (current && current.key !== key)) && <span className={`text-xs ${label ? "" : "text-accent"}`}>updating…</span>}
             </div>
             {/* Two columns filling the page: the HUD (⅔, scrolls on its own) and the
                 notes (⅓, full height). */}
@@ -514,35 +526,49 @@ function PinnedPlayer({
   const quick = (["VPIP", "PFR", "3Bet Preflop"] as const).map(
     (stat) => showStat({ t: "stat", stat, pos: 0 }, hud?.stats).text,
   );
-  const dot = note && noteColor(note.color);
+  // The PT4 colour fills the row and the number's chip; the selected row is
+  // stronger and outlined.
+  const label = note && noteColor(note.color);
+  const rowStyle = label && {
+    backgroundColor: noteTint(label.hex, active ? 48 : 24),
+    boxShadow: `inset 4px 0 ${label.hex}${active ? `, inset 0 0 0 2px ${label.hex}` : ""}`,
+  };
+  const sub = label ? "text-foreground/80" : "text-muted";
+  const chip = label && (
+    <span
+      title={label.name}
+      style={{ backgroundColor: label.hex, color: label.ink }}
+      className="flex size-4.5 shrink-0 items-center justify-center self-center rounded text-[11px] font-bold leading-none"
+    >
+      {index < 9 ? index + 1 : ""}
+    </span>
+  );
   if (desktop) {
     return (
       <li
         className={[
           "group flex min-w-44 shrink-0 items-center rounded-md lg:min-w-0",
-          active ? "bg-accent/10" : "hover:bg-inset",
+          label ? "hover:brightness-110" : active ? "bg-accent/10" : "hover:bg-inset",
         ].join(" ")}
+        style={rowStyle}
       >
         <button type="button" onClick={onSelect} className="flex min-w-0 flex-1 items-center gap-2 py-1.5 pl-2 text-left">
-          <span className="w-2.5 shrink-0 text-[10px] text-muted">{index < 9 ? index + 1 : ""}</span>
+          {chip ?? <span className="w-4.5 shrink-0 text-center text-[10px] text-muted">{index < 9 ? index + 1 : ""}</span>}
           <span className="min-w-0 flex-1">
             <span className="flex items-center gap-1.5">
               <span className={["truncate text-[13px]", active ? "font-semibold" : ""].join(" ")}>{player.name}</span>
-              {dot && (
-                <span title={dot.name} style={{ backgroundColor: dot.hex }} className="h-2 w-2 shrink-0 rounded-full" />
-              )}
               {note?.text && (
-                <span title={note.text} className="text-[11px] text-muted">
+                <span title={note.text} className={`text-[11px] ${sub}`}>
                   ✎
                 </span>
               )}
             </span>
-            <span className="block text-[11px] tabular-nums text-muted">
+            <span className={`block text-[11px] tabular-nums ${sub}`}>
               {hud?.error ? "error" : hud ? `${shortCount(hud.total)} hands` : "…"}
             </span>
           </span>
           <span
-            className={["shrink-0 font-mono text-xs tabular-nums group-hover:hidden", active ? "text-accent" : "text-muted"].join(" ")}
+            className={["shrink-0 font-mono text-xs tabular-nums group-hover:hidden", label ? sub : active ? "text-accent" : "text-muted"].join(" ")}
             title="VPIP / PFR"
           >
             {hud && !hud.error ? `${quick[0]}/${quick[1]}` : ""}
@@ -564,30 +590,24 @@ function PinnedPlayer({
       className={[
         "group flex min-w-44 shrink-0 items-center gap-2 rounded-lg border lg:min-w-0",
         dense ? "px-2 py-1" : "px-2.5 py-1.5",
-        active ? "border-accent bg-accent/10" : "border-transparent hover:bg-surface",
+        label ? "border-transparent hover:brightness-110" : active ? "border-accent bg-accent/10" : "border-transparent hover:bg-surface",
       ].join(" ")}
+      style={rowStyle}
     >
       <button type="button" onClick={onSelect} className="min-w-0 flex-1 text-left">
         <span className="flex items-baseline gap-1.5">
-          {index < 9 && <span className="text-[10px] text-muted">{index + 1}</span>}
+          {chip ?? (index < 9 && <span className="text-[10px] text-muted">{index + 1}</span>)}
           <span className={["truncate font-medium", dense ? "text-base leading-snug" : "text-sm"].join(" ")}>
             {player.name}
           </span>
-          {note && noteColor(note.color) && (
-            <span
-              title={noteColor(note.color)!.name}
-              style={{ backgroundColor: noteColor(note.color)!.hex }}
-              className="h-2.5 w-2.5 shrink-0 self-center rounded-full"
-            />
-          )}
           {note?.text && (
-            <span title={note.text} className="text-[11px] text-muted">
+            <span title={note.text} className={`text-[11px] ${sub}`}>
               ✎
             </span>
           )}
         </span>
         {!dense && (
-          <span className="block font-mono text-[11px] tabular-nums text-muted">
+          <span className={`block font-mono text-[11px] tabular-nums ${sub}`}>
             {hud?.error ? "error" : hud ? `${quick.join(" / ")} · ${shortCount(hud.total)}` : "…"}
           </span>
         )}
